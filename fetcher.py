@@ -13,7 +13,6 @@ import sqlite3
 import logging
 import time
 import html as html_mod
-from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -589,12 +588,12 @@ def fetch_telegram_page(before: str = "") -> str | None:
     url = TELEGRAM_LIST_URL
     params = {"before": before} if before else {}
     try:
-        log.info(f"Fetching Telegram: {url} before={before or '(latest)'}")
+        log.info("Fetching Telegram page")
         resp = requests.get(url, headers=HEADERS, params=params, timeout=REQUEST_TIMEOUT)
         resp.raise_for_status()
         return resp.text
     except Exception as e:
-        log.error(f"Telegram fetch failed: {e}")
+        log.error("Telegram fetch failed: %s", type(e).__name__)
         return None
 
 
@@ -624,47 +623,6 @@ def telegram_title_text(element: Tag) -> str:
     for child in element.children:
         visit(child)
     return "".join(parts).replace("\r\n", "\n").replace("\r", "\n").strip(" \t\n\f")
-
-
-def repair_known_telegram_title(conn, *, apply=False):
-    """Preview the verified @raysrss correction, or apply it under a write lock."""
-    old = "调研纪要 | 中国建筑兴业 ("
-    expected = old + "0830.HK)：全链条能力重构BIPV产业逻辑，智慧能源转型打开长期成长空间"
-    query = """SELECT original_body_html, body_html FROM articles WHERE id=424318
-               AND title=? AND title_source IS NULL AND title_updated_at IS NULL
-               AND (original_title IS NULL OR original_title=?)
-               AND feed_source='@raysrss'"""
-    row = conn.execute(query, (old, expected)).fetchone()
-    if not row:
-        return None
-    for html in row:
-        soup = BeautifulSoup(html or "", "html.parser")
-        if (extract_title(telegram_title_text(soup)) == expected
-                and extract_title(soup.get_text("\n", strip=True)) == old):
-            break
-    else:
-        return None
-    columns = {r[1] for r in conn.execute("PRAGMA table_info(ai_results)")}
-    fields = [f for f in ("title_summary", "title_translation", "translated_title_summary") if f in columns]
-    if fields and conn.execute("SELECT 1 FROM ai_results WHERE article_id=424318 AND ("
-                               + " OR ".join(f + " IS NOT NULL" for f in fields) + ")").fetchone():
-        return None
-    candidate = {"id": 424318, "old": old, "new": expected}
-    if apply:
-        # Recheck the evidence inside the transaction that will write the title.
-        owns_transaction = not conn.in_transaction
-        with conn if owns_transaction else nullcontext():
-            if owns_transaction:
-                conn.execute("BEGIN IMMEDIATE")
-            if repair_known_telegram_title(conn) != candidate:
-                return None
-            log.info("Telegram title correction: %s", candidate)
-            conn.execute("""UPDATE articles SET title=?, original_title=?,
-                title_updated_at=strftime('%Y-%m-%d %H:%M:%f',
-                    max(strftime('%Y-%m-%d %H:%M:%f','now'),coalesce((SELECT max(title_updated_at) FROM articles WHERE title_updated_at IS NOT NULL),'')), '+0.001 seconds')
-                WHERE id=424318""",
-                         (expected, expected))
-    return candidate
 
 
 def parse_messages(html: str) -> list[dict]:
@@ -1674,17 +1632,6 @@ def run():
             inserted_ids.update(dict.fromkeys(row[0] for row in conn.execute(
                 "SELECT article_id FROM refresh_inserts WHERE job_id=?", (FETCH_JOB_ID,)
             )))
-        correction = repair_known_telegram_title(conn, apply=True)
-        if correction and not conn.in_transaction:
-            try:
-                requests.get(
-                    "http://127.0.0.1:8081/internal/cache-evict",
-                    params={"id": correction["id"]},
-                    timeout=3,
-                    allow_redirects=False,
-                )
-            except requests.exceptions.RequestException:
-                pass  # The cache request is best effort.
         has_articles = conn.execute("SELECT 1 FROM articles LIMIT 1").fetchone()
         conn.close()
         if not has_articles and state.get("last_seen_id", 0) > 0:

@@ -9,8 +9,6 @@
 > **⚠️ 前置条件：RayNews 只读取 Telegram 公开频道，不负责把 RSS 内容推送进频道。**
 > 先准备一个公开频道，并用 [RSS-to-Telegram-Bot](https://github.com/Rongronggg9/RSS-to-Telegram-Bot) 或其他机器人、或手工发消息，把你的新闻源转成频道消息，RayNews 再从该频道抓取。
 
-**示例网站：** [https://news.rayyu.me](https://news.rayyu.me)
-
 ## 页面预览
 
 <table>

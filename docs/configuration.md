@@ -8,7 +8,7 @@
 |------|--------|------|
 | `TELEGRAM_CHANNEL_URL` | 无 | 完整频道链接，如 `https://telegram.me/s/your_channel`；域名可换成镜像域名，推荐使用 |
 | `TELEGRAM_CHANNEL` | `your_channel` | （旧配置方式）仅频道名，域名固定为 `t.me`；未设置 `TELEGRAM_CHANNEL_URL` 时生效 |
-| `RAYNEWS_PUBLIC_URL` | 无 | 对外访问地址；Compose 中为必填，用于邮件页脚等场景 |
+| `RAYNEWS_PUBLIC_URL` | 无 | 对外访问地址；Compose 中为必填，用于每日总结文章链接和邮件页脚 |
 | `TZ` | `Asia/Shanghai` | 容器时区与每日总结计划时区，使用 IANA 时区名 |
 | `DATA_DIR` | `/app/data` | 持久化数据目录 |
 | `RAYNEWS_SECRET` | 自动生成 | JWT 签名密钥；未设置时保存到 `/app/data/raynews_secret` |

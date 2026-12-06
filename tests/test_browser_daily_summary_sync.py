@@ -36,15 +36,18 @@ def test_digest_syncs_immediately_after_delayed_access_settings(entry):
                     pending.append(r);return
                 data=settings()
             elif path=='/api/news':data={'items':[],'total':0,'total_pages':1}
+            elif path=='/api/news/1':data={'id':1,'title':'示例文章','date':'2026-10-20','body_html':'<p>正文内容</p>'}
             elif path in ('/sources','/api/sources'):data={'sources':[],'categories':[]}
             elif path=='/notifications':data={'items':[],'unread':0}
             elif path=='/ai/daily-summary/today':
                 digest_requests.append(r.request.headers.get('authorization'))
-                data={'status':'completed','summary':'## 今日要闻\n一条最新总结。','updated_at':'2026-10-20 13:00:00','article_count':1}
+                data={'status':'completed','summary':'## 今日要闻\n一条最新总结。 [查看文章](/#/article/26-10-20-1)','updated_at':'2026-10-20 13:00:00','article_count':1}
             elif path=='/ai/result-updates':data={'items':[],'cursor':'test|0','has_more':False}
             r.fulfill(json=data)
         context.route('**/*',route)
         page=context.new_page();page.on('pageerror',lambda error:errors.append(str(error)))
+        hosts = set()
+        page.on('request', lambda request: hosts.add(urlsplit(request.url).hostname))
         try:
             page.goto('http://raynews.test/')
             if entry=='login':
@@ -69,6 +72,11 @@ def test_digest_syncs_immediately_after_delayed_access_settings(entry):
             expect(page.locator('#dailySummaryBtn')).to_have_class('icon-btn daily-summary-btn ready',timeout=5000)
             assert digest_requests==['Bearer mock']
             assert page.evaluate('dailySummaryState.result.article_count')==1
+            expect(page.locator('#hdrAvatarLetter')).to_have_text('R')
+            page.locator('#dailySummaryBtn').click()
+            page.get_by_role('link', name='查看文章').click()
+            expect(page.locator('#articleBody')).to_contain_text('正文内容')
+            assert hosts == {'raynews.test'}
             assert errors==[]
         finally:
             context.close();browser.close()

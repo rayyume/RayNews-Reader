@@ -1388,73 +1388,24 @@ async function verifyToken() {
   }
 }
 
-function getAvatarUrl(user) {
-  if (user.avatar_url) return user.avatar_url;
-  // Gravatar fallback
-  const email = (user.email || '').trim().toLowerCase();
-  const hash = md5(email);
-  return 'https://www.gravatar.com/avatar/' + hash + '?d=mp&s=80';
-}
-
-// Set an avatar <img> with a guaranteed letter fallback: gravatar.com is
-// unreachable from some networks (and a broken header avatar reads as a bug),
-// so any load failure swaps in the initial-letter tile instead.
 function applyAvatarToElements(img, letter, user) {
   if (!img || !letter || !user) return;
   const showLetter = () => {
     img.style.display = 'none';
     letter.style.display = '';
-    letter.textContent = ((user.nickname || user.email || '?')[0] || '?').toUpperCase();
+    letter.textContent = ((user.nickname || '?')[0] || '?').toUpperCase();
   };
+  if (!user.avatar_url) {
+    img.removeAttribute('src');
+    showLetter();
+    return;
+  }
   img.onerror = showLetter;
   img.onload = () => { img.style.display = ''; letter.style.display = 'none'; };
   img.style.display = '';
   letter.style.display = 'none';
-  img.src = getAvatarUrl(user);
-  // The (cached) failure may already have happened before the handlers were
-  // attached — complete + zero natural size means there is nothing to show.
+  img.src = user.avatar_url;
   if (img.complete && img.naturalWidth === 0) showLetter();
-}
-
-// Tiny MD5 implementation (RFC 1321) for Gravatar
-function md5(s) {
-  function F(b,c,d){return b&c|~b&d}
-  function G(b,c,d){return b&d|c&~d}
-  function H(b,c,d){return b^c^d}
-  function I(b,c,d){return c^(b|~d)}
-  function rol(n,b){return n<<b|n>>>32-b}
-  function ff(a,b,c,d,x,s,t){return a=rol(a+F(b,c,d)+x+t|0,s),a+b|0}
-  function gg(a,b,c,d,x,s,t){return a=rol(a+G(b,c,d)+x+t|0,s),a+b|0}
-  function hh(a,b,c,d,x,s,t){return a=rol(a+H(b,c,d)+x+t|0,s),a+b|0}
-  function ii(a,b,c,d,x,s,t){return a=rol(a+I(b,c,d)+x+t|0,s),a+b|0}
-  var w=[],i,k,aa,bb,cc,dd,a=1732584193,b=-271733879,c=-1732584194,d=271733878;
-  s=unescape(encodeURIComponent(s));
-  for(i=0;i<s.length;i++)w[i>>2]|=s.charCodeAt(i)<<(i%4<<3);
-  w[i>>2]|=128<<(i%4<<3);
-  for(k=(i+8>>6<<4)+14,kk=0;kk<k;kk++)w[kk]=0;
-  w[k-1]=i*8;
-  for(i=0;i<w.length;i+=16){
-    aa=a,bb=b,cc=c,dd=d;
-    a=ff(a,b,c,d,w[i+0],7,-680876936);d=ff(d,a,b,c,w[i+1],12,-389564586);c=ff(c,d,a,b,w[i+2],17,606105819);b=ff(b,c,d,a,w[i+3],22,-1044525330);
-    a=ff(a,b,c,d,w[i+4],7,-176418897);d=ff(d,a,b,c,w[i+5],12,1200080426);c=ff(c,d,a,b,w[i+6],17,-1473231341);b=ff(b,c,d,a,w[i+7],22,-45705983);
-    a=ff(a,b,c,d,w[i+8],7,1770035416);d=ff(d,a,b,c,w[i+9],12,-1958414417);c=ff(c,d,a,b,w[i+10],17,-42063);b=ff(b,c,d,a,w[i+11],22,-1990404162);
-    a=ff(a,b,c,d,w[i+12],7,1804603682);d=ff(d,a,b,c,w[i+13],12,-40341101);c=ff(c,d,a,b,w[i+14],17,-1502002290);b=ff(b,c,d,a,w[i+15],22,1236535329);
-    a=gg(a,b,c,d,w[i+1],5,-165796510);d=gg(d,a,b,c,w[i+6],9,-1069501632);c=gg(c,d,a,b,w[i+11],14,643717713);b=gg(b,c,d,a,w[i+0],20,-373897302);
-    a=gg(a,b,c,d,w[i+5],5,-701558691);d=gg(d,a,b,c,w[i+10],9,38016083);c=gg(c,d,a,b,w[i+15],14,-660478335);b=gg(b,c,d,a,w[i+4],20,-405537848);
-    a=gg(a,b,c,d,w[i+9],5,568446438);d=gg(d,a,b,c,w[i+14],9,-1019803690);c=gg(c,d,a,b,w[i+3],14,-187363961);b=gg(b,c,d,a,w[i+8],20,1163531501);
-    a=gg(a,b,c,d,w[i+13],5,-1444681467);d=gg(d,a,b,c,w[i+2],9,-51403784);c=gg(c,d,a,b,w[i+7],14,1735328473);b=gg(b,c,d,a,w[i+12],20,-1926607734);
-    a=hh(a,b,c,d,w[i+5],4,-378558);d=hh(d,a,b,c,w[i+8],11,-2022574463);c=hh(c,d,a,b,w[i+11],16,1839030562);b=hh(b,c,d,a,w[i+14],23,-35309556);
-    a=hh(a,b,c,d,w[i+1],4,-1530992060);d=hh(d,a,b,c,w[i+4],11,1272893353);c=hh(c,d,a,b,w[i+7],16,-155497632);b=hh(b,c,d,a,w[i+10],23,-1094730640);
-    a=hh(a,b,c,d,w[i+13],4,681279174);d=hh(d,a,b,c,w[i+0],11,-358537222);c=hh(c,d,a,b,w[i+3],16,-722521979);b=hh(b,c,d,a,w[i+6],23,76029189);
-    a=hh(a,b,c,d,w[i+9],4,-640364487);d=hh(d,a,b,c,w[i+12],11,-421815835);c=hh(c,d,a,b,w[i+15],16,530742520);b=hh(b,c,d,a,w[i+2],23,-995338651);
-    a=ii(a,b,c,d,w[i+0],6,-198630844);d=ii(d,a,b,c,w[i+7],10,1126891415);c=ii(c,d,a,b,w[i+14],15,-1416354905);b=ii(b,c,d,a,w[i+5],21,-57434055);
-    a=ii(a,b,c,d,w[i+12],6,1700485571);d=ii(d,a,b,c,w[i+3],10,-1894986606);c=ii(c,d,a,b,w[i+10],15,-1051523);b=ii(b,c,d,a,w[i+1],21,-2054922799);
-    a=ii(a,b,c,d,w[i+8],6,1873313359);d=ii(d,a,b,c,w[i+15],10,-30611744);c=ii(c,d,a,b,w[i+6],15,-1560198380);b=ii(b,c,d,a,w[i+13],21,1309151649);
-    a=ii(a,b,c,d,w[i+4],6,-145523070);d=ii(d,a,b,c,w[i+11],10,-1120210379);c=ii(c,d,a,b,w[i+2],15,718787259);b=ii(b,c,d,a,w[i+9],21,-343485551);
-    a=a+aa|0,b=b+bb|0,c=c+cc|0,d=d+dd|0;
-  }
-  return (hex(a)+hex(b)+hex(c)+hex(d)).toLowerCase();
-  function hex(n){var h='0123456789abcdef',s='';for(var i=0;i<4;i++)s=h[(n>>(i*8+4))&15]+h[(n>>(i*8))&15]+s;return s}
 }
 
 // ═══ Avatar Upload ════════════════════════════════════
@@ -4441,8 +4392,7 @@ function renderDailySummaryBody() {
       '<div class="daily-summary-content">' +
       // Same safe pipeline as notification bodies (renderNotifBodyHtml): the digest
       // is LLM-generated from article content, so a prompt-injection payload (e.g. a
-      // javascript: link) must not reach innerHTML unsanitized. Article links are
-      // absolute https://…/#/article/… URLs, which the whitelist keeps intact.
+      // javascript: link) must not reach innerHTML unsanitized.
       sanitizeTranslatedHtml(proxyImages(renderMarkdown(normalizeDailySummaryMarkdown(data.summary)))) +
       '</div><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px">' +
       '<p style="font-size:11px;color:var(--text-3);margin:0">于 ' + generatedTime + ' 基于 ' + data.article_count + ' 篇文章生成</p>' +
@@ -5404,8 +5354,7 @@ function openNotifications() {
   if (!authToken) { showToast('🔒 登录后才能查看通知'); showAuth(); return; }
   const overlay = document.getElementById('notifOverlay');
   // The daily-summary notification body is the digest Markdown, whose article
-  // links are absolute (https://…/#/article/…) and are sanitized with
-  // target="_blank". Intercept them the same way the digest panel does so a tap
+  // links are sanitized with target="_blank". Intercept them so a tap
   // opens the in-app article overlay instead of a new browser tab.
   const notifBody = document.getElementById('notifBody');
   if (notifBody && !notifBody.dataset.linkHandlerBound) {
@@ -10043,7 +9992,7 @@ function sanitizeTranslatedHtml(html) {
       });
       if (tag === 'a' && el.getAttribute('href')) {
         const href = el.getAttribute('href').trim();
-        if (!/^https?:\/\/|^mailto:/i.test(href)) {
+        if (!/^https?:\/\/|^mailto:|^\/#\/article\/\d{2}-\d{2}-\d{2}-\d+$/i.test(href)) {
           el.removeAttribute('href');
         } else {
           el.setAttribute('rel', 'noopener noreferrer');

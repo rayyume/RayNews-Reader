@@ -12,6 +12,7 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 from network_safety import _ALLOW_PRIVATE_AI_ENDPOINTS, safe_post
+from public_urls import article_permalink, public_site_origin
 from source_categories import CATEGORY_NAMES, CATEGORY_ORDER, clamp_weighted, local_short_source_name
 
 
@@ -860,12 +861,7 @@ class AIService:
         min_candidates_per_category = int(os.environ.get("AI_DAILY_MIN_CANDIDATES_PER_CATEGORY", "10"))
         categories = ("政经新闻", "科技动态", "商业聚焦", "其他信息")
 
-        def article_link(article: dict) -> str:
-            date = article.get("date", "") or ""
-            art_id = article.get("id", 0)
-            if date and art_id:
-                return f"https://news.rayyu.me/#/article/{date[2:]}-{art_id}"
-            return ""
+        article_origin = public_site_origin() or ""
 
         def plain_text(text: str) -> str:
             text = re.sub(r"<[^>]+>", " ", text or "")
@@ -1126,7 +1122,7 @@ class AIService:
                 "id": art_id,
                 "source": source,
                 "title": title,
-                "url": article_link(a),
+                "url": article_permalink(a.get("date") or "", art_id, article_origin),
                 "text": text,
                 "category": category,
                 "has_summary": has_valid_summary,
@@ -1251,7 +1247,7 @@ class AIService:
             "每条摘要必须是完整句子，不能以省略号结尾，不能使用“…”或“...”截断内容。\n"
             "不要输出“请补充正文”“无法生成摘要”“缺少文章全文”等模型说明或提示词残留。\n"
             "如果输入信息不足以写完整数字、机构名、地点或事件结果，就省略该细节，不要输出半截事实。\n"
-            "每条末尾必须附文章链接，格式为 [🔗](URL)，且 URL 必须使用输入中的 https://news.rayyu.me/#/article/xxx 链接。\n"
+            "每条末尾必须附文章链接，格式为 [🔗](URL)，且 URL 必须使用输入中该条新闻提供的链接。\n"
             "不要输出总述、寒暄或额外说明；不要把链接集中放到末尾。"
         )
 

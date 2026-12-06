@@ -3,6 +3,10 @@ data/
 __pycache__/
 *.pyc
 .env
+.env.*
+.superpowers/
+!.env.example
+raynews_secret
 
 # stray test scratch DBs — tests clean up in tearDown, but an interrupted run
 # (or a killed process) leaves these behind

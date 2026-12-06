@@ -454,6 +454,30 @@ def test_dirty_generation_detects_insert_after_idle_maintenance():
     assert conn.execute("SELECT 1 FROM source_categories WHERE source='later-source'").fetchone()
 
 
+def test_maintenance_skips_blank_article_sources_but_reconciles_old_metadata():
+    conn = _make_conn()
+    sc.init_source_categories(conn)
+    assert sc.maintain_source_categories(conn)["ran"]
+    with conn:
+        conn.executemany(
+            "INSERT INTO articles(id, group_source, feed_source, source) VALUES (?, ?, ?, ?)",
+            [(1, " ", "hidden", ""), (2, "", "  ", " "), (3, "", "", "\t"), (4, "   ", "", "")],
+        )
+        conn.execute("INSERT OR REPLACE INTO articles(id, source) VALUES (1, 'named')")
+        conn.execute(
+            "INSERT INTO source_categories(source, status) VALUES (' ', 'pending'), ('  ', 'manual'), ('   ', 'pending')"
+        )
+        conn.execute("INSERT INTO user_source_categories(user_id, source, status) VALUES (1, '  ', 'pending')")
+
+    assert {row[0] for row in conn.execute("SELECT source FROM source_maintenance_pending")} == {"\t", "named"}
+    assert sc.maintain_source_categories(conn)["discovered"] == 2
+    assert sc.maintain_source_categories(conn, force=True)["deleted"] == 2
+    assert dict(conn.execute("SELECT source, status FROM source_categories")) == {
+        "  ": "manual", "   ": "pending", "\t": "pending", "named": "pending",
+    }
+    assert not conn.execute("SELECT 1 FROM user_source_categories").fetchone()
+
+
 def test_maintenance_skips_until_articles_table_exists():
     conn = sqlite3.connect(":memory:")
     sc.init_source_categories(conn)
@@ -552,15 +576,16 @@ def test_idle_identity_loop_skips_article_scan_and_wakes_for_new_articles(tmp_pa
 def test_maintenance_trigger_upgrade_preserves_state_and_replaces_old_definition():
     conn=_make_conn()
     sc.init_source_categories(conn)
-    conn.execute('UPDATE source_maintenance_state SET schema_version=3, maintained=17')
+    conn.execute('UPDATE source_maintenance_state SET schema_version=4, maintained=17')
     conn.execute('DROP TRIGGER source_dirty_before_insert')
     conn.execute('DROP TRIGGER source_dirty_update')
     conn.execute('CREATE TRIGGER source_dirty_update AFTER UPDATE OF source ON articles BEGIN SELECT 1; END')
     sc._ensure_maintenance_state(conn)
     row=conn.execute('SELECT maintained,schema_version FROM source_maintenance_state').fetchone()
-    assert tuple(row)==(17,4)
+    assert tuple(row)==(17,5)
     sql=conn.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='source_dirty_update'").fetchone()[0]
     assert 'source_detection_last_attempt_at' in sql
+    assert 'WHERE TRIM(COALESCE(' in sql
     conn.commit()
     _add_article(conn,1,'source')
     before=conn.execute('SELECT generation FROM source_maintenance_state').fetchone()[0]

@@ -40,12 +40,12 @@ def test_process_message_keeps_feed_source_separate_from_publisher_group():
         fetcher.fetch_telegraph = original_fetch_telegraph
 
 
-def test_raysrss_example_groups_by_publisher_domain():
+def test_telegram_example_groups_by_publisher_domain():
     content = (
         '<article>Markets move</article><br>via '
         '<a href="https://www.scmp.com/business/article/123">South China Morning Post</a>'
     )
-    group, domain = fetcher.detect_group_source(content, "https://telegra.ph/story", "@raysrss")
+    group, domain = fetcher.detect_group_source(content, "https://telegra.ph/story", "@example_feed")
     assert (group, domain) == ("南华早报", "scmp.com")
 
 
@@ -53,7 +53,7 @@ def test_unknown_publishers_group_by_registrable_domain_without_network():
     group, domain = fetcher.detect_group_source(
         '<br>via <a href="https://edition.example.co.uk/story">Publisher</a>',
         "",
-        "@raysrss",
+        "@example_feed",
     )
     assert (group, domain) == ("example.co.uk", "example.co.uk")
 
@@ -61,7 +61,7 @@ def test_unknown_publishers_group_by_registrable_domain_without_network():
 def test_wechat_via_uses_account_name_instead_of_qq_platform():
     group, domain = fetcher.detect_group_source(
         '<br>via <a href="https://mp.weixin.qq.com/s/abc">知识分子</a>',
-        "https://mp.weixin.qq.com/s/abc", "@raysrss",
+        "https://mp.weixin.qq.com/s/abc", "@example_feed",
     )
     assert (group, domain) == ("知识分子", "")
 

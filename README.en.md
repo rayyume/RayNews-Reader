@@ -9,8 +9,6 @@ A self-hosted news reader: it pulls news from a public Telegram channel and serv
 > **⚠️ Prerequisite: RayNews only reads a public Telegram channel — it does not push RSS content into one.**
 > First set up a public channel, then use [RSS-to-Telegram-Bot](https://github.com/Rongronggg9/RSS-to-Telegram-Bot), another bot, or manual posts to turn your news sources into channel messages. RayNews reads from that channel.
 
-**Demo:** [https://news.rayyu.me](https://news.rayyu.me)
-
 ## Preview
 
 <table>

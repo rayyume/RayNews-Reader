@@ -1,5 +1,8 @@
 .git
 .env
+.env.*
+!.env.example
+raynews_secret
 data/
 tmp-*.db*
 __pycache__/

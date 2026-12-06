@@ -30,7 +30,7 @@ class FakeDailyAI(AIService):
         return (
             "## 政经新闻\n"
             "1. **重点政策动态：** 重要政策事件影响市场预期。 "
-            "[🔗](https://news.rayyu.me/#/article/26-06-10-1)\n"
+            "[🔗](https://news.example.test/#/article/26-06-10-1)\n"
         )
 
 
@@ -68,12 +68,12 @@ class DailySummaryTests(unittest.TestCase):
             final = (
                 "## 政经新闻\n"
                 "1. **央行稳定流动性：** 央行开展公开市场操作以稳定资金面。 "
-                "[🔗](https://news.rayyu.me/#/article/26-06-10-1)\n"
+                "[🔗](https://news.example.test/#/article/26-06-10-1)\n"
                 "## 科技动态\n"
                 "1. **OpenAI 推出企业工具：** OpenAI 强化企业数据分析和协作能力。 "
-                "[🔗](https://news.rayyu.me/#/article/26-06-10-2)\n"
+                "[🔗](https://news.example.test/#/article/26-06-10-2)\n"
                 "2. **芯片公司财报增长：** 芯片公司受数据中心需求带动实现营收增长。 "
-                "[🔗](https://news.rayyu.me/#/article/26-06-10-4)\n"
+                "[🔗](https://news.example.test/#/article/26-06-10-4)\n"
             )
             svc = FakeDailyAI(replies=[selection, final])
 
@@ -137,7 +137,7 @@ class DailySummaryTests(unittest.TestCase):
         final = (
             "## 科技动态\n"
             "1. **OpenAI 更新企业平台：** OpenAI 扩展企业开发者工作流能力。 "
-            "[🔗](https://news.rayyu.me/#/article/26-06-10-7)\n"
+            "[🔗](https://news.example.test/#/article/26-06-10-7)\n"
         )
         with patch.dict(os.environ, env, clear=False):
             svc = FakeDailyAI(replies=['{"selected_ids":[7]}', final])
@@ -161,7 +161,7 @@ class DailySummaryTests(unittest.TestCase):
         one_item = (
             "## 政经新闻\n"
             "1. **央行政策：** 央行发布政策措施。 "
-            "[🔗](https://news.rayyu.me/#/article/26-06-10-1)\n"
+            "[🔗](https://news.example.test/#/article/26-06-10-1)\n"
         )
         with patch.dict(os.environ, env, clear=False):
             svc = FakeDailyAI(replies=['{"selected_ids":[1,2,3,4]}', one_item, ""])

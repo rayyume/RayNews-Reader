@@ -83,7 +83,7 @@ def test_unreliable_detection_preserves_source_and_remains_retryable(tmp_path, m
     conn.execute(
         "INSERT INTO articles "
         "(id, title, source, feed_source, group_source, origin_source, timestamp) "
-        "VALUES (1, '普通新闻', '原有来源', '@raysrss', '原有来源', '原始署名', 100)"
+        "VALUES (1, '普通新闻', '原有来源', '@example_feed', '原有来源', '原始署名', 100)"
     )
     conn.commit()
     conn.close()
@@ -121,7 +121,7 @@ def test_redetection_replaces_legacy_wechat_qq_domain(tmp_path, monkeypatch):
         "INSERT INTO articles "
         "(id, title, source, feed_source, group_source, publisher_domain, "
         "origin_source, body_html, timestamp) "
-        "VALUES (1, '新闻', 'qq.com', '@raysrss', 'qq.com', 'qq.com', 'qq.com', "
+        "VALUES (1, '新闻', 'qq.com', '@example_feed', 'qq.com', 'qq.com', 'qq.com', "
         "'<br>via <a href=\"https://mp.weixin.qq.com/s/abc\">知识分子</a>', 100)"
     )
     conn.commit()
@@ -143,7 +143,7 @@ def test_pending_backfill_does_not_replace_source_from_stored_domain_alone(tmp_p
         "INSERT INTO articles "
         "(id, title, source, feed_source, group_source, publisher_domain, "
         "origin_source, timestamp) "
-        "VALUES (1, '新闻', '人工来源', '@raysrss', '人工来源', 'example.com', '人工署名', 100)"
+        "VALUES (1, '新闻', '人工来源', '@example_feed', '人工来源', 'example.com', '人工署名', 100)"
     )
     conn.commit()
     conn.close()
@@ -164,7 +164,7 @@ def test_network_quota_skips_do_not_cool_down_unrequested_articles(tmp_path, mon
     for article_id in range(1, 12):
         conn.execute(
             "INSERT INTO articles (id, title, source, feed_source, group_source, timestamp) "
-            "VALUES (?, '普通新闻', '@raysrss', '@raysrss', '@raysrss', ?)",
+            "VALUES (?, '普通新闻', '@example_feed', '@example_feed', '@example_feed', ?)",
             (article_id, 12 - article_id),
         )
     conn.commit()

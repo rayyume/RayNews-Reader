@@ -8,7 +8,7 @@ The complete list of environment variables. In most deployments only the require
 |----------|---------|-------------|
 | `TELEGRAM_CHANNEL_URL` | none | Full channel URL such as `https://telegram.me/s/your_channel`; a mirror domain also works and is recommended |
 | `TELEGRAM_CHANNEL` | `your_channel` | Legacy form: channel name only, host fixed to `t.me`; used when `TELEGRAM_CHANNEL_URL` is unset |
-| `RAYNEWS_PUBLIC_URL` | none | Public site URL; required in Compose, used in email footers and similar |
+| `RAYNEWS_PUBLIC_URL` | none | Public site URL; required in Compose, used for daily digest article links and email footers |
 | `TZ` | `Asia/Shanghai` | Container timezone and daily digest schedule timezone (IANA name) |
 | `DATA_DIR` | `/app/data` | Persistence directory |
 | `RAYNEWS_SECRET` | generated | JWT signing key; generated into `/app/data/raynews_secret` when unset |

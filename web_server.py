@@ -73,6 +73,7 @@ from image_cache import (
     cache_mutation_guard, cache_stats, evict_article_images, evict_unreferenced_images, collect_image_urls, open_cache_connection, _url_hash,
 )
 from news_schema import ensure_article_schema, ensure_article_title_columns, source_article_title
+from public_urls import article_permalink, public_site_origin
 from runtime_memory import runtime_memory_snapshot
 from source_categories import (
     CATEGORY_NAMES, CATEGORY_ORDER, cleanup_stale_source_categories,
@@ -239,9 +240,9 @@ if not SECRET_KEY:
             SECRET_KEY = secrets.token_hex(32)
             secret_file.write_text(SECRET_KEY, encoding="utf-8")
         print(f"[web] Using persisted RAYNEWS_SECRET from {secret_file}")
-    except Exception as e:
+    except Exception as exc:
         SECRET_KEY = secrets.token_hex(32)
-        print(f"[web] Could not persist RAYNEWS_SECRET ({e}); using ephemeral key: {SECRET_KEY[:16]}...")
+        print(f"[web] Could not persist RAYNEWS_SECRET ({type(exc).__name__}); using an ephemeral key")
 
 init_auth(SECRET_KEY)
 
@@ -2866,7 +2867,7 @@ def _deliver_daily_summary_email(date_str: str, result: dict, force: bool = Fals
             _record_daily_summary_send(today_str, user_id, to_email, "sent")
             sent += 1
         except Exception as e:
-            print(f"[scheduler] send to user {user_id} ({to_email}) failed: {e}")
+            print(f"[scheduler] send to user {user_id} failed: {type(e).__name__}")
             _record_daily_summary_send(today_str, user_id, to_email, "failed")
 
     print(f"[scheduler] Daily summary broadcast for {today_str}: sent to {sent}/{len(pending)} pending "
@@ -4407,6 +4408,7 @@ def _fetch_articles_by_date(date_str: str, include_ai_summary: bool = True) -> l
                 "WHERE a.ingested_at >= ? AND a.ingested_at < ? ORDER BY a.ingested_at ASC, a.id ASC",
                 (UNCATEGORIZED, start, cutoff),
             ).fetchall()
+        article_origin = public_site_origin() or ""
         result = []
         for row in rows:
             article = dict(row)
@@ -4415,8 +4417,7 @@ def _fetch_articles_by_date(date_str: str, include_ai_summary: bool = True) -> l
                     if article["digest_signals_version"] == SIGNAL_VERSION else None)
             except (TypeError, json.JSONDecodeError):
                 article["digest_signals"] = None
-            article["url"] = (f"https://news.rayyu.me/#/article/"
-                              f"{(article.get('date') or '')[2:]}-{article['id']}")
+            article["url"] = article_permalink(article.get("date") or "", article["id"], article_origin)
             result.append(article)
         return result
     except Exception:

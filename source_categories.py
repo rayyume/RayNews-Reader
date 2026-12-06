@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 import tldextract
 
 from news_schema import ensure_article_source_columns as _ensure_article_source_columns
+from public_urls import public_site_origin
 
 
 CATEGORY_ORDER = ["News", "Tech", "Biz", "Info"]
@@ -147,7 +148,7 @@ _DOMAIN_EXCLUDE = {
     "reddit.com", "redd.it",
     "google.com", "bing.com", "baidu.com",
     "amazon.com", "apple.com",
-    "rayyu.me", "localhost", "127.0.0.1",
+    "localhost", "127.0.0.1",
 }
 
 
@@ -166,6 +167,11 @@ def _root_domain(host: str) -> str | None:
     # Check before registrable-domain reduction, which turns them into qq.com.
     if host == "weixin.qq.com" or host.endswith(".weixin.qq.com"):
         return None
+    origin = public_site_origin()
+    if origin:
+        public_host = urlsplit(origin).hostname.rstrip(".")
+        if host == public_host or host.endswith("." + public_host):
+            return None
     extracted = _TLD_EXTRACTOR(host)
     root = extracted.top_domain_under_public_suffix or host
     return None if root in _DOMAIN_EXCLUDE else root
@@ -528,12 +534,12 @@ _maintenance_last_run = 0.0
 
 
 _EFFECTIVE_SOURCE = "COALESCE(NULLIF({p}group_source, ''), NULLIF({p}feed_source, ''), {p}source)"
-_MAINTENANCE_SCHEMA_VERSION = 4
+_MAINTENANCE_SCHEMA_VERSION = 5
 
 
 def _queue_source_sql(expression, from_clause="", where_clause=""):
     return (f"INSERT INTO source_maintenance_pending(source) SELECT {expression} {from_clause} "
-            f"WHERE {expression} IS NOT NULL {where_clause} ON CONFLICT(source) DO NOTHING; ")
+            f"WHERE TRIM({expression}) != '' {where_clause} ON CONFLICT(source) DO NOTHING; ")
 
 
 def _ensure_maintenance_state(conn):
@@ -651,8 +657,9 @@ def maintain_source_categories(conn: sqlite3.Connection, force: bool = False) ->
             effective = _EFFECTIVE_SOURCE.format(p='')
             full = force or now - reconciled >= MAINTENANCE_RECONCILE_SECONDS
             if full:
+                # Metadata still needs reconciliation for legacy blank keys.
                 for query in (
-                    f"SELECT DISTINCT {effective} FROM articles WHERE {effective} IS NOT NULL",
+                    f"SELECT DISTINCT {effective} FROM articles WHERE TRIM({effective}) != ''",
                     "SELECT source FROM source_categories", "SELECT source FROM user_source_categories",
                     "SELECT alias_source FROM source_aliases",
                 ):
