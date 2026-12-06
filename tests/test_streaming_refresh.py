@@ -5,6 +5,8 @@ import time
 import weakref
 from collections import Counter
 
+import pytest
+
 import fetcher
 import refresh_server
 
@@ -945,16 +947,15 @@ def test_running_status_excludes_existing_ids_retried_after_failed_cycle(tmp_pat
     # IDs 1 and 3 were committed by the previous failed cycle; only 4 is new in
     # this job. Replaying 1 and 3 through INSERT OR REPLACE must not advertise
     # them as new running discoveries.
-    monkeypatch.setattr(refresh_server, "article_id_snapshot", lambda: {1, 3})
     running_payload = {}
 
-    def fake_run_fetcher(existing_article_ids):
-        assert existing_article_ids == {1, 3}
+    def fake_run_fetcher(job_id):
+        assert job_id == "job-1"
         refresh_server.PROGRESS_FILE.write_text(
             json.dumps({
                 "job_id": "job-1",
                 "inserted": 3,
-                "inserted_ids": [1, 3, 4],
+                "inserted_ids": [4],
                 "total_messages": 3,
                 "updated_at": started_at + 1,
             }),
@@ -1036,11 +1037,86 @@ def test_status_handles_missing_progress_file(monkeypatch, tmp_path):
     assert payload["status"] == "running"
 
 
+@pytest.mark.parametrize("progress_text", [None, "{", '["invalid"]', '{"job_id":"job-1","inserted_ids":"4"}'])
+def test_status_recovers_committed_ids_without_valid_progress(tmp_path, monkeypatch, progress_text):
+    _patch_fetcher_paths(monkeypatch, tmp_path)
+    _reset_running_job(monkeypatch, int(time.time()))
+    monkeypatch.setattr(fetcher, "FETCH_JOB_ID", "job-1")
+    monkeypatch.setattr(refresh_server, "DB_FILE", fetcher.DB_FILE)
+    monkeypatch.setattr(refresh_server, "PROGRESS_FILE", fetcher.PROGRESS_FILE)
+    conn = fetcher.init_db()
+    fetcher.upsert_articles(conn, [{"id": 7}], sync_sources=False)
+    conn.close()
+    if progress_text is not None:
+        fetcher.PROGRESS_FILE.write_text(progress_text, encoding="utf-8")
+
+    running = json.loads(refresh_server.get_refresh_job_status())
+
+    assert running["status"] == "running"
+    assert running["new_count_so_far"] == 1
+    assert running["new_ids_so_far"] == [7]
+
+
+@pytest.mark.parametrize("exit_mode", ["failed", "timeout", "exception"])
+def test_run_refresh_job_keeps_partial_commits_after_child_failure(tmp_path, monkeypatch, exit_mode):
+    _patch_fetcher_paths(monkeypatch, tmp_path)
+    _reset_running_job(monkeypatch, int(time.time()))
+    monkeypatch.setattr(refresh_server, "DB_FILE", fetcher.DB_FILE)
+    monkeypatch.setattr(refresh_server, "PROGRESS_FILE", fetcher.PROGRESS_FILE)
+    monkeypatch.setattr(refresh_server, "LOCK_FILE", tmp_path / "fetcher.lock")
+    monkeypatch.setattr(refresh_server, "REFRESH_JOB_HISTORY", refresh_server.OrderedDict())
+    monkeypatch.setattr(refresh_server, "LAST_FETCH_STATUS", {})
+    warmed = []
+    monkeypatch.setattr(refresh_server, "enqueue_new_article_images", warmed.extend)
+
+    class ImmediateThread:
+        def __init__(self, *, target, args, daemon):
+            self.target = target
+            self.args = args
+
+        def start(self):
+            assert refresh_server.LOCK_FILE.is_dir()
+            self.target(*self.args)
+
+    def child(env, timeout):
+        # The preexisting article is updated in the same commit. The final
+        # pending insert is rolled back when the simulated child exits.
+        conn = fetcher.init_db()
+        conn.execute("INSERT INTO articles(id) VALUES(4)")
+        conn.commit()
+        conn.close()
+        monkeypatch.setattr(fetcher, "FETCH_JOB_ID", env["FETCH_JOB_ID"])
+        conn = fetcher.init_db()
+        fetcher.upsert_articles(conn, [{"id": 4}, {"id": 7}], sync_sources=False)
+        conn.execute("INSERT INTO articles(id) VALUES(8)")
+        conn.close()
+        fetcher.PROGRESS_FILE.write_text('["invalid"]', encoding="utf-8")
+        if exit_mode == "exception":
+            raise RuntimeError("pipe cleanup failed")
+        return {
+            "returncode": None if exit_mode == "timeout" else 1,
+            "stdout_tail": "",
+            "stderr_tail": "",
+            "timed_out": exit_mode == "timeout",
+        }
+
+    monkeypatch.setattr(fetcher, "FETCH_JOB_ID", "")
+    monkeypatch.setattr(refresh_server.threading, "Thread", ImmediateThread)
+    monkeypatch.setattr(refresh_server, "_run_fetcher_process", child)
+
+    refresh_server._run_refresh_job("job-1")
+
+    terminal = json.loads(refresh_server.get_refresh_job_status())
+    assert terminal["status"] == terminal["stage"] == "failed"
+    assert terminal["new_count"] == 1
+    assert terminal["new_ids"] == warmed == [7]
+    assert terminal["error"] == ("timeout" if exit_mode == "timeout" else "refresh failed")
+    assert not refresh_server.LOCK_FILE.exists()
+
+
 def test_run_fetcher_passes_current_job_id_to_fetcher_subprocess_env(monkeypatch):
-    monkeypatch.setattr(refresh_server, "CURRENT_FETCH_JOB_ID", "job-xyz")
     monkeypatch.setattr(refresh_server, "acquire_lock", lambda: True)
     monkeypatch.setattr(refresh_server, "release_lock", lambda: None)
-    monkeypatch.setattr(refresh_server, "article_id_snapshot", lambda: set())
     monkeypatch.setattr(refresh_server, "clear_article_cache", lambda: None)
 
     captured_env = {}
@@ -1060,7 +1136,7 @@ def test_run_fetcher_passes_current_job_id_to_fetcher_subprocess_env(monkeypatch
         "T", (), {"start": lambda self: None},
     )())
 
-    refresh_server.run_fetcher()
+    refresh_server.run_fetcher("job-xyz")
 
     assert captured_env.get("FETCH_JOB_ID") == "job-xyz"
     assert captured_env["timeout"] == 120
@@ -1071,7 +1147,6 @@ def test_run_fetcher_maps_streaming_timeout_to_existing_error_contract(
 ):
     monkeypatch.setattr(refresh_server, "acquire_lock", lambda: True)
     monkeypatch.setattr(refresh_server, "release_lock", lambda: None)
-    monkeypatch.setattr(refresh_server, "article_id_snapshot", lambda: set())
     monkeypatch.setattr(
         refresh_server,
         "LAST_FETCH_STATUS",
@@ -1094,10 +1169,10 @@ def test_run_fetcher_maps_streaming_timeout_to_existing_error_contract(
         },
     )
 
-    body, status = refresh_server.run_fetcher(set())
+    body, status = refresh_server.run_fetcher("timeout")
 
     assert status == 500
-    assert json.loads(body) == {"status": "error", "error": "timeout"}
+    assert json.loads(body) == {"status": "error", "error": "timeout", "new_ids": []}
     assert refresh_server.LAST_FETCH_STATUS["status"] == "error"
     assert refresh_server.LAST_FETCH_STATUS["returncode"] is None
     assert refresh_server.LAST_FETCH_STATUS["stdout"] == ""
@@ -1111,11 +1186,13 @@ def test_run_fetcher_reuses_baseline_and_returns_new_ids_to_warmup(monkeypatch):
     monkeypatch.setattr(refresh_server, "clear_article_cache", lambda: None)
     snapshot_calls = []
 
-    def after_snapshot():
+    def committed(job_id):
+        assert job_id == "warmup"
         snapshot_calls.append(True)
-        return {2, 3, 4}
+        return [3, 4]
 
-    monkeypatch.setattr(refresh_server, "article_id_snapshot", after_snapshot)
+    monkeypatch.setattr(refresh_server, "committed_refresh_ids", committed)
+
 
     monkeypatch.setattr(
         refresh_server,
@@ -1156,7 +1233,7 @@ def test_run_fetcher_reuses_baseline_and_returns_new_ids_to_warmup(monkeypatch):
         lambda new_ids: warmed_ids.append(new_ids),
     )
 
-    body, status = refresh_server.run_fetcher({2})
+    body, status = refresh_server.run_fetcher("warmup")
 
     assert status == 200
     assert json.loads(body) == {
@@ -1217,17 +1294,64 @@ def test_run_refresh_job_sets_current_fetch_job_id_before_running(monkeypatch):
         "started_at": int(time.time()), "finished_at": None,
         "new_count": 0, "error": "",
     })
-    monkeypatch.setattr(refresh_server, "CURRENT_FETCH_JOB_ID", "")
     seen_job_id = {}
 
-    def fake_run_fetcher(existing_article_ids):
-        seen_job_id["value"] = refresh_server.CURRENT_FETCH_JOB_ID
+    def fake_run_fetcher(job_id):
+        seen_job_id["value"] = job_id
         return json.dumps({"status": "ok", "new_ids": []}).encode(), 200
 
     monkeypatch.setattr(refresh_server, "run_fetcher", fake_run_fetcher)
-    monkeypatch.setattr(refresh_server, "article_id_snapshot", lambda: set())
 
     refresh_server._run_refresh_job("job-abc")
 
     assert seen_job_id["value"] == "job-abc"
-    assert refresh_server.CURRENT_FETCH_JOB_ID == "job-abc"
+
+
+def test_job_tracks_only_committed_live_insertions_across_retries(tmp_path, monkeypatch):
+    _patch_fetcher_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr(refresh_server, "DB_FILE", fetcher.DB_FILE)
+    monkeypatch.setattr(fetcher, "FETCH_JOB_ID", "first")
+    conn = fetcher.init_db()
+    other = sqlite3.connect(fetcher.DB_FILE)
+    with other:
+        other.execute("INSERT INTO articles(id) VALUES(1)")
+    def write(*ids):
+        return fetcher.upsert_articles(conn, [{"id": value} for value in ids], sync_sources=False)
+    assert write(1, 2, 3, 3) == [2, 3]
+    conn.execute("INSERT INTO articles(id) VALUES(4)")
+    conn.rollback()
+    with other:
+        other.execute("DELETE FROM articles WHERE id=2")
+        other.execute("INSERT INTO articles(id) VALUES(2)")
+    assert refresh_server.committed_refresh_ids("first") == [3]
+    assert write(3) == [3]
+    conn.close()
+    monkeypatch.setattr(fetcher, "FETCH_JOB_ID", "retry")
+    conn = fetcher.init_db()
+    assert write(1, 3) == []
+    assert write(4) == [4]
+    conn.close()
+    other.close()
+    assert not fetcher.PROGRESS_FILE.exists()
+    assert refresh_server.committed_refresh_ids("retry") == [4]
+
+
+def test_same_job_retry_reports_previous_commits_before_fetching(tmp_path, monkeypatch):
+    _patch_fetcher_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr(fetcher, "FETCH_JOB_ID", "job-1")
+    conn = fetcher.init_db()
+    fetcher.upsert_articles(conn, [{"id": 7}], sync_sources=False)
+    conn.close()
+    observed = {}
+
+    def fetch_again(state):
+        observed.update(json.loads(fetcher.PROGRESS_FILE.read_text(encoding="utf-8")))
+        return [], 0
+
+    monkeypatch.setattr(fetcher, "fetch_all_new_messages", fetch_again)
+
+    fetcher.run()
+
+    assert observed["job_id"] == "job-1"
+    assert observed["inserted"] == 1
+    assert observed["inserted_ids"] == [7]

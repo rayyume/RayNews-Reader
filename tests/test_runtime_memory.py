@@ -20,6 +20,7 @@ def _write(path, value):
 
 def test_read_cgroup_memory_reports_v2_breakdown_and_unlimited_max(tmp_path):
     _write(tmp_path / "memory.current", "104857600\n")
+    _write(tmp_path / "memory.swap.current", "4096\n")
     _write(tmp_path / "memory.max", "max\n")
     _write(
         tmp_path / "memory.stat",
@@ -31,6 +32,7 @@ def test_read_cgroup_memory_reports_v2_breakdown_and_unlimited_max(tmp_path):
         "current_bytes": 104857600,
         "max_bytes": None,
         "anon_bytes": 62914560,
+        "swap_bytes": 4096,
         "file_bytes": 31457280,
         "kernel_bytes": 10485760,
         "slab_bytes": 5242880,
@@ -50,6 +52,7 @@ def test_read_cgroup_memory_falls_back_to_v1_stat_fields(tmp_path):
         "current_bytes": 2048,
         "max_bytes": 4096,
         "anon_bytes": 1024,
+        "swap_bytes": None,
         "file_bytes": 512,
         "kernel_bytes": 384,
         "slab_bytes": 256,
@@ -152,7 +155,7 @@ def test_read_process_memory_skips_unreadable_or_disappeared_pids_and_sorts_rss(
 ):
     _write(
         tmp_path / "10" / "status",
-        "Name:\tworker\nVmRSS:\t2048 kB\nThreads:\t3\n",
+        "Name:\tworker\nVmRSS:\t2048 kB\nVmSwap:\t5 kB\nThreads:\t3\n",
     )
     (tmp_path / "10" / "cmdline").write_bytes(b"python\x00worker.py\x00--fast\x00")
     _write(
@@ -178,6 +181,7 @@ def test_read_process_memory_skips_unreadable_or_disappeared_pids_and_sorts_rss(
             "name": "worker",
             "cmdline": "python worker.py --fast",
             "rss_bytes": 2048 * 1024,
+            "swap_bytes": 5120,
             "threads": 3,
         },
         {
@@ -185,6 +189,7 @@ def test_read_process_memory_skips_unreadable_or_disappeared_pids_and_sorts_rss(
             "name": "helper",
             "cmdline": "helper",
             "rss_bytes": 512 * 1024,
+            "swap_bytes": None,
             "threads": 1,
         },
     ]
@@ -207,6 +212,7 @@ def test_runtime_memory_snapshot_combines_stable_cgroup_and_process_schemas(tmp_
             "current_bytes": 100,
             "max_bytes": 200,
             "anon_bytes": 60,
+            "swap_bytes": None,
             "file_bytes": 30,
             "kernel_bytes": 10,
             "slab_bytes": None,
@@ -217,6 +223,7 @@ def test_runtime_memory_snapshot_combines_stable_cgroup_and_process_schemas(tmp_
                 "name": "app",
                 "cmdline": "app",
                 "rss_bytes": 1024,
+                "swap_bytes": None,
                 "threads": 2,
             }
         ],

@@ -5,6 +5,7 @@ import ipaddress
 import atexit
 import subprocess
 import json
+import math
 import sys
 import logging
 import threading
@@ -93,12 +94,6 @@ REFRESH_JOB = {
 }
 REFRESH_JOB_HISTORY_LIMIT = 16
 REFRESH_JOB_HISTORY = OrderedDict()
-# Set by _run_refresh_job() right before calling run_fetcher(), so run_fetcher() can
-# pass it to the fetcher.py subprocess as FETCH_JOB_ID — letting the progress file it
-# writes be matched to a job by exact ID instead of a second-granularity timestamp
-# heuristic. Safe as a bare global: REFRESH_JOB_LOCK already ensures only one fetch job
-# runs (and thus one subprocess is spawned) at a time.
-CURRENT_FETCH_JOB_ID = ""
 # Thread-safe handle to the currently running fetcher subprocess so an atexit
 # handler / SIGTERM reaper can terminate it when the daemon refresh-job thread
 # is abandoned on shutdown (otherwise start_new_session=True orphans the child).
@@ -617,21 +612,28 @@ def _run_fetcher_process(env, timeout):
     }
 
 
-def run_fetcher(existing_article_ids: set[int] | None = None):
-    """Run fetcher.py and return the result dict + HTTP status code."""
-    baseline = (
-        set(existing_article_ids)
-        if existing_article_ids is not None
-        else article_id_snapshot()
-    )
+def run_fetcher(job_id: str):
+    """Run the fetcher and report inserts committed by this job."""
     if not acquire_lock():
         log.warning("Fetcher already running — skipping")
         body = json.dumps({"status": "skipped", "error": "fetcher already running"}).encode()
         return body, 429
+    new_ids = []
     try:
         log.info("Triggering fetcher...")
-        env = {**os.environ, "FETCH_JOB_ID": CURRENT_FETCH_JOB_ID}
-        result = _run_fetcher_process(env, timeout=120)
+        env = {**os.environ, "FETCH_JOB_ID": job_id}
+        try:
+            result = _run_fetcher_process(env, timeout=120)
+        finally:
+            # The child can commit a batch before timing out or before its
+            # process wrapper raises. Read its records before releasing the lock.
+            new_ids = committed_refresh_ids(job_id)
+            if new_ids:
+                clear_article_cache()
+                try:
+                    threading.Thread(target=enqueue_new_article_images, args=(new_ids,), daemon=True).start()
+                except RuntimeError as exc:
+                    log.warning("Image warmup could not start: %s", exc)
         if result["timed_out"]:
             LAST_FETCH_STATUS.update({
                 "status": "error",
@@ -641,7 +643,7 @@ def run_fetcher(existing_article_ids: set[int] | None = None):
                 "updated_at": int(time.time()),
             })
             log.warning("Fetcher timed out after 120 seconds")
-            body = json.dumps({"status": "error", "error": "timeout"}).encode()
+            body = json.dumps({"status": "error", "error": "timeout", "new_ids": new_ids}).encode()
             return body, 500
         is_ok = result["returncode"] == 0
         payload = {
@@ -650,11 +652,7 @@ def run_fetcher(existing_article_ids: set[int] | None = None):
             "stdout": result["stdout_tail"],
             "stderr": result["stderr_tail"],
         }
-        new_ids = []
-        if is_ok:
-            after_ids = article_id_snapshot()
-            new_ids = sorted(after_ids - baseline)
-            payload["new_ids"] = new_ids
+        payload["new_ids"] = new_ids
         body = json.dumps(payload).encode()
         LAST_FETCH_STATUS.update({
             "status": "ok" if is_ok else "error",
@@ -666,23 +664,17 @@ def run_fetcher(existing_article_ids: set[int] | None = None):
         log.info(f"Fetcher done (exit={result['returncode']})")
         if is_ok:
             with REFRESH_JOB_LOCK:
-                if REFRESH_JOB.get("job_id") == CURRENT_FETCH_JOB_ID:
+                if REFRESH_JOB.get("job_id") == job_id:
                     REFRESH_JOB["stage"] = "finalizing"
-            clear_article_cache()
+                    REFRESH_JOB["new_ids"] = new_ids
+                    REFRESH_JOB["new_count"] = len(new_ids)
+            if not new_ids:
+                clear_article_cache()
             try:
                 conn = sqlite3.connect(str(DB_FILE))
                 conn.row_factory = sqlite3.Row
                 ensure_article_source_columns(conn)
-                # force=False: let maintain_source_categories()'s own
-                # MAINTENANCE_THROTTLE_SECONDS throttle skip the two full-table
-                # scans (source discovery, stale cleanup) when the last run was
-                # recent — e.g. back-to-back manual refreshes. New/stale sources
-                # are still caught within that window by whichever refresh (this
-                # one, the next manual click, or the 15-minute periodic cycle)
-                # lands after the throttle expires.
-                # Deliberately not named `result`: that name holds the fetcher
-                # subprocess's CompletedProcess, which the return value below
-                # still depends on.
+                # Pick up pending writes if the child skipped maintenance.
                 maintenance = maintain_source_categories(conn, force=False)
                 conn.commit()
                 conn.close()
@@ -693,11 +685,6 @@ def run_fetcher(existing_article_ids: set[int] | None = None):
                     )
             except Exception as e:
                 log.warning(f"Source cleanup failed: {e}")
-            threading.Thread(
-                target=enqueue_new_article_images,
-                args=(new_ids,),
-                daemon=True,
-            ).start()
         return body, 200 if is_ok else 500
     except Exception as e:
         LAST_FETCH_STATUS.update({
@@ -707,27 +694,24 @@ def run_fetcher(existing_article_ids: set[int] | None = None):
             "stderr": str(e)[-300:],
             "updated_at": int(time.time()),
         })
-        body = json.dumps({"status": "error", "error": str(e)}).encode()
+        body = json.dumps({"status": "error", "error": str(e), "new_ids": new_ids}).encode()
         return body, 500
     finally:
         release_lock()
 
 
-def article_id_snapshot() -> set[int]:
-    """Return current article IDs so refresh can queue only newly inserted images."""
-    conn = None
+def committed_refresh_ids(job_id: str, *, timeout: float = 30) -> list[int]:
+    if not DB_FILE.exists():
+        return []
+    conn = sqlite3.connect(str(DB_FILE), timeout=timeout)
     try:
-        if not DB_FILE.exists():
-            return set()
-        conn = sqlite3.connect(str(DB_FILE), timeout=30)
-        rows = conn.execute("SELECT id FROM articles").fetchall()
-        return {int(row[0]) for row in rows}
-    except Exception as exc:
-        log.warning(f"Article snapshot failed: {exc}")
-        return set()
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='refresh_inserts'").fetchone():
+            return []
+        return [row[0] for row in conn.execute(
+            "SELECT article_id FROM refresh_inserts WHERE job_id=? ORDER BY article_id", (job_id,)
+        )]
     finally:
-        if conn:
-            conn.close()
+        conn.close()
 
 
 def _read_fetch_progress() -> dict | None:
@@ -736,7 +720,8 @@ def _read_fetch_progress() -> dict | None:
     try:
         if not PROGRESS_FILE.exists():
             return None
-        return json.loads(PROGRESS_FILE.read_text(encoding="utf-8"))
+        progress = json.loads(PROGRESS_FILE.read_text(encoding="utf-8"))
+        return progress if isinstance(progress, dict) else None
     except Exception:
         return None
 
@@ -748,41 +733,62 @@ def _positive_article_ids(values) -> list[int]:
     except TypeError:
         return []
     for value in values:
+        if type(value) not in (int, str):
+            continue
         try:
             article_id = int(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if article_id > 0:
             result.add(article_id)
     return sorted(result)
 
 
+def _job_progress(job_id: str) -> dict:
+    progress = _read_fetch_progress()
+    return progress if job_id and progress and progress.get("job_id") == job_id else {}
+
+
+def _progress_phases(progress: dict) -> dict:
+    phases = progress.get("phase_durations_ms")
+    if not isinstance(phases, dict):
+        return {}
+    return {
+        phase: duration for phase, duration in phases.items()
+        if (type(duration) is int or type(duration) is float and math.isfinite(duration))
+        and duration >= 0
+    }
+
+
 def _refresh_job_json_locked() -> bytes:
     payload = dict(REFRESH_JOB)
-    baseline_ids = set(payload.pop("_baseline_ids", set()) or set())
     payload.pop("_accepted_monotonic", None)
     if payload.get("status") == "running":
-        progress = _read_fetch_progress()
-        # Match by exact job_id (fetcher.py stamps it from FETCH_JOB_ID) rather than a
-        # second-granularity timestamp comparison — two jobs finishing/starting within
-        # the same wall-clock second could otherwise let a previous cycle's progress
-        # file be mistaken for this job's progress.
-        if progress and progress.get("job_id") and progress.get("job_id") == payload.get("job_id"):
-            if payload.get("stage") != "finalizing":
-                payload["stage"] = progress.get("stage", "fetching")
-            payload["phase_durations_ms"] = progress.get("phase_durations_ms", {})
-            if "inserted_ids" in progress:
-                new_ids_so_far = [
-                    article_id
-                    for article_id in _positive_article_ids(progress.get("inserted_ids"))
-                    if article_id not in baseline_ids
-                ]
-                payload["new_count_so_far"] = len(new_ids_so_far)
-                payload["new_ids_so_far"] = new_ids_so_far
+        job_id = payload["job_id"]
+        progress = _job_progress(job_id)
+        payload["phase_durations_ms"] = _progress_phases(progress)
+        if payload.get("stage") == "finalizing":
+            new_ids = payload["new_ids"]
+        else:
+            stage = progress.get("stage", "fetching")
+            if progress and isinstance(stage, str):
+                payload["stage"] = stage
+            progress_ids = progress.get("inserted_ids")
+            if isinstance(progress_ids, list):
+                new_ids = _positive_article_ids(progress_ids)
             else:
-                # Older fetchers did not publish IDs. Preserve their diagnostic
-                # progress count, but never invent IDs from that arithmetic value.
-                payload["new_count_so_far"] = progress.get("inserted", 0)
+                # Progress writes are best effort. Avoid waiting for SQLite while
+                # serving status to clients under the job lock.
+                try:
+                    new_ids = committed_refresh_ids(job_id, timeout=0)
+                except sqlite3.Error:
+                    new_ids = []
+                count = progress.get("inserted")
+                if not new_ids and "inserted_ids" not in progress and type(count) is int and count >= 0:
+                    payload["new_count_so_far"] = count
+        if new_ids or isinstance(progress.get("inserted_ids"), list) or payload.get("stage") == "finalizing":
+            payload["new_count_so_far"] = len(new_ids)
+            payload["new_ids_so_far"] = new_ids
     return json.dumps(payload).encode()
 
 
@@ -796,7 +802,6 @@ def _remember_terminal_job_locked() -> None:
     if not job_id or REFRESH_JOB.get("status") not in ("completed", "failed"):
         return
     terminal = dict(REFRESH_JOB)
-    terminal.pop("_baseline_ids", None)
     terminal.pop("_accepted_monotonic", None)
     REFRESH_JOB_HISTORY[job_id] = terminal
     REFRESH_JOB_HISTORY.move_to_end(job_id)
@@ -821,32 +826,25 @@ def get_refresh_job_status_response(job_id: str | None = None) -> tuple[bytes, i
 
 
 def _run_refresh_job(job_id: str) -> None:
-    global CURRENT_FETCH_JOB_ID
     new_count = 0
     new_ids = []
     error = ""
+    queue_ms = 0
     job_started = time.monotonic()
     try:
         with REFRESH_JOB_LOCK:
             accepted = REFRESH_JOB.get("_accepted_monotonic", job_started)
         queue_ms = record_phase(log, 'queue_wait', accepted, job_id=job_id)
-        before_ids = article_id_snapshot()
         with REFRESH_JOB_LOCK:
             if REFRESH_JOB["job_id"] != job_id:
                 return
-            # The pre-job snapshot already exists for the terminal difference.
-            # Reuse it to filter running progress instead of adding a status-time
-            # database scan for every poll.
-            REFRESH_JOB["_baseline_ids"] = before_ids
             REFRESH_JOB["stage"] = "fetching"
-        CURRENT_FETCH_JOB_ID = job_id
-        body, status = run_fetcher(before_ids)
+        body, status = run_fetcher(job_id)
         payload = json.loads(body)
         completed = 200 <= status < 300 and payload.get("status") == "ok"
-        if completed:
-            new_ids = _positive_article_ids(payload.get("new_ids"))
-            new_count = len(new_ids)
-        else:
+        new_ids = _positive_article_ids(payload.get("new_ids"))
+        new_count = len(new_ids)
+        if not completed:
             payload_error = payload.get("error")
             error = (
                 payload_error
@@ -860,17 +858,16 @@ def _run_refresh_job(job_id: str) -> None:
     with REFRESH_JOB_LOCK:
         if REFRESH_JOB["job_id"] != job_id:
             return
-        progress = _read_fetch_progress()
-        phases = progress.get("phase_durations_ms", {}) if progress and progress.get("job_id") == job_id else {}
+        phases = _progress_phases(_job_progress(job_id))
         REFRESH_JOB.update({
             "phase_durations_ms": phases,
             "status": "completed" if completed else "failed",
             "finished_at": int(time.time()),
             "stage": "completed" if completed else "failed",
-            "queue_wait_ms": queue_ms if 'queue_ms' in locals() else 0,
+            "queue_wait_ms": queue_ms,
             "server_duration_ms": round((time.monotonic()-job_started)*1000,3),
             "new_count": new_count,
-            "new_ids": new_ids if completed else [],
+            "new_ids": new_ids,
             "error": error,
         })
         _remember_terminal_job_locked()
@@ -895,7 +892,6 @@ def start_refresh_job(trigger: str = "manual") -> tuple[bytes, int]:
             "finished_at": None,
             "new_count": 0,
             "new_ids": [],
-            "_baseline_ids": set(),
             "error": "",
         })
         body = _refresh_job_json_locked()
@@ -911,6 +907,7 @@ def start_refresh_job(trigger: str = "manual") -> tuple[bytes, int]:
             if REFRESH_JOB["job_id"] == job_id and REFRESH_JOB["status"] == "running":
                 REFRESH_JOB.update({
                     "status": "failed",
+                    "stage": "failed",
                     "finished_at": int(time.time()),
                     "error": "refresh failed",
                 })

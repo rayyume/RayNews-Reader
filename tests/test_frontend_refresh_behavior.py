@@ -683,6 +683,7 @@ context.currentPage = 1;
 context.pageNavigationSequence = 0;
 context.pageNavigationPending = false;
 context.pendingCategory = null;
+context.failedCategory = null;
 context.programmaticScrollUntil = 0;
 context.CATEGORY_ORDER = [];
 context.sourceFilterGroups = {};

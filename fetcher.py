@@ -23,7 +23,7 @@ from urllib.parse import urljoin
 
 import requests
 from observability import record_phase, timed_phase
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, NavigableString, Tag
 
 from network_safety import safe_get
 from news_schema import enable_wal_mode, ensure_article_schema
@@ -64,7 +64,7 @@ PROGRESS_FILE = OUTPUT_DIR / "fetch_progress.json"
 # Set by refresh_server.py via subprocess env when it launches this fetch cycle, so the
 # progress file we write can be matched to a job by exact ID rather than a
 # second-granularity timestamp heuristic. Empty when run standalone (e.g. manually,
-# or by tests) — write_fetch_progress() then just omits job_id from the payload.
+# or by tests).
 FETCH_JOB_ID = os.environ.get("FETCH_JOB_ID", "")
 MAX_WORKERS = 15
 REQUEST_TIMEOUT = 20
@@ -138,6 +138,16 @@ def init_db() -> sqlite3.Connection:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_source ON articles(source)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_title_updated_at ON articles(title_updated_at, id) WHERE title_updated_at IS NOT NULL")
     init_source_categories(conn)
+    if FETCH_JOB_ID:
+        conn.execute("CREATE TABLE IF NOT EXISTS refresh_inserts "
+                     "(article_id INTEGER PRIMARY KEY, job_id TEXT NOT NULL)")
+        conn.execute("DELETE FROM refresh_inserts WHERE job_id != ?", (FETCH_JOB_ID,))
+        conn.execute("CREATE TRIGGER IF NOT EXISTS refresh_forget_deleted AFTER DELETE ON articles "
+                     "BEGIN DELETE FROM refresh_inserts WHERE article_id=OLD.id; END")
+        conn.create_function("current_fetch_job", 0, lambda: FETCH_JOB_ID)
+        conn.execute("CREATE TEMP TRIGGER refresh_record_insert AFTER INSERT ON main.articles "
+                     "WHEN NEW.id > 0 BEGIN INSERT OR REPLACE INTO refresh_inserts "
+                     "VALUES (NEW.id, current_fetch_job()); END")
     conn.commit()
     return conn
 
@@ -167,7 +177,10 @@ def upsert_articles(
     # title in readers/migrations. Keep a monotonic event time for changed source
     # titles so a poll cannot miss two updates within the same millisecond.
     # Inserts retain metadata for JSON bootstrap.
-    sql = """INSERT INTO articles
+    effective_source = "COALESCE(NULLIF(articles.group_source, ''), NULLIF(articles.feed_source, ''), articles.source)"
+    protected_source = f"""EXISTS (SELECT 1 FROM source_categories sc
+                WHERE sc.source = {effective_source} AND sc.status IN ('manual', 'classified'))"""
+    sql = f"""INSERT INTO articles
         (id, title, source, feed_source, origin_source, group_source, publisher_domain,
          source_detection_version, ingested_at, time, date, timestamp, thumb,
          has_full_content, telegraph_url, body_html, original_body_html, summary,
@@ -175,26 +188,16 @@ def upsert_articles(
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
             title = excluded.title,
-            source = CASE WHEN EXISTS (SELECT 1 FROM source_categories sc
-                WHERE sc.source = COALESCE(NULLIF(articles.group_source, ''), articles.source)
-                  AND sc.status IN ('manual', 'classified'))
+            source = CASE WHEN {protected_source}
                 THEN articles.source ELSE excluded.source END,
             feed_source = excluded.feed_source,
-            origin_source = CASE WHEN EXISTS (SELECT 1 FROM source_categories sc
-                WHERE sc.source = COALESCE(NULLIF(articles.group_source, ''), articles.source)
-                  AND sc.status IN ('manual', 'classified'))
+            origin_source = CASE WHEN {protected_source}
                 THEN articles.origin_source ELSE excluded.origin_source END,
-            group_source = CASE WHEN EXISTS (SELECT 1 FROM source_categories sc
-                WHERE sc.source = COALESCE(NULLIF(articles.group_source, ''), articles.source)
-                  AND sc.status IN ('manual', 'classified'))
-                THEN articles.group_source ELSE excluded.group_source END,
-            publisher_domain = CASE WHEN EXISTS (SELECT 1 FROM source_categories sc
-                WHERE sc.source = COALESCE(NULLIF(articles.group_source, ''), articles.source)
-                  AND sc.status IN ('manual', 'classified'))
+            group_source = CASE WHEN {protected_source}
+                THEN {effective_source} ELSE excluded.group_source END,
+            publisher_domain = CASE WHEN {protected_source}
                 THEN articles.publisher_domain ELSE excluded.publisher_domain END,
-            source_detection_version = CASE WHEN EXISTS (SELECT 1 FROM source_categories sc
-                WHERE sc.source = COALESCE(NULLIF(articles.group_source, ''), articles.source)
-                  AND sc.status IN ('manual', 'classified'))
+            source_detection_version = CASE WHEN {protected_source}
                 THEN articles.source_detection_version ELSE excluded.source_detection_version END,
             time = excluded.time,
             date = excluded.date,
@@ -273,8 +276,11 @@ def upsert_articles(
     if sync_sources:
         ensure_article_sources(conn)
     persisted_ids = sorted({int(row[0]) for row in rows if int(row[0]) > 0})
-    total_count = conn.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
-    log_message = f"SQLite: upserted {len(rows)} articles (total: {total_count})"
+    if FETCH_JOB_ID and not sync_sources:
+        persisted_ids = [article_id for article_id in persisted_ids if conn.execute(
+            "SELECT 1 FROM refresh_inserts WHERE article_id=? AND job_id=?", (article_id, FETCH_JOB_ID)
+        ).fetchone()]
+    log_message = f"SQLite: upserted {len(rows)} articles"
     conn.commit()
     # The commit is the final fallible batch operation. Logging is observational:
     # a broken sink must not make a durable batch look uncommitted and retry it.
@@ -448,6 +454,8 @@ def write_fetch_progress(
     global _FETCH_PROGRESS
     normalized_ids = []
     for value in inserted_ids or []:
+        if type(value) not in (int, str):
+            continue
         try:
             article_id = int(value)
         except (TypeError, ValueError):
@@ -536,8 +544,7 @@ def _clear_stream_payloads(
 
 def migrate_news_json(conn: sqlite3.Connection):
     """Import existing news.json into SQLite if DB is empty."""
-    count = conn.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
-    if count > 0:
+    if conn.execute("SELECT 1 FROM articles LIMIT 1").fetchone():
         return  # already migrated
     if not OUTPUT_FILE.exists():
         return
@@ -581,13 +588,41 @@ def fetch_telegram_page(before: str = "") -> str | None:
     url = TELEGRAM_LIST_URL
     params = {"before": before} if before else {}
     try:
-        log.info(f"Fetching Telegram: {url} before={before or '(latest)'}")
+        log.info("Fetching Telegram page")
         resp = requests.get(url, headers=HEADERS, params=params, timeout=REQUEST_TIMEOUT)
         resp.raise_for_status()
         return resp.text
     except Exception as e:
-        log.error(f"Telegram fetch failed: {e}")
+        log.error("Telegram fetch failed: %s", type(e).__name__)
         return None
+
+
+def telegram_title_text(element: Tag) -> str:
+    """Join inline markup verbatim and preserve Telegram's visible line breaks."""
+    parts = []
+    blocks = {"p", "div", "li", "blockquote", "pre", *(f"h{i}" for i in range(1, 7))}
+
+    def block_break():
+        if parts and not parts[-1].endswith(("\r", "\n")):
+            parts.append("\n")
+
+    def visit(node):
+        if type(node) is NavigableString:
+            parts.append(str(node))
+        elif isinstance(node, Tag) and node.name not in {"script", "style"}:
+            if node.name == "br":
+                parts.append("\n")
+                return
+            if node.name in blocks:
+                block_break()
+            for child in node.children:
+                visit(child)
+            if node.name in blocks:
+                block_break()
+
+    for child in element.children:
+        visit(child)
+    return "".join(parts).replace("\r\n", "\n").replace("\r", "\n").strip(" \t\n\f")
 
 
 def parse_messages(html: str) -> list[dict]:
@@ -671,6 +706,7 @@ def parse_messages(html: str) -> list[dict]:
             "feed_source": f"@{feed_channel.lstrip('@')}",
             "datetime": datetime_str,
             "text": content_text,
+            "title_text": telegram_title_text(text_el) if text_el else "",
             "html": content_html,
             "images": images,
             "videos": videos,
@@ -1395,7 +1431,7 @@ def process_message(msg: dict, orig_msg_id: int) -> dict:
     """Process a single Telegram message into a news entry."""
     content = msg["html"]
     text = msg["text"]
-    title = extract_title(text)
+    title = extract_title(msg.get("title_text", text))
     telegraph_url = extract_telegraph_url(content)
     feed_source = detect_feed_source(channel=msg.get("feed_source", ""))
     link_preview_url = msg.get("link_preview_url", "") or ""
@@ -1580,15 +1616,25 @@ def run():
     _FETCH_PHASE_TIMINGS.clear()
     global _FETCH_PROGRESS
     _FETCH_PROGRESS = (0, 0, [])
-    _set_fetch_phase('bootstrap')
+    inserted_ids: dict[int, None] = {}
 
     state = load_state()
     try:
         conn = init_db()
+        if FETCH_JOB_ID:
+            inserted_ids.update(dict.fromkeys(row[0] for row in conn.execute(
+                "SELECT article_id FROM refresh_inserts WHERE job_id=?", (FETCH_JOB_ID,)
+            )))
+        _FETCH_PROGRESS = (len(inserted_ids), 0, list(inserted_ids))
+        _set_fetch_phase('bootstrap')
         migrate_news_json(conn)
-        article_count = conn.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
+        if FETCH_JOB_ID:
+            inserted_ids.update(dict.fromkeys(row[0] for row in conn.execute(
+                "SELECT article_id FROM refresh_inserts WHERE job_id=?", (FETCH_JOB_ID,)
+            )))
+        has_articles = conn.execute("SELECT 1 FROM articles LIMIT 1").fetchone()
         conn.close()
-        if article_count == 0 and state.get("last_seen_id", 0) > 0:
+        if not has_articles and state.get("last_seen_id", 0) > 0:
             log.warning(
                 "SQLite articles table is empty but fetcher_state has "
                 f"last_seen_id={state.get('last_seen_id')}; forcing bootstrap fetch"
@@ -1597,6 +1643,7 @@ def run():
     except Exception as e:
         log.error(f"SQLite bootstrap check failed: {e}")
 
+    _FETCH_PROGRESS = (len(inserted_ids), 0, list(inserted_ids))
     _set_fetch_phase('telegram_list')
     telegram_fetch_started_at = time.monotonic()
     messages, highest_observed_id = fetch_all_new_messages(state)
@@ -1634,11 +1681,8 @@ def run():
         log.info(f"[timing] Fetch cycle total: {time.monotonic() - cycle_started_at:.2f}s (no new messages)")
         return
 
-    # Reset progress for this cycle before streaming starts, so a stale value from a
-    # previous run/crash is never mistaken for current progress (see
-    # write_fetch_progress() / refresh_server.py's started_at guard).
+    _FETCH_PROGRESS = (len(inserted_ids), len(messages), list(inserted_ids))
     _set_fetch_phase('fulltext_and_ingest')
-    write_fetch_progress(0, len(messages), [])
 
     # Process new messages with thread pool, streaming completed articles into SQLite
     # in small batches as they finish (rather than one big upsert at the end) so
@@ -1651,7 +1695,6 @@ def run():
     executor = None
     futures: dict = {}
     inserted_total = 0
-    inserted_ids: dict[int, None] = {}
     last_commit_at = time.monotonic()
     fulltext_started_at = time.monotonic()
     try:

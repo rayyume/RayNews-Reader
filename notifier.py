@@ -5,7 +5,9 @@ import json
 import os
 import markdown
 import requests
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
+
+from public_urls import public_site_origin, safe_absolute_http_url
 
 from bs4 import BeautifulSoup, Comment, Declaration, Doctype, ProcessingInstruction
 
@@ -30,38 +32,6 @@ _NOTIFICATION_EMAIL_DANGEROUS_TAGS = {
 }
 
 
-def _safe_absolute_http_url(value: str) -> str | None:
-    """Return a stripped absolute HTTP(S) URL, or None for unsafe input."""
-    value = (value or "").strip()
-    if not value or any(char in value for char in "\r\n\t"):
-        return None
-    try:
-        parsed = urlsplit(value)
-        port = parsed.port
-    except (TypeError, ValueError):
-        return None
-    if (
-        parsed.scheme.lower() not in {"http", "https"}
-        or not parsed.hostname
-        or parsed.username is not None
-        or parsed.password is not None
-        or port is not None and not 0 < port <= 65535
-    ):
-        return None
-    return value
-
-
-def _safe_public_base_url(value: str) -> str | None:
-    """Return a normalized public origin suitable for absolute proxy URLs."""
-    value = _safe_absolute_http_url(value)
-    if not value:
-        return None
-    parsed = urlsplit(value)
-    if parsed.query or parsed.fragment or parsed.path not in {"", "/"}:
-        return None
-    return f"{parsed.scheme.lower()}://{parsed.netloc}"
-
-
 def render_notification_email_body(body: str, fmt: str = "plain") -> str:
     """Render a notification body for email, sanitizing Markdown as HTML."""
     body = body or ""
@@ -83,9 +53,7 @@ def render_notification_email_body(body: str, fmt: str = "plain") -> str:
     for tag in list(soup.find_all(_NOTIFICATION_EMAIL_DANGEROUS_TAGS)):
         tag.decompose()
 
-    public_url = _safe_public_base_url(
-        os.environ.get("RAYNEWS_PUBLIC_URL", "")
-    )
+    public_url = public_site_origin()
     for tag in list(soup.find_all(True)):
         if tag.name not in _NOTIFICATION_EMAIL_TAGS:
             tag.unwrap()
@@ -99,7 +67,7 @@ def render_notification_email_body(body: str, fmt: str = "plain") -> str:
         }
 
         if tag.name == "a":
-            href = _safe_absolute_http_url(tag.get("href", ""))
+            href = safe_absolute_http_url(tag.get("href", ""))
             if href:
                 tag["href"] = href
                 tag["target"] = "_blank"
@@ -107,7 +75,7 @@ def render_notification_email_body(body: str, fmt: str = "plain") -> str:
             else:
                 tag.attrs.pop("href", None)
         elif tag.name == "img":
-            src = _safe_absolute_http_url(tag.get("src", ""))
+            src = safe_absolute_http_url(tag.get("src", ""))
             if not src or not public_url:
                 tag.decompose()
                 continue
@@ -232,8 +200,8 @@ def send_daily_summary_email(api_key: str, to_email: str,
         f"入选中 {with_summary} 篇已有摘要"
         if with_summary is not None else "入选摘要覆盖未统计"
     )
-    public_url = os.environ.get("RAYNEWS_PUBLIC_URL", "").rstrip("/")
-    footer_link = f'<a href="{public_url}">打开 RayNews</a>' if public_url else "RayNews"
+    public_url = public_site_origin()
+    footer_link = f'<a href="{html.escape(public_url, quote=True)}">打开 RayNews</a>' if public_url else "RayNews"
     subtitle = f"{total} 篇原始 · {deduped} 篇去重 · 入选 {selected} 篇 · {summary_count}"
     html = f"""<!DOCTYPE html>
 <html>

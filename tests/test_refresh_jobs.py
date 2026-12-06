@@ -124,13 +124,12 @@ def test_start_refresh_job_returns_before_worker_finishes(monkeypatch):
     release = threading.Event()
     entered = threading.Event()
 
-    def slow_fetcher(existing_article_ids):
+    def slow_fetcher(job_id):
         entered.set()
         release.wait(2)
         return json.dumps({"status": "ok"}).encode(), 200
 
     monkeypatch.setattr(refresh_server, "run_fetcher", slow_fetcher)
-    monkeypatch.setattr(refresh_server, "article_id_snapshot", lambda: set())
 
     body, status = refresh_server.start_refresh_job("manual")
     payload = json.loads(body)
@@ -142,31 +141,18 @@ def test_start_refresh_job_returns_before_worker_finishes(monkeypatch):
     assert wait_terminal()["status"] == "completed"
 
 
-def test_start_and_status_return_while_baseline_snapshot_is_slow(monkeypatch):
+def test_start_and_status_return_while_fetcher_is_slow(monkeypatch):
     reset_job(monkeypatch)
-    snapshot_entered = threading.Event()
-    release_snapshot = threading.Event()
+    fetch_entered = threading.Event()
+    release_fetch = threading.Event()
     start_returned = threading.Event()
     status_returned = threading.Event()
-    snapshots = iter(({1, 2}, {1, 2, 3}))
+    def slow_fetcher(job_id):
+        fetch_entered.set()
+        release_fetch.wait(2)
+        return json.dumps({"status": "ok", "new_ids": [3]}).encode(), 200
 
-    def slow_baseline_snapshot():
-        snapshot = next(snapshots)
-        if not snapshot_entered.is_set():
-            snapshot_entered.set()
-            release_snapshot.wait(2)
-        return snapshot
-
-    monkeypatch.setattr(refresh_server, "article_id_snapshot", slow_baseline_snapshot)
-    monkeypatch.setattr(
-        refresh_server,
-        "run_fetcher",
-        lambda existing_article_ids: (
-            json.dumps({"status": "ok", "new_ids": [3]}).encode(),
-            200,
-        ),
-    )
-
+    monkeypatch.setattr(refresh_server, "run_fetcher", slow_fetcher)
     start_results = []
 
     def start_job():
@@ -175,7 +161,7 @@ def test_start_and_status_return_while_baseline_snapshot_is_slow(monkeypatch):
 
     starter = threading.Thread(target=start_job)
     starter.start()
-    assert snapshot_entered.wait(1)
+    assert fetch_entered.wait(1)
 
     status_responses = []
     monkeypatch.setattr(
@@ -195,7 +181,7 @@ def test_start_and_status_return_while_baseline_snapshot_is_slow(monkeypatch):
 
     start_was_immediate = start_returned.wait(0.5)
     status_was_immediate = status_returned.wait(0.5)
-    release_snapshot.set()
+    release_fetch.set()
     starter.join(1)
     status_request.join(1)
 
@@ -213,12 +199,11 @@ def test_duplicate_start_returns_the_running_job(monkeypatch):
     reset_job(monkeypatch)
     release = threading.Event()
 
-    def slow_fetcher(existing_article_ids):
+    def slow_fetcher(job_id):
         release.wait(2)
         return json.dumps({"status": "ok"}).encode(), 200
 
     monkeypatch.setattr(refresh_server, "run_fetcher", slow_fetcher)
-    monkeypatch.setattr(refresh_server, "article_id_snapshot", lambda: set())
 
     first, first_status = refresh_server.start_refresh_job("manual")
     second, second_status = refresh_server.start_refresh_job("manual")
@@ -237,7 +222,7 @@ def test_concurrent_starts_coalesce_to_one_job(monkeypatch):
     results = []
     results_lock = threading.Lock()
 
-    def slow_fetcher(existing_article_ids):
+    def slow_fetcher(job_id):
         release_worker.wait(2)
         return json.dumps({"status": "ok"}).encode(), 200
 
@@ -248,7 +233,6 @@ def test_concurrent_starts_coalesce_to_one_job(monkeypatch):
             results.append(result)
 
     monkeypatch.setattr(refresh_server, "run_fetcher", slow_fetcher)
-    monkeypatch.setattr(refresh_server, "article_id_snapshot", lambda: set())
     callers = [threading.Thread(target=start_job) for _ in range(2)]
     for caller in callers:
         caller.start()
@@ -267,7 +251,6 @@ def test_concurrent_starts_coalesce_to_one_job(monkeypatch):
 @pytest.mark.parametrize("failure_point", ["construct", "start"])
 def test_thread_launch_failure_transitions_job_to_failed(monkeypatch, failure_point):
     reset_job(monkeypatch)
-    monkeypatch.setattr(refresh_server, "article_id_snapshot", lambda: set())
 
     class FailingThread:
         def __init__(self, **kwargs):
@@ -287,6 +270,7 @@ def test_thread_launch_failure_transitions_job_to_failed(monkeypatch, failure_po
     assert payload == current
     assert payload["job_id"]
     assert payload["status"] == "failed"
+    assert payload["stage"] == "failed"
     assert payload["finished_at"] is not None
     assert payload["error"] == "refresh failed"
     assert "/app/data" not in json.dumps(payload)
@@ -294,16 +278,10 @@ def test_thread_launch_failure_transitions_job_to_failed(monkeypatch, failure_po
 
 def test_refresh_job_reports_new_count_and_ids(monkeypatch):
     reset_job(monkeypatch)
-    snapshot_calls = []
+    received_jobs = []
 
-    def snapshot():
-        snapshot_calls.append(True)
-        return {1, 2}
-
-    received_baselines = []
-
-    def fetcher(existing_article_ids):
-        received_baselines.append(existing_article_ids)
+    def fetcher(job_id):
+        received_jobs.append(job_id)
         return json.dumps({
             "status": "ok",
             "returncode": 0,
@@ -312,7 +290,6 @@ def test_refresh_job_reports_new_count_and_ids(monkeypatch):
             "new_ids": [3, 4],
         }).encode(), 200
 
-    monkeypatch.setattr(refresh_server, "article_id_snapshot", snapshot)
     monkeypatch.setattr(
         refresh_server,
         "run_fetcher",
@@ -320,8 +297,7 @@ def test_refresh_job_reports_new_count_and_ids(monkeypatch):
     )
     refresh_server.start_refresh_job("manual")
     payload = wait_terminal()
-    assert snapshot_calls == [True]
-    assert received_baselines == [{1, 2}]
+    assert received_jobs == [payload["job_id"]]
     assert payload["status"] == "completed"
     assert payload["new_count"] == 2
     assert payload["new_ids"] == [3, 4]
@@ -330,11 +306,10 @@ def test_refresh_job_reports_new_count_and_ids(monkeypatch):
 
 def test_refresh_job_exposes_compact_failure(monkeypatch):
     reset_job(monkeypatch)
-    monkeypatch.setattr(refresh_server, "article_id_snapshot", lambda: set())
     monkeypatch.setattr(
         refresh_server,
         "run_fetcher",
-        lambda existing_article_ids: (
+        lambda job_id: (
             json.dumps({"status": "error", "error": "timeout"}).encode(),
             500,
         ),
@@ -349,11 +324,10 @@ def test_refresh_job_exposes_compact_failure(monkeypatch):
 
 def test_refresh_job_does_not_expose_internal_error_details(monkeypatch):
     reset_job(monkeypatch)
-    monkeypatch.setattr(refresh_server, "article_id_snapshot", lambda: set())
     monkeypatch.setattr(
         refresh_server,
         "run_fetcher",
-        lambda existing_article_ids: (
+        lambda job_id: (
             json.dumps({
                 "status": "error",
                 "error": "unable to open /app/data/news.db",
@@ -448,15 +422,16 @@ def test_terminal_job_remains_queryable_after_next_job_starts(monkeypatch):
     release_second = threading.Event()
     fetch_count = 0
 
-    def fetcher(existing_article_ids):
+    def fetcher(job_id):
         nonlocal fetch_count
         fetch_count += 1
         if fetch_count == 2:
             release_second.wait(2)
+        else:
+            return json.dumps({"status": "error", "error": "timeout", "new_ids": [7]}).encode(), 500
         return json.dumps({"status": "ok"}).encode(), 200
 
     monkeypatch.setattr(refresh_server, "run_fetcher", fetcher)
-    monkeypatch.setattr(refresh_server, "article_id_snapshot", lambda: set())
 
     first_body, _ = refresh_server.start_refresh_job("manual")
     first_id = json.loads(first_body)["job_id"]
@@ -468,6 +443,8 @@ def test_terminal_job_remains_queryable_after_next_job_starts(monkeypatch):
     current_lookup, current_status = refresh_server.get_refresh_job_status_response(second_id)
 
     assert second_status == 202
+    assert first_terminal["status"] == "failed"
+    assert first_terminal["new_ids"] == [7]
     assert json.loads(first_lookup) == first_terminal
     assert first_status == 200
     assert json.loads(current_lookup)["status"] == "running"
@@ -482,12 +459,11 @@ def test_terminal_history_is_bounded_and_unknown_ids_are_private(monkeypatch):
     monkeypatch.setattr(
         refresh_server,
         "run_fetcher",
-        lambda existing_article_ids: (
+        lambda job_id: (
             json.dumps({"status": "ok", "new_ids": []}).encode(),
             200,
         ),
     )
-    monkeypatch.setattr(refresh_server, "article_id_snapshot", lambda: set())
     completed_ids = []
 
     for _ in range(3):

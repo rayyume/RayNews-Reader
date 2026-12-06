@@ -218,14 +218,14 @@ def test_home_swipe_switches_categories_and_reserves_browser_edges(title_page, t
     assert page.evaluate('history.length') == initial_length
 
 
-def test_horizontal_swipe_shows_pending_category_and_accepts_another_swipe(title_page):
+@pytest.mark.parametrize("wheel", [False, True])
+def test_horizontal_navigation_switches_before_response_and_accepts_next_gesture(title_page, wheel, tmp_path):
     page, control, release = title_page
-    page.set_viewport_size({'width': 430, 'height': 932})
+    page.set_viewport_size({'width': 1280 if wheel else 430, 'height': 932})
     page.goto('http://raynews.test/')
     page.wait_for_function("pageMemoryBuffer.has(newsPageCacheKey(1, 'cat:News'))")
     page.evaluate("async () => { pageMemoryBuffer.clear(); await clearCachedNewsPages(); window.scrollTo(0, 670); }")
     page.wait_for_function('scrollY >= 650')
-    scroll_y = page.evaluate('scrollY')
     held = {}
 
     def route(request):
@@ -238,15 +238,25 @@ def test_horizontal_swipe_shows_pending_category_and_accepts_another_swipe(title
 
     page.route('**/api/news?*', route)
     install_swipe_probe(page)
-    assert page.evaluate("swipeCategory(325, 285, 470, 488, '#pagination button')") == [False, True, True]
-    expect(page.locator('#topCatBar .pending')).to_have_text('政经')
-    expect(page.locator('#topCatBar .active')).to_have_text('All')
-    assert page.evaluate('scrollY') == scroll_y
+    if wheel:
+        page.locator('#list .item').nth(5).hover()
+        page.mouse.wheel(40, 0)
+    else:
+        assert page.evaluate("swipeCategory(325, 285, 470, 488, '#pagination button')") == [False, True, True]
+    expect(page.locator('#topCatBar .active')).to_have_text('政经')
+    expect(page.locator('#list [role=status]')).to_have_text('加载中…')
+    assert page.evaluate('scrollY') == 0
     assert page.evaluate("!document.getElementById('overlay').classList.contains('open')")
-    page.evaluate("swipeCategory(325, 285, 475, 489, '#footer')")
-    expect(page.locator('#topCatBar .pending')).to_have_text('科技')
+    page.screenshot(path=str(tmp_path / ('category-loading-wheel.png' if wheel else 'category-loading-touch.png')))
+    if wheel:
+        page.locator('#list [role=status]').hover()
+        page.wait_for_timeout(260)
+        page.mouse.wheel(40, 0)
+    else:
+        page.evaluate("swipeCategory(325, 285, 475, 489, '#footer')")
+    expect(page.locator('#topCatBar .active')).to_have_text('科技')
     for _ in range(100):
-        if 'Tech' in held:
+        if 'News' in held and 'Tech' in held:
             break
         page.wait_for_timeout(20)
     held['Tech'].fulfill(json={'items': [{
@@ -255,10 +265,89 @@ def test_horizontal_swipe_shows_pending_category_and_accepts_another_swipe(title
     expect(page.locator('#topCatBar .active')).to_have_text('科技')
     expect(page.locator('#list .item-title')).to_have_text('Technology headline')
     expect(page.locator('#topCatBar .pending')).to_have_count(0)
+    held['News'].fulfill(json={'items': [], 'page': 1, 'total': 0})
     page.wait_for_function('titleReadsInFlight.has(901)')
     release(lambda ids: 901 in ids)
     expect(page.locator('#list .item-title')).to_have_text('翻译后的新闻标题 901')
     assert page.evaluate('scrollY') == 0
+
+
+def test_home_horizontal_wheel_uses_cached_category_without_waiting_for_network(title_page):
+    page, control, _ = title_page
+    control['enabled'] = False
+    page.goto('http://raynews.test/')
+    page.wait_for_function("readBufferedPage(1, 'cat:News') !== null")
+    held = []
+
+    def route(request):
+        if parse_qs(urlsplit(request.request.url).query).get('category') == ['News']:
+            held.append(request)
+        else:
+            request.fallback()
+
+    page.route('**/api/news?*', route)
+    page.evaluate("""() => {
+      window.wheelOnRoot = options => document.documentElement.dispatchEvent(new WheelEvent('wheel',
+        {bubbles: true, cancelable: true, ...options}));
+    }""")
+    assert page.evaluate('wheelOnRoot({deltaY: 100})')
+    expect(page.locator('#topCatBar .active')).to_have_text('All')
+    assert not page.evaluate('wheelOnRoot({deltaY: 100, shiftKey: true})')
+    expect(page.locator('#topCatBar .active')).to_have_text('政经')
+    expect(page.locator('#list .item-title').first).to_have_text('Original headline 1')
+    page.wait_for_function('!pageNavigationPending')
+    assert held
+    # Same-direction momentum should not skip a category, but reversing can
+    # immediately move back even when the earlier calibration is still held.
+    page.evaluate('wheelOnRoot({deltaX: 100})')
+    expect(page.locator('#topCatBar .active')).to_have_text('政经')
+    page.evaluate('wheelOnRoot({deltaX: -100})')
+    expect(page.locator('#topCatBar .active')).to_have_text('All')
+    expect(page.locator('#list .item-title').first).to_have_text('Original headline 1')
+    page.locator('#list .item').first.hover()
+    page.keyboard.down('Shift')
+    page.mouse.wheel(0, 100)
+    page.keyboard.up('Shift')
+    expect(page.locator('#topCatBar .active')).to_have_text('政经')
+
+
+@pytest.mark.parametrize('retry_control', ['category', 'button'])
+def test_home_swipe_load_failure_can_retry_current_category(title_page, retry_control):
+    page, control, _ = title_page
+    control['enabled'] = False
+    page.set_viewport_size({'width': 430, 'height': 932})
+    page.goto('http://raynews.test/')
+    page.wait_for_function("pageMemoryBuffer.has(newsPageCacheKey(1, 'cat:News'))")
+    page.evaluate('async () => { pageMemoryBuffer.clear(); await clearCachedNewsPages(); }')
+    held = []
+
+    def route(request):
+        if parse_qs(urlsplit(request.request.url).query).get('category') == ['News']:
+            held.append(request)
+        else:
+            request.fallback()
+
+    page.route('**/api/news?*', route)
+    initial_length = page.evaluate('history.length')
+    install_swipe_probe(page)
+    assert page.evaluate("swipeCategory(325, 260, 700, 711, 'html')") == [False, True, True]
+    expect(page.locator('#list [role=status]')).to_have_text('加载中…')
+    assert held
+    held.pop().fulfill(body='Invalid response', content_type='application/json')
+    retry = page.get_by_role('button', name='重试', exact=True)
+    expect(retry).to_be_visible()
+    page.evaluate('renderList()')
+    expect(retry).to_be_visible()
+    category = page.locator('#topCatBar .active')
+    expect(category).to_have_text('政经')
+    (category if retry_control == 'category' else retry).click()
+    expect(page.locator('#list [role=status]')).to_have_text('加载中…')
+    assert held
+    held.pop().fallback()
+    expect(page.locator('#list .item-title').first).to_have_text('Original headline 1')
+    expect(category).to_have_text('政经')
+    assert page.evaluate('history.length') == initial_length
+    assert 'category=News' in page.url
 
 
 def test_touch_scrolling_does_not_latch_article_hover_and_tap_still_opens(title_page):

@@ -68,6 +68,7 @@ def _empty_cgroup_memory() -> dict[str, str | int | None]:
         "max_bytes": None,
         "anon_bytes": None,
         "file_bytes": None,
+        "swap_bytes": None,
         "kernel_bytes": None,
         "slab_bytes": None,
     }
@@ -136,6 +137,7 @@ def read_cgroup_memory(root: str | Path = "/sys/fs/cgroup") -> dict[str, str | i
             max_bytes=_read_int(root_path / "memory.max"),
             anon_bytes=stat.get("anon"),
             file_bytes=stat.get("file"),
+            swap_bytes=_read_int(root_path / "memory.swap.current"),
             kernel_bytes=kernel_bytes,
             slab_bytes=slab_bytes,
         )
@@ -156,6 +158,7 @@ def read_cgroup_memory(root: str | Path = "/sys/fs/cgroup") -> dict[str, str | i
         max_bytes=_read_int(v1_root / "memory.limit_in_bytes"),
         anon_bytes=stat.get("total_rss", stat.get("rss")),
         file_bytes=stat.get("total_cache", stat.get("cache")),
+        swap_bytes=stat.get("total_swap", stat.get("swap")),
         kernel_bytes=kernel_bytes,
         slab_bytes=slab_bytes,
     )
@@ -209,12 +212,14 @@ def read_process_memory(proc_root: str | Path = "/proc") -> list[dict[str, Any]]
         if status is None:
             continue
         rss_kib = _status_int(status, "VmRSS")
+        swap_kib = _status_int(status, "VmSwap")
         processes.append(
             {
                 "pid": int(entry.name),
                 "name": status.get("Name", ""),
                 "cmdline": _read_cmdline(entry / "cmdline"),
                 "rss_bytes": rss_kib * 1024 if rss_kib is not None else None,
+                "swap_bytes": swap_kib * 1024 if swap_kib is not None else None,
                 "threads": _status_int(status, "Threads"),
             }
         )

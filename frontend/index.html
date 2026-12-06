@@ -406,13 +406,13 @@ body.body-scroll-lock{overflow:hidden!important}
 /* ═══ Admin Panel ═══════════════════════════════════ */
 .admin-body{overflow-x:hidden;overflow-y:auto;padding:16px 24px;flex:1}
 .admin-stat{display:flex;gap:16px;margin-bottom:16px}
-.admin-stat-box{flex:1;background:var(--bg);border-radius:10px;padding:12px 16px;text-align:center}
+.admin-stat-box{flex:1;min-width:0;background:var(--bg);border-radius:10px;padding:12px 16px;text-align:center}
 .admin-stat-num{font-size:22px;font-weight:800;color:var(--accent)}
 .admin-stat-label{font-size:11px;color:var(--text-3);margin-top:2px}
 .admin-stat-ring{width:72px;height:72px;border-radius:50%;display:grid;place-items:center;margin:0 auto 8px;background:conic-gradient(var(--accent) calc(var(--pct) * 1%),var(--border) 0)}
 .admin-stat-ring::before{content:"";grid-area:1/1;width:58px;height:58px;border-radius:50%;background:var(--bg)}
 .admin-stat-ring span{grid-area:1/1;z-index:1;font-size:13px;font-weight:800;color:var(--accent)}
-.admin-stat-detail{font-size:11px;color:var(--text-2);margin-top:5px;white-space:nowrap}
+.admin-stat-detail{font-size:11px;color:var(--text-2);margin-top:5px}
 .admin-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .admin-table{width:100%;min-width:440px;border-collapse:collapse;font-size:13px}
 .admin-table th{text-align:left;padding:8px 6px;color:var(--text-3);font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:0.05em;border-bottom:1px solid var(--border);white-space:nowrap}
@@ -1388,73 +1388,24 @@ async function verifyToken() {
   }
 }
 
-function getAvatarUrl(user) {
-  if (user.avatar_url) return user.avatar_url;
-  // Gravatar fallback
-  const email = (user.email || '').trim().toLowerCase();
-  const hash = md5(email);
-  return 'https://www.gravatar.com/avatar/' + hash + '?d=mp&s=80';
-}
-
-// Set an avatar <img> with a guaranteed letter fallback: gravatar.com is
-// unreachable from some networks (and a broken header avatar reads as a bug),
-// so any load failure swaps in the initial-letter tile instead.
 function applyAvatarToElements(img, letter, user) {
   if (!img || !letter || !user) return;
   const showLetter = () => {
     img.style.display = 'none';
     letter.style.display = '';
-    letter.textContent = ((user.nickname || user.email || '?')[0] || '?').toUpperCase();
+    letter.textContent = ((user.nickname || '?')[0] || '?').toUpperCase();
   };
+  if (!user.avatar_url) {
+    img.removeAttribute('src');
+    showLetter();
+    return;
+  }
   img.onerror = showLetter;
   img.onload = () => { img.style.display = ''; letter.style.display = 'none'; };
   img.style.display = '';
   letter.style.display = 'none';
-  img.src = getAvatarUrl(user);
-  // The (cached) failure may already have happened before the handlers were
-  // attached — complete + zero natural size means there is nothing to show.
+  img.src = user.avatar_url;
   if (img.complete && img.naturalWidth === 0) showLetter();
-}
-
-// Tiny MD5 implementation (RFC 1321) for Gravatar
-function md5(s) {
-  function F(b,c,d){return b&c|~b&d}
-  function G(b,c,d){return b&d|c&~d}
-  function H(b,c,d){return b^c^d}
-  function I(b,c,d){return c^(b|~d)}
-  function rol(n,b){return n<<b|n>>>32-b}
-  function ff(a,b,c,d,x,s,t){return a=rol(a+F(b,c,d)+x+t|0,s),a+b|0}
-  function gg(a,b,c,d,x,s,t){return a=rol(a+G(b,c,d)+x+t|0,s),a+b|0}
-  function hh(a,b,c,d,x,s,t){return a=rol(a+H(b,c,d)+x+t|0,s),a+b|0}
-  function ii(a,b,c,d,x,s,t){return a=rol(a+I(b,c,d)+x+t|0,s),a+b|0}
-  var w=[],i,k,aa,bb,cc,dd,a=1732584193,b=-271733879,c=-1732584194,d=271733878;
-  s=unescape(encodeURIComponent(s));
-  for(i=0;i<s.length;i++)w[i>>2]|=s.charCodeAt(i)<<(i%4<<3);
-  w[i>>2]|=128<<(i%4<<3);
-  for(k=(i+8>>6<<4)+14,kk=0;kk<k;kk++)w[kk]=0;
-  w[k-1]=i*8;
-  for(i=0;i<w.length;i+=16){
-    aa=a,bb=b,cc=c,dd=d;
-    a=ff(a,b,c,d,w[i+0],7,-680876936);d=ff(d,a,b,c,w[i+1],12,-389564586);c=ff(c,d,a,b,w[i+2],17,606105819);b=ff(b,c,d,a,w[i+3],22,-1044525330);
-    a=ff(a,b,c,d,w[i+4],7,-176418897);d=ff(d,a,b,c,w[i+5],12,1200080426);c=ff(c,d,a,b,w[i+6],17,-1473231341);b=ff(b,c,d,a,w[i+7],22,-45705983);
-    a=ff(a,b,c,d,w[i+8],7,1770035416);d=ff(d,a,b,c,w[i+9],12,-1958414417);c=ff(c,d,a,b,w[i+10],17,-42063);b=ff(b,c,d,a,w[i+11],22,-1990404162);
-    a=ff(a,b,c,d,w[i+12],7,1804603682);d=ff(d,a,b,c,w[i+13],12,-40341101);c=ff(c,d,a,b,w[i+14],17,-1502002290);b=ff(b,c,d,a,w[i+15],22,1236535329);
-    a=gg(a,b,c,d,w[i+1],5,-165796510);d=gg(d,a,b,c,w[i+6],9,-1069501632);c=gg(c,d,a,b,w[i+11],14,643717713);b=gg(b,c,d,a,w[i+0],20,-373897302);
-    a=gg(a,b,c,d,w[i+5],5,-701558691);d=gg(d,a,b,c,w[i+10],9,38016083);c=gg(c,d,a,b,w[i+15],14,-660478335);b=gg(b,c,d,a,w[i+4],20,-405537848);
-    a=gg(a,b,c,d,w[i+9],5,568446438);d=gg(d,a,b,c,w[i+14],9,-1019803690);c=gg(c,d,a,b,w[i+3],14,-187363961);b=gg(b,c,d,a,w[i+8],20,1163531501);
-    a=gg(a,b,c,d,w[i+13],5,-1444681467);d=gg(d,a,b,c,w[i+2],9,-51403784);c=gg(c,d,a,b,w[i+7],14,1735328473);b=gg(b,c,d,a,w[i+12],20,-1926607734);
-    a=hh(a,b,c,d,w[i+5],4,-378558);d=hh(d,a,b,c,w[i+8],11,-2022574463);c=hh(c,d,a,b,w[i+11],16,1839030562);b=hh(b,c,d,a,w[i+14],23,-35309556);
-    a=hh(a,b,c,d,w[i+1],4,-1530992060);d=hh(d,a,b,c,w[i+4],11,1272893353);c=hh(c,d,a,b,w[i+7],16,-155497632);b=hh(b,c,d,a,w[i+10],23,-1094730640);
-    a=hh(a,b,c,d,w[i+13],4,681279174);d=hh(d,a,b,c,w[i+0],11,-358537222);c=hh(c,d,a,b,w[i+3],16,-722521979);b=hh(b,c,d,a,w[i+6],23,76029189);
-    a=hh(a,b,c,d,w[i+9],4,-640364487);d=hh(d,a,b,c,w[i+12],11,-421815835);c=hh(c,d,a,b,w[i+15],16,530742520);b=hh(b,c,d,a,w[i+2],23,-995338651);
-    a=ii(a,b,c,d,w[i+0],6,-198630844);d=ii(d,a,b,c,w[i+7],10,1126891415);c=ii(c,d,a,b,w[i+14],15,-1416354905);b=ii(b,c,d,a,w[i+5],21,-57434055);
-    a=ii(a,b,c,d,w[i+12],6,1700485571);d=ii(d,a,b,c,w[i+3],10,-1894986606);c=ii(c,d,a,b,w[i+10],15,-1051523);b=ii(b,c,d,a,w[i+1],21,-2054922799);
-    a=ii(a,b,c,d,w[i+8],6,1873313359);d=ii(d,a,b,c,w[i+15],10,-30611744);c=ii(c,d,a,b,w[i+6],15,-1560198380);b=ii(b,c,d,a,w[i+13],21,1309151649);
-    a=ii(a,b,c,d,w[i+4],6,-145523070);d=ii(d,a,b,c,w[i+11],10,-1120210379);c=ii(c,d,a,b,w[i+2],15,718787259);b=ii(b,c,d,a,w[i+9],21,-343485551);
-    a=a+aa|0,b=b+bb|0,c=c+cc|0,d=d+dd|0;
-  }
-  return (hex(a)+hex(b)+hex(c)+hex(d)).toLowerCase();
-  function hex(n){var h='0123456789abcdef',s='';for(var i=0;i<4;i++)s=h[(n>>(i*8+4))&15]+h[(n>>(i*8))&15]+s;return s}
 }
 
 // ═══ Avatar Upload ════════════════════════════════════
@@ -2443,6 +2394,7 @@ function topCatEntries() {
 }
 
 let pendingCategory = null;
+let failedCategory = null;
 
 // renderFilters() (and thus this) runs on every background refresh, not just
 // on user clicks. Rebuilding the button DOM every time can swap the node out
@@ -3747,9 +3699,16 @@ async function loadServerStats() {
   if (data.server_date) serverTodayDate = data.server_date;
   const s = data.storage, disk = data.disk, ic = data.image_cache, c = data.counts, ct = data.container;
   const tc = data.tts_cache;
+  const memory = ct?.memory_breakdown;
+  const refreshProcess = ct?.refresh_process;
+  const memoryRows = [
+    ['文件缓存', memory?.file_bytes], ['匿名内存', memory?.anon_bytes],
+    ['容器 Swap', memory?.swap_bytes], ['刷新进程 RSS', refreshProcess?.rss_bytes],
+    ['刷新进程 Swap', refreshProcess?.swap_bytes],
+  ];
   const cachePct = ic && ic.max_bytes ? Math.min(100, Math.round(ic.used_bytes / ic.max_bytes * 100)) : 0;
   const ttsPct = tc?.max_bytes ? Math.min(100, Math.round(tc.used_bytes / tc.max_bytes * 100)) : 0;
-  const memPct = ct && ct.mem_limit_bytes ? Math.min(100, Math.round(ct.mem_used_bytes / ct.mem_limit_bytes * 100)) : null;
+  const memPct = ct?.mem_used_bytes != null && ct.mem_limit_bytes ? Math.min(100, Math.round(ct.mem_used_bytes / ct.mem_limit_bytes * 100)) : null;
   const box = (num, label) => `<div class="admin-stat-box"><div class="admin-stat-num">${num}</div><div class="admin-stat-label">${label}</div></div>`;
   const ring = (pct, label, detail) => `<div class="admin-stat-box"><div class="admin-stat-ring" style="--pct:${Math.max(0, Math.min(100, pct || 0))}"><span>${Math.round(pct || 0)}%</span></div><div class="admin-stat-label">${label}</div><div class="admin-stat-detail">${detail}</div></div>`;
   const diskPct = disk && disk.total ? Math.round(disk.used / disk.total * 100) : 0;
@@ -3783,6 +3742,7 @@ async function loadServerStats() {
     </div>
     ${tc ? `<div style="margin-top:14px"><div class="admin-stat-label">TTS 音频缓存用量 ${formatBytes(tc.used_bytes)} / ${formatBytes(tc.max_bytes)} (${ttsPct}%)</div>${bar(ttsPct)}</div>` : ''}
     ${memPct !== null ? `<div style="margin-top:12px"><div class="admin-stat-label">容器内存 ${formatBytes(ct.mem_used_bytes)} / ${formatBytes(ct.mem_limit_bytes)} (${memPct}%)</div>${bar(memPct)}</div>` : ''}
+    ${memoryRows.map(([label, bytes]) => row(label, bytes == null ? 'N/A' : formatBytes(bytes))).join('')}
     <div style="margin-top:12px;font-size:12px;color:var(--text-3)">磁盘: 已用 ${formatBytes(disk.used)} / 共 ${formatBytes(disk.total)}${ct && ct.cpu_count ? ' · CPU 核心 ' + ct.cpu_count : ''}</div>
   `;
   body.dataset.loaded = '1';
@@ -4432,8 +4392,7 @@ function renderDailySummaryBody() {
       '<div class="daily-summary-content">' +
       // Same safe pipeline as notification bodies (renderNotifBodyHtml): the digest
       // is LLM-generated from article content, so a prompt-injection payload (e.g. a
-      // javascript: link) must not reach innerHTML unsanitized. Article links are
-      // absolute https://…/#/article/… URLs, which the whitelist keeps intact.
+      // javascript: link) must not reach innerHTML unsanitized.
       sanitizeTranslatedHtml(proxyImages(renderMarkdown(normalizeDailySummaryMarkdown(data.summary)))) +
       '</div><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px">' +
       '<p style="font-size:11px;color:var(--text-3);margin:0">于 ' + generatedTime + ' 基于 ' + data.article_count + ' 篇文章生成</p>' +
@@ -5395,8 +5354,7 @@ function openNotifications() {
   if (!authToken) { showToast('🔒 登录后才能查看通知'); showAuth(); return; }
   const overlay = document.getElementById('notifOverlay');
   // The daily-summary notification body is the digest Markdown, whose article
-  // links are absolute (https://…/#/article/…) and are sanitized with
-  // target="_blank". Intercept them the same way the digest panel does so a tap
+  // links are sanitized with target="_blank". Intercept them so a tap
   // opens the in-app article overlay instead of a new browser tab.
   const notifBody = document.getElementById('notifBody');
   if (notifBody && !notifBody.dataset.linkHandlerBound) {
@@ -6608,6 +6566,10 @@ function renderColdStartError(message) {
   list.innerHTML = '<div class="empty"><div class="empty-icon">📡</div><p>' + esc(message) + '</p><button class="refresh-btn" onclick="retryColdStartLoad()" style="margin-top:12px">重试</button></div>';
 }
 
+function renderCategoryLoadError() {
+  document.getElementById('list').innerHTML = '<div class="empty"><div class="empty-icon">📡</div><p>加载失败，请重试</p><button class="refresh-btn" onclick="selectFilter(filter)" style="margin-top:12px">重试</button></div>';
+}
+
 function renderSourceDeepLinkError(message) {
   const list = document.getElementById('list');
   if (!list || news.length || list.querySelector('.item[data-id]')) return;
@@ -6615,6 +6577,7 @@ function renderSourceDeepLinkError(message) {
 }
 
 function applyNewsPage(data, page, activeFilter, { animate = false, preserveDom = false } = {}) {
+  failedCategory = null;
   news = Array.isArray(data.items) ? data.items : [];
   // Reconciliation can keep all existing cards, so it does not necessarily
   // call renderList(). Title hydration belongs to the data-application path.
@@ -7514,11 +7477,15 @@ async function selectFilterFromTopBar(value, direction = 0, fromSwipe = false) {
   const previousPage = currentPage;
   const previousScrollY = window.scrollY || document.documentElement.scrollTop || 0;
 
+  if (pendingCategory === value) return;
+  const retrying = failedCategory === value && value === previousFilter && previousPage === 1;
+  const immediate = fromSwipe || pendingCategory !== null || retrying;
+
   // Re-activating the current first-page category is a viewport action only.
   // Preserve the current view identity so an in-flight manual refresh can keep
   // applying to this unchanged list. Only invalidate an older page navigation
   // when one is actually pending, otherwise its late result could still win.
-  if (value === previousFilter && previousPage === 1) {
+  if (value === previousFilter && previousPage === 1 && !retrying) {
     if (fromSwipe && pageNavigationPending) {
       ++pageNavigationSequence;
       pageRequestController?.abort();
@@ -7551,42 +7518,48 @@ async function selectFilterFromTopBar(value, direction = 0, fromSwipe = false) {
   const navigationSeq = ++pageNavigationSequence;
   let transitionList = null;
   let targetData = null;
-  let nearTopReached = fromSwipe;
+  let nearTopReached = immediate;
   let pageApplied = false;
   const ownsUnappliedNavigation = () => (
     navigationSeq === pageNavigationSequence
-    && filter === previousFilter
-    && currentPage === previousPage
-    && (!fromSwipe || !hasBlockingOverlayOpen())
+    && filter === (immediate ? value : previousFilter)
+    && currentPage === (immediate ? 1 : previousPage)
   );
   const applyTargetWhenReady = () => {
     if (pageApplied || !targetData || !nearTopReached || !ownsUnappliedNavigation()) return;
-    if (fromSwipe) {
-      programmaticScrollUntil = Date.now() + 300;
-      window.scrollTo(0, 0);
-    }
-    applyFilterSelectionState(value);
+    if (!immediate) applyFilterSelectionState(value);
+    pendingCategory = null;
     transitionList = applyPageDuringScroll(targetData, 1, value, direction);
     pageApplied = true;
   };
+  const handleFailure = () => {
+    if (ownsUnappliedNavigation()) {
+      if (immediate) {
+        failedCategory = value;
+        renderCategoryLoadError();
+      } else window.scrollTo(0, previousScrollY);
+    }
+  };
 
   setPageNavigationPending(true);
-  if (fromSwipe) {
+  if (immediate) {
     pendingCategory = value;
-    renderTopCatBar();
-    const tab = document.querySelector('#topCatBar .topcat-btn.pending');
-    tab?.scrollIntoView({block: 'nearest', inline: 'nearest'});
+    failedCategory = null;
+    categoryPageMotion?.cancel();
+    applyFilterSelectionState(value);
+    news = [];
+    currentTotal = 0;
+    lastNewsDiagnostics = null;
+    renderList();
+    programmaticScrollUntil = Date.now() + 300;
+    window.scrollTo(0, 0);
+    syncListUrl(fromSwipe || retrying ? {replace: true} : {push: true});
+    document.querySelector('#topCatBar .topcat-btn.active')?.scrollIntoView({block: 'nearest', inline: 'nearest'});
   } else {
-    if (pendingCategory !== null) {
-      pendingCategory = null;
-      renderTopCatBar();
-    }
     programmaticScrollUntil = Date.now() + 1200;
   }
   try {
-    // Taps prepare data alongside the scroll. Swipes keep the old scroll
-    // position until the destination snapshot is ready to commit.
-    const loading = fromSwipe
+    const loading = immediate
       ? prepareNewsPageNavigation(1, value, {interactive: true})
       : preparePageNavigation(1, value);
     const dataPromise = Promise.resolve(loading).then(data => {
@@ -7594,7 +7567,7 @@ async function selectFilterFromTopBar(value, direction = 0, fromSwipe = false) {
       applyTargetWhenReady();
       return data;
     });
-    const scrollPromise = fromSwipe ? Promise.resolve(true) : scrollPageToTop({
+    const scrollPromise = immediate ? Promise.resolve(true) : scrollPageToTop({
       onNearTop: () => {
         nearTopReached = true;
         applyTargetWhenReady();
@@ -7608,18 +7581,18 @@ async function selectFilterFromTopBar(value, direction = 0, fromSwipe = false) {
       applyTargetWhenReady();
     }
     if (!data || !pageApplied) {
-      if (!fromSwipe && ownsUnappliedNavigation()) window.scrollTo(0, previousScrollY);
+      handleFailure();
       return;
     }
 
     stabilizePageTop();
     if (!data.navigationFallback) consumePendingNewArticles(value);
-    syncListUrl(fromSwipe ? {replace: true} : {push: true});
+    if (!immediate) syncListUrl({push: true});
     scheduleAdjacentPagePrefetch(1, value, Number(data.total || 0));
     if (fromSwipe) prefetchAdjacentCategories(value);
     if (window.matchMedia && window.matchMedia('(max-width: 768px)').matches) closeSidebar();
   } catch (error) {
-    if (!fromSwipe && ownsUnappliedNavigation()) window.scrollTo(0, previousScrollY);
+    handleFailure();
     console.error('Top category navigation failed', error);
   } finally {
     if (navigationSeq === pageNavigationSequence) setPageNavigationPending(false);
@@ -8080,6 +8053,17 @@ function renderList() {
   const items = filteredNews();
   if (!authToken) currentPage = 1;
   const el = document.getElementById('list');
+
+  if (pendingCategory === filter && pageNavigationPending && !items.length) {
+    document.getElementById('count').textContent = '';
+    el.innerHTML = '<div class="empty" role="status">加载中…</div>';
+    renderPagination(0);
+    return;
+  }
+  if (failedCategory === filter && !items.length) {
+    renderCategoryLoadError();
+    return;
+  }
 
   // Nothing has come back from the server yet (e.g. renderList() gets
   // triggered incidentally — like logout()'s cleanup — while the very first
@@ -10008,7 +9992,7 @@ function sanitizeTranslatedHtml(html) {
       });
       if (tag === 'a' && el.getAttribute('href')) {
         const href = el.getAttribute('href').trim();
-        if (!/^https?:\/\/|^mailto:/i.test(href)) {
+        if (!/^https?:\/\/|^mailto:|^\/#\/article\/\d{2}-\d{2}-\d{2}-\d+$/i.test(href)) {
           el.removeAttribute('href');
         } else {
           el.setAttribute('rel', 'noopener noreferrer');
@@ -10894,7 +10878,7 @@ if (navigator.standalone || (window.matchMedia('(display-mode: standalone)').mat
   let wheelDistance = 0;
   let wheelUsed = false;
   let wheelTimer;
-  const canSwipe = target => (home.contains(target) || target === document.body)
+  const canSwipe = target => (home.contains(target) || target === document.body || target === root)
     && !hasBlockingOverlayOpen()
     && !target.closest('#topCatBar, #sidebar, #sidebarBackdrop, #userMenu, input, select, textarea, [contenteditable]')
     && !(window.matchMedia('(max-width: 768px)').matches && document.getElementById('sidebar')?.classList.contains('open'));
@@ -10959,13 +10943,16 @@ if (navigator.standalone || (window.matchMedia('(display-mode: standalone)').mat
   }, {passive: false});
   document.addEventListener('touchcancel', clearGesture, {passive: true});
   document.addEventListener('wheel', event => {
-    if (event.ctrlKey || !canSwipe(event.target) || Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.5) return;
+    if (event.ctrlKey || !canSwipe(event.target)) return;
+    const delta = event.shiftKey ? event.deltaX || event.deltaY : event.deltaX;
+    if (!delta || (!event.shiftKey && Math.abs(delta) <= Math.abs(event.deltaY) * 1.5)) return;
     if (event.cancelable) event.preventDefault();
     clearTimeout(wheelTimer);
     wheelTimer = setTimeout(() => { wheelDistance = 0; wheelUsed = false; }, 240);
+    if (wheelDistance * delta < 0) { wheelUsed = false; wheelDistance = 0; }
     if (wheelUsed) return;
-    wheelDistance += event.deltaX * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 80 : 1);
-    if (Math.abs(wheelDistance) < 70) return;
+    wheelDistance += delta * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 80 : 1);
+    if (Math.abs(wheelDistance) < (event.deltaMode === 1 ? 16 : 32)) return;
     wheelUsed = true;
     moveCategory(wheelDistance > 0 ? 1 : -1);
   }, {passive: false});

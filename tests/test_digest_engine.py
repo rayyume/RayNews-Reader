@@ -272,9 +272,15 @@ def test_beijing_cutoff_and_shared_category_mapping(tmp_path, monkeypatch):
                      (article_id, f"新闻{article_id}", seen, seen))
     conn.commit()
     conn.close()
+    monkeypatch.delenv("RAYNEWS_PUBLIC_URL", raising=False)
     rows = web_server._fetch_articles_by_date("2026-09-23")
     assert [r["id"] for r in rows] == [1, 2]
     assert all(r["category"] == "Tech" for r in rows)
+    assert rows[0]["url"] == "/#/article/26-09-22-1"
+    monkeypatch.setenv("RAYNEWS_PUBLIC_URL", "https://reader.example.test:8443/")
+    assert web_server._fetch_articles_by_date("2026-09-23")[0]["url"] == (
+        "https://reader.example.test:8443/#/article/26-09-22-1"
+    )
     assert [r["id"] for r in web_server._fetch_articles_by_date("2026-09-24")] == [3]
 
 
