@@ -509,7 +509,8 @@ def _ensure_source_tables(conn: sqlite3.Connection) -> None:
     Cheap no-op once they exist, so it's safe on the read path — unlike the full
     init_source_categories(), which also seeds rows and commits.
     """
-    required = {"source_categories", "source_category_definitions", "publisher_domains"}
+    required = {"source_categories", "source_category_definitions", "publisher_domains",
+                "source_aliases", "user_source_categories", "user_source_aliases"}
     tables = {
         row[0] for row in conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'"
@@ -526,7 +527,24 @@ _source_guard_local = threading.local()
 _maintenance_last_run = 0.0
 
 
+_EFFECTIVE_SOURCE = "COALESCE(NULLIF({p}group_source, ''), NULLIF({p}feed_source, ''), {p}source)"
+_MAINTENANCE_SCHEMA_VERSION = 4
+
+
+def _queue_source_sql(expression, from_clause="", where_clause=""):
+    return (f"INSERT INTO source_maintenance_pending(source) SELECT {expression} {from_clause} "
+            f"WHERE {expression} IS NOT NULL {where_clause} ON CONFLICT(source) DO NOTHING; ")
+
+
 def _ensure_maintenance_state(conn):
+    try:
+        current = conn.execute("SELECT schema_version FROM source_maintenance_state WHERE id=1").fetchone()
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc) and "no such column" not in str(exc):
+            raise
+    else:
+        if current and current[0] >= _MAINTENANCE_SCHEMA_VERSION:
+            return
     conn.execute("CREATE TABLE IF NOT EXISTS source_maintenance_state ("
                  "id INTEGER PRIMARY KEY CHECK(id=1), generation INTEGER NOT NULL DEFAULT 1, "
                  "maintained INTEGER NOT NULL DEFAULT 0, manual_generation INTEGER NOT NULL DEFAULT 0, reconciled_at REAL NOT NULL DEFAULT 0, "
@@ -535,37 +553,52 @@ def _ensure_maintenance_state(conn):
     columns = {row[1] for row in conn.execute('PRAGMA table_info(source_maintenance_state)')}
     if 'schema_version' not in columns:
         conn.execute('ALTER TABLE source_maintenance_state ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 0')
-    if conn.execute('SELECT schema_version FROM source_maintenance_state WHERE id=1').fetchone()[0] >= 2:
+    if conn.execute('SELECT schema_version FROM source_maintenance_state WHERE id=1').fetchone()[0] >= _MAINTENANCE_SCHEMA_VERSION:
         return
-    for name in ('source_dirty_insert','source_dirty_delete','source_dirty_update'):
-        conn.execute(f'DROP TRIGGER IF EXISTS {name}')
-    for table in ('source_aliases','source_categories'):
-        for event in ('INSERT','UPDATE','DELETE'):
-            conn.execute(f'DROP TRIGGER IF EXISTS {table}_dirty_{event}')
-    # Triggers catch writes from all processes, including imports and direct
-    # deletion paths; updates that do not change identity do not dirty it.
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='articles' AND type='table'").fetchone():
-        for suffix, event, condition in (
-            ('insert', 'INSERT', ''), ('delete', 'DELETE', ''),
-            ('update', 'UPDATE OF group_source, feed_source, source, source_detection_version, source_detection_last_attempt_at',
-             'WHEN OLD.group_source IS NOT NEW.group_source OR OLD.feed_source IS NOT NEW.feed_source OR OLD.source IS NOT NEW.source OR OLD.source_detection_version IS NOT NEW.source_detection_version OR OLD.source_detection_last_attempt_at IS NOT NEW.source_detection_last_attempt_at'),
-        ):
-            conn.execute(f"CREATE TRIGGER IF NOT EXISTS source_dirty_{suffix} AFTER {event} ON articles {condition} "
-                         "BEGIN UPDATE source_maintenance_state SET generation=generation+1 WHERE id=1; END")
-    for table in ('source_aliases', 'source_categories'):
-        for event in ('INSERT', 'UPDATE', 'DELETE'):
-            condition = ''
-            if table == 'source_categories':
-                if event == 'INSERT':
-                    condition = "WHEN NEW.status IN ('manual','classified')"
-                elif event == 'DELETE':
-                    condition = "WHEN OLD.status IN ('manual','classified')"
-                else:
-                    condition = 'WHEN OLD.status IS NOT NEW.status OR OLD.source IS NOT NEW.source OR OLD.label IS NOT NEW.label OR OLD.category IS NOT NEW.category'
-            conn.execute(f"CREATE TRIGGER IF NOT EXISTS {table}_dirty_{event} AFTER {event} ON {table} {condition} "
-                         "BEGIN UPDATE source_maintenance_state SET generation=generation+1 WHERE id=1; END")
-    conn.execute('UPDATE source_maintenance_state SET schema_version=2 WHERE id=1')
-
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='articles'").fetchone():
+        return
+    conn.execute("CREATE TABLE IF NOT EXISTS source_maintenance_pending(source TEXT PRIMARY KEY)")
+    conn.execute(f"CREATE INDEX IF NOT EXISTS idx_effective_source ON articles({_EFFECTIVE_SOURCE.format(p='')})")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_alias_fallback ON articles(source) WHERE TRIM(group_source)=''")
+    # REPLACE can remove the conflicting row without firing its DELETE trigger.
+    # Look up the incumbent by primary key while it is still visible.
+    replace_queue = ''.join(
+        _queue_source_sql(
+            expression.format(p='articles.'),
+            "FROM articles",
+            f"AND articles.id = NEW.id AND {expression.format(p='articles.')} IS NOT {expression.format(p='NEW.')}",
+        )
+        for expression in (_EFFECTIVE_SOURCE, "CASE WHEN TRIM({p}group_source)='' THEN {p}source END")
+    )
+    conn.execute("DROP TRIGGER IF EXISTS source_dirty_before_insert")
+    conn.execute("CREATE TRIGGER source_dirty_before_insert BEFORE INSERT ON articles "
+                 f"BEGIN {replace_queue} END")
+    for suffix, event, prefixes in (
+        ('insert', 'INSERT', ('NEW',)), ('delete', 'DELETE', ('OLD',)),
+        ('update', 'UPDATE OF group_source, feed_source, source, source_detection_version, source_detection_last_attempt_at',
+         ('OLD', 'NEW')),
+    ):
+        condition = ''
+        if suffix == 'update':
+            condition = ('WHEN OLD.group_source IS NOT NEW.group_source OR OLD.feed_source IS NOT NEW.feed_source '
+                         'OR OLD.source IS NOT NEW.source OR OLD.source_detection_version IS NOT NEW.source_detection_version '
+                         'OR OLD.source_detection_last_attempt_at IS NOT NEW.source_detection_last_attempt_at')
+        queue = ''.join(_queue_source_sql(expr) for prefix in prefixes for expr in (
+            _EFFECTIVE_SOURCE.format(p=prefix + '.'),
+            f"CASE WHEN TRIM({prefix}.group_source)='' THEN {prefix}.source END",
+        ))
+        conn.execute(f"DROP TRIGGER IF EXISTS source_dirty_{suffix}")
+        conn.execute(f"CREATE TRIGGER source_dirty_{suffix} AFTER {event} ON articles {condition} "
+                     f"BEGIN {queue} UPDATE source_maintenance_state SET generation=generation+1 WHERE id=1; END")
+    for table in ('source_categories', 'user_source_categories', 'source_aliases', 'user_source_aliases'):
+        fields = ('alias_source', 'target_source') if table.endswith('aliases') else ('source',)
+        for event, prefixes in [('INSERT', ('NEW',)), ('UPDATE', ('NEW', 'OLD')), ('DELETE', ('OLD',))]:
+            queue = ''.join(_queue_source_sql(f"{prefix}.{field}") for prefix in prefixes for field in fields)
+            conn.execute(f"DROP TRIGGER IF EXISTS {table}_dirty_{event}")
+            conn.execute(f"CREATE TRIGGER {table}_dirty_{event} AFTER {event} ON {table} "
+                         f"BEGIN {queue} UPDATE source_maintenance_state SET generation=generation+1 WHERE id=1; END")
+    conn.execute('UPDATE source_maintenance_state SET schema_version=?, reconciled_at=0 WHERE id=1',
+                 (_MAINTENANCE_SCHEMA_VERSION,))
 
 
 @contextmanager
@@ -600,25 +633,80 @@ def maintain_source_categories(conn: sqlite3.Connection, force: bool = False) ->
     global _maintenance_last_run
     skipped = {"ran": False, "discovered": 0, "deleted": 0}
     with source_maintenance_guard(conn) as acquired:
-        if not acquired:
+        if not acquired or not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='articles'"
+        ).fetchone():
             return skipped
         _ensure_source_tables(conn)
-        _ensure_maintenance_state(conn)
-        conn.commit()
+        with conn:
+            _ensure_maintenance_state(conn)
         generation, maintained, reconciled = conn.execute(
             "SELECT generation, maintained, reconciled_at FROM source_maintenance_state WHERE id=1"
         ).fetchone()
         now = time.time()
         if not force and generation == maintained and now - reconciled < MAINTENANCE_RECONCILE_SECONDS:
             return skipped
-        # Dirty data bypasses the old minute throttle, so new sources appear
-        # after a committed fetch rather than waiting for a future fetch cycle.
-        discovered = ensure_article_sources(conn)
-        deleted = cleanup_stale_source_categories(conn)
-        conn.execute("UPDATE source_maintenance_state SET maintained=?, reconciled_at=? WHERE id=1", (generation, now))
-        conn.commit()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            effective = _EFFECTIVE_SOURCE.format(p='')
+            full = force or now - reconciled >= MAINTENANCE_RECONCILE_SECONDS
+            if full:
+                for query in (
+                    f"SELECT DISTINCT {effective} FROM articles WHERE {effective} IS NOT NULL",
+                    "SELECT source FROM source_categories", "SELECT source FROM user_source_categories",
+                    "SELECT alias_source FROM source_aliases",
+                ):
+                    conn.execute("INSERT OR IGNORE INTO source_maintenance_pending " + query)
+            # An alias rewrite itself queues its old and new effective names.
+            for alias, target in conn.execute("SELECT alias_source,target_source FROM source_aliases").fetchall():
+                if conn.execute("SELECT 1 FROM source_maintenance_pending WHERE source=?", (alias,)).fetchone():
+                    conn.execute("UPDATE articles SET group_source=?, source=? WHERE group_source=? "
+                                 "OR (TRIM(group_source)='' AND source=?)", (target, target, alias, alias))
+            discovered = deleted = 0
+            for (source,) in conn.execute("SELECT source FROM source_maintenance_pending").fetchall():
+                live = conn.execute(f"SELECT 1 FROM articles WHERE {effective}=? LIMIT 1", (source,)).fetchone()
+                if live and source.strip(' '):
+                    discovered += conn.execute(
+                        "INSERT OR IGNORE INTO source_categories(source,category,label,status,reason) "
+                        "VALUES(?,?,?,'pending','discovered')",
+                        (source, UNCATEGORIZED, local_short_source_name(source)),
+                    ).rowcount
+                if not live:
+                    deleted += conn.execute("DELETE FROM source_categories WHERE source=? "
+                                            "AND status IN ('pending','failed','review')", (source,)).rowcount
+                if not live or not source.strip(' '):
+                    deleted += conn.execute("DELETE FROM user_source_categories WHERE source=? "
+                                            "AND status IN ('pending','failed')", (source,)).rowcount
+            deleted += _cleanup_dangling_aliases(conn)
+            conn.execute("DELETE FROM source_maintenance_pending")
+            conn.execute("UPDATE source_maintenance_state SET maintained=generation, "
+                         "reconciled_at=CASE WHEN ? THEN ? ELSE reconciled_at END WHERE id=1", (full, now))
         _maintenance_last_run = time.monotonic()
         return {"ran": True, "discovered": discovered, "deleted": deleted}
+
+
+def _cleanup_dangling_aliases(conn):
+    deleted = conn.execute(
+        """
+        DELETE FROM source_aliases
+        WHERE target_source NOT IN (SELECT source FROM source_categories)
+        """
+    ).rowcount
+    deleted += conn.execute(
+        """
+        DELETE FROM user_source_aliases
+        WHERE NOT EXISTS (
+            SELECT 1 FROM source_categories
+            WHERE source_categories.source = user_source_aliases.target_source
+        )
+          AND NOT EXISTS (
+            SELECT 1 FROM user_source_categories
+            WHERE user_source_categories.user_id = user_source_aliases.user_id
+              AND user_source_categories.source = user_source_aliases.target_source
+        )
+        """
+    ).rowcount
+    return deleted
 
 
 def cleanup_stale_source_categories(conn: sqlite3.Connection) -> int:
@@ -654,12 +742,6 @@ def cleanup_stale_source_categories(conn: sqlite3.Connection) -> int:
 
     deleted += conn.execute(
         """
-        DELETE FROM source_aliases
-        WHERE target_source NOT IN (SELECT source FROM source_categories)
-        """
-    ).rowcount
-    deleted += conn.execute(
-        """
         DELETE FROM user_source_categories
         WHERE source NOT IN (
             SELECT DISTINCT COALESCE(NULLIF(group_source, ''), NULLIF(feed_source, ''), source)
@@ -670,20 +752,7 @@ def cleanup_stale_source_categories(conn: sqlite3.Connection) -> int:
           AND status IN ('pending', 'failed')
         """
     ).rowcount
-    deleted += conn.execute(
-        """
-        DELETE FROM user_source_aliases
-        WHERE NOT EXISTS (
-            SELECT 1 FROM source_categories
-            WHERE source_categories.source = user_source_aliases.target_source
-        )
-          AND NOT EXISTS (
-            SELECT 1 FROM user_source_categories
-            WHERE user_source_categories.user_id = user_source_aliases.user_id
-              AND user_source_categories.source = user_source_aliases.target_source
-        )
-        """
-    ).rowcount
+    deleted += _cleanup_dangling_aliases(conn)
     if deleted:
         conn.commit()
     return deleted

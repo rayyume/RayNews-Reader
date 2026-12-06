@@ -307,7 +307,7 @@ def test_maintain_is_throttled(monkeypatch):
 
     assert first["ran"] is True
     assert second["ran"] is False  # throttled within the window
-    assert len(ensure_calls) == 1
+    assert ensure_calls == []
 
 
 def test_cleanup_only_removes_stale_automatic_metadata():
@@ -454,6 +454,47 @@ def test_dirty_generation_detects_insert_after_idle_maintenance():
     assert conn.execute("SELECT 1 FROM source_categories WHERE source='later-source'").fetchone()
 
 
+def test_maintenance_skips_until_articles_table_exists():
+    conn = sqlite3.connect(":memory:")
+    sc.init_source_categories(conn)
+    assert sc.maintain_source_categories(conn, force=True) == {
+        "ran": False, "discovered": 0, "deleted": 0,
+    }
+    conn.execute("CREATE TABLE articles(id INTEGER PRIMARY KEY, source TEXT)")
+    sc.init_source_categories(conn)
+    conn.execute("INSERT INTO articles(id, source) VALUES (1, 'first-source')")
+    conn.commit()
+    assert sc.maintain_source_categories(conn)["discovered"] == 1
+
+
+@pytest.mark.parametrize("recursive_triggers", [0, 1])
+def test_replace_queues_previous_effective_sources(recursive_triggers):
+    conn = _make_conn()
+    conn.execute(f"PRAGMA recursive_triggers={recursive_triggers}")
+    sc.init_source_categories(conn)
+    _add_article(conn, 1, "old-pending")
+    _add_article(conn, 2, "old-manual")
+    sc.maintain_source_categories(conn)
+    conn.execute("UPDATE source_categories SET status='manual' WHERE source='old-manual'")
+    conn.commit()
+    sc.maintain_source_categories(conn)
+    reconciled = conn.execute("SELECT reconciled_at FROM source_maintenance_state").fetchone()[0]
+
+    with conn:
+        conn.executemany(
+            "INSERT OR REPLACE INTO articles(id, group_source, feed_source, source) VALUES (?, ?, ?, ?)",
+            [(1, "new-group", "new-feed", "new-source"), (2, "", "new-feed", "new-source")],
+        )
+    assert sc.maintain_source_categories(conn) == {"ran": True, "discovered": 2, "deleted": 1}
+    assert conn.execute("SELECT reconciled_at FROM source_maintenance_state").fetchone()[0] == reconciled
+    assert dict(conn.execute("SELECT source, status FROM source_categories")) == {
+        "old-manual": "manual",
+        "new-group": "pending",
+        "new-feed": "pending",
+    }
+    assert not sc.maintain_source_categories(conn)["ran"]
+
+
 def test_cleanup_keeps_exact_fallback_and_whitespace_semantics():
     conn = _make_conn()
     conn.execute("ALTER TABLE articles ADD COLUMN group_source TEXT")
@@ -511,12 +552,13 @@ def test_idle_identity_loop_skips_article_scan_and_wakes_for_new_articles(tmp_pa
 def test_maintenance_trigger_upgrade_preserves_state_and_replaces_old_definition():
     conn=_make_conn()
     sc.init_source_categories(conn)
-    conn.execute('UPDATE source_maintenance_state SET schema_version=0, maintained=17')
+    conn.execute('UPDATE source_maintenance_state SET schema_version=3, maintained=17')
+    conn.execute('DROP TRIGGER source_dirty_before_insert')
     conn.execute('DROP TRIGGER source_dirty_update')
     conn.execute('CREATE TRIGGER source_dirty_update AFTER UPDATE OF source ON articles BEGIN SELECT 1; END')
     sc._ensure_maintenance_state(conn)
     row=conn.execute('SELECT maintained,schema_version FROM source_maintenance_state').fetchone()
-    assert tuple(row)==(17,2)
+    assert tuple(row)==(17,4)
     sql=conn.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='source_dirty_update'").fetchone()[0]
     assert 'source_detection_last_attempt_at' in sql
     conn.commit()
@@ -546,3 +588,26 @@ def test_maintenance_lock_coordinates_an_independent_process(tmp_path):
         assert result.stdout.strip()=='True'
     finally:
         conn.close()
+
+
+def test_dirty_source_retry_keeps_generation_and_handles_alias_changes(monkeypatch):
+    conn = _make_conn()
+    sc.init_source_categories(conn)
+    sc.maintain_source_categories(conn)
+    _add_article(conn, 1, 'before')
+    before = conn.execute("SELECT maintained FROM source_maintenance_state").fetchone()[0]
+    with monkeypatch.context() as scoped:
+        def fail(_):
+            raise RuntimeError("interrupted")
+        scoped.setattr(sc, "_cleanup_dangling_aliases", fail)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            sc.maintain_source_categories(conn)
+    assert conn.execute("SELECT maintained FROM source_maintenance_state").fetchone()[0] == before
+    assert conn.execute("SELECT 1 FROM source_maintenance_pending WHERE source='before'").fetchone()
+    assert sc.maintain_source_categories(conn)["discovered"] == 1
+    conn.execute("INSERT INTO source_aliases(alias_source,target_source) VALUES('before','after')")
+    conn.commit()
+    assert sc.maintain_source_categories(conn)["discovered"] == 1
+    assert conn.execute("SELECT group_source FROM articles").fetchone()[0] == "after"
+    assert not conn.execute("SELECT 1 FROM source_categories WHERE source='before'").fetchone()
+    assert not sc.maintain_source_categories(conn)["ran"]

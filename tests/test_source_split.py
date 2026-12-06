@@ -232,6 +232,19 @@ def test_classified_history_guides_new_articles_and_preserves_old_identity(tmp_p
             "SELECT source, group_source, origin_source, publisher_domain "
             "FROM articles WHERE id=1"
         ).fetchone()) == ("历史来源", "历史来源", "原始署名", "example.org")
+        conn.execute(
+            "INSERT INTO articles(id, source, group_source, feed_source, origin_source, "
+            "publisher_domain, source_detection_version) "
+            "VALUES (3, '旧标签', '', '历史来源', '原始署名', 'example.org', 5)"
+        )
+        fetcher.upsert_articles(conn, [{
+            "id": 3, "source": "新来源", "group_source": "新来源", "feed_source": "@new",
+            "origin_source": "新署名", "publisher_domain": "new.test", "source_detection_version": 7,
+        }], sync_sources=False)
+        assert tuple(conn.execute(
+            "SELECT source, group_source, feed_source, origin_source, publisher_domain, "
+            "source_detection_version FROM articles WHERE id=3"
+        ).fetchone()) == ("旧标签", "历史来源", "@new", "原始署名", "example.org", 5)
     finally:
         conn.close()
 

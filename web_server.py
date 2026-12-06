@@ -5486,6 +5486,14 @@ def _host_memory_total_bytes() -> int | None:
     return None
 
 
+def _refresh_process_memory(processes):
+    # The supervisor wrapper also mentions refresh_server.py later in its argv.
+    return next((p for p in processes if re.match(
+        r"^(?:\S*/)?python[\d.]* (?:-u )?(?:\S*/)?refresh_server\.py(?: |$)",
+        p.get("cmdline", ""),
+    )), None)
+
+
 def _container_resource_stats() -> dict:
     """Container memory/CPU with cgroup breakdown and per-process RSS.
 
@@ -5504,6 +5512,7 @@ def _container_resource_stats() -> dict:
         processes = []
     stats["memory_breakdown"] = cgroup
     stats["processes"] = processes
+    stats["refresh_process"] = _refresh_process_memory(processes)
     stats["mem_used_bytes"] = cgroup.get("current_bytes")
     limit = cgroup.get("max_bytes")
     if limit is not None and not (
@@ -5604,6 +5613,7 @@ def _memory_sample_once() -> dict:
         "warning": warning,
         "cgroup": cgroup,
         "processes": processes,
+        "refresh_process": _refresh_process_memory(snapshot["processes"]),
     }
     try:
         refresh_stats = _refresh_runtime_stats()

@@ -467,17 +467,26 @@ def test_server_stats_adds_memory_breakdown_processes_and_refresh_metrics(
         "max_bytes": 222,
         "anon_bytes": 60,
         "file_bytes": 40,
+        "swap_bytes": 19,
         "kernel_bytes": 11,
         "slab_bytes": 5,
     }
     processes = [
         {
             "pid": 7,
-            "name": "web",
-            "cmdline": "python web_server.py",
+            "name": "python3",
+            "cmdline": "python3 -u /app/supervised_pipeline.py refresh -- python3 -u /app/refresh_server.py",
             "rss_bytes": 80,
             "threads": 4,
-        }
+        },
+        {
+            "pid": 8,
+            "name": "python3",
+            "cmdline": "python3 -u /app/refresh_server.py",
+            "rss_bytes": 70,
+            "swap_bytes": 14,
+            "threads": 2,
+        },
     ]
     monkeypatch.setattr(
         web_server,
@@ -520,6 +529,7 @@ def test_server_stats_adds_memory_breakdown_processes_and_refresh_metrics(
         "cpu_count": 2,
         "memory_breakdown": cgroup,
         "processes": processes,
+        "refresh_process": processes[1],
     }
     assert data["application"]["refresh"] == {
         "article_cache_items": 2,

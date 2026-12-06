@@ -584,7 +584,8 @@ def test_filter_switch_rolls_back_when_target_page_cannot_load():
     assert "const previousPage = currentPage;" in block
     assert "if (pageApplied || !targetData || !nearTopReached || !ownsUnappliedNavigation()) return;" in block
     assert "preparePageNavigation(1, value)" in block
-    assert "if (!fromSwipe && ownsUnappliedNavigation()) window.scrollTo(0, previousScrollY);" in block
+    assert "if (ownsUnappliedNavigation())" in block
+    assert "else window.scrollTo(0, previousScrollY);" in block
 
 
 def test_cached_page_background_calibration_reuses_existing_cards():

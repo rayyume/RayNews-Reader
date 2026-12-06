@@ -12,7 +12,10 @@ from playwright.sync_api import expect
 from test_browser_daily_summary_config import browser, setup_page
 
 
-def statistics(memory_used=64 * 1024**2):
+def statistics():
+    mib = 1024**2
+    refresh_process = {'pid': 42, 'name': 'python', 'cmdline': 'python refresh_server.py',
+                       'rss_bytes': 24 * mib, 'swap_bytes': 0, 'threads': 4}
     return {
         'storage': {'news_db': 2 * 1024**2, 'app_db': 1024**2,
                     'image_cache_files': 4 * 1024**2, 'image_cache_db': 0,
@@ -22,7 +25,11 @@ def statistics(memory_used=64 * 1024**2):
         'tts_cache': {'used_bytes': 16 * 1024**2, 'max_bytes': 256 * 1024**2, 'count': 3},
         'counts': {'articles': 1234, 'cached_images': 70, 'favorites': 35, 'users': 12},
         'container': {'cpu_percent': 12.5, 'cpu_count': 2,
-                      'mem_used_bytes': memory_used, 'mem_limit_bytes': 256 * 1024**2},
+                      'mem_used_bytes': 64 * mib, 'mem_limit_bytes': 256 * mib,
+                      'memory_breakdown': {'version': 'v2', 'current_bytes': 64 * mib, 'max_bytes': 256 * mib,
+                                           'file_bytes': 16 * mib, 'anon_bytes': 42 * mib,
+                                           'swap_bytes': 2 * mib, 'kernel_bytes': 6 * mib, 'slab_bytes': 2 * mib},
+                      'processes': [refresh_process], 'refresh_process': refresh_process},
         'server_date': '2026-10-21',
     }
 
@@ -59,14 +66,27 @@ def test_stats_render_and_refresh_with_formatted_memory_disk_and_storage(browser
         expect(panel).not_to_contain_text('加载中')
         assert page.evaluate('serverTodayDate') == '2026-10-21'
 
+        memory_values = {
+            '文件缓存': '16.0 MB', '匿名内存': '42.0 MB', '容器 Swap': '2.0 MB',
+            '刷新进程 RSS': '24.0 MB', '刷新进程 Swap': '0 B',
+        }
+        for label, value in memory_values.items():
+            expect(panel.get_by_text(label, exact=True).locator('xpath=following-sibling::span')).to_have_text(value)
         payload['container']['mem_used_bytes'] = 128 * 1024**2
+        payload['container']['memory_breakdown']['current_bytes'] = 128 * 1024**2
         expect(panel).to_contain_text('128.0 MB / 256.0 MB', timeout=5000)
         assert len(calls) >= 2
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert page.locator('#adminSettingsBody').evaluate('el => el.scrollWidth <= el.clientWidth')
         screenshot_dir = Path(os.environ.get('RAYNEWS_QA_SCREENSHOT_DIR', str(tmp_path)))
         screenshot_dir.mkdir(parents=True, exist_ok=True)
+        panel.get_by_text('刷新进程 Swap', exact=True).scroll_into_view_if_needed()
         page.screenshot(path=str(screenshot_dir / f'server-stats-{width}.png'), animations='disabled')
+
+        del payload['container']['memory_breakdown']
+        del payload['container']['refresh_process']
+        for label in memory_values:
+            expect(panel.get_by_text(label, exact=True).locator('xpath=following-sibling::span')).to_have_text('N/A', timeout=5000)
         page.evaluate('closeAdminSettings()')
         assert page.evaluate('serverStatsTimer') is None
         assert errors == [] and logs == []
