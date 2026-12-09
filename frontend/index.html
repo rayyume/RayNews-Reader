@@ -10,10 +10,10 @@
 <meta name="theme-color" content="#0a0a0c" id="themeColorMeta">
 <link rel="manifest" href="/manifest.json">
 <title>RayNews</title>
-<link rel="icon" type="image/x-icon" href="/favicon.ico?v=2">
-<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=2">
-<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png?v=2">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
+<link rel="icon" type="image/x-icon" href="/favicon.ico?v=3">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=3">
+<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png?v=3">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3">
 <meta name="referrer" content="no-referrer">
 <!-- {{CUSTOM_HEAD_HTML}} -->
 <script>
@@ -658,7 +658,7 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
 .tts-panel-top{display:flex;align-items:center;justify-content:space-between;align-self:stretch;font-size:12px;color:var(--text-2);margin-bottom:14px;min-height:32px}
 .tts-plain{display:inline-flex;align-items:center;justify-content:center;border:0;background:transparent;color:var(--text-2);cursor:pointer;font:inherit;min-width:44px;min-height:44px;border-radius:10px}
 .tts-plain:hover{color:var(--text);background:var(--bg-surface)}
-.tts-cover{display:block;width:min(220px,54vw);height:auto;aspect-ratio:1;object-fit:cover;border-radius:12px;background:var(--bg-surface);flex-shrink:0}
+.tts-cover{display:block;width:min(220px,54vw);height:auto;aspect-ratio:1;object-fit:cover;border-radius:12px;flex-shrink:0}
 .tts-title{font-size:20px;font-weight:700;line-height:1.45;letter-spacing:-.02em;text-align:center;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;margin:20px 0 6px;color:var(--text)}
 .tts-source{font-size:12px;line-height:1.5;text-align:center;color:var(--text-2)}
 .tts-status{min-height:20px;margin:10px 0 8px;font-size:12px;line-height:1.6;text-align:center;color:var(--text-2)}
@@ -711,7 +711,7 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
   <header class="header">
     <div class="header-inner">
       <div class="logo" onclick="refreshHomepage()" onkeydown="handleLogoKeydown(event)" role="button" tabindex="0">
-        <div class="logo-icon"><img src="/favicon-32x32.png?v=2" alt="RayNews"></div>
+        <div class="logo-icon"><img src="/favicon-32x32.png?v=3" alt="RayNews"></div>
         <span>RayNews</span>
       </div>
       <div class="header-right">
@@ -9242,7 +9242,7 @@ const articleShare = (() => {
 
   function loadLogo() {
     const image = new Image();
-    image.src = '/android-chrome-192x192.png';
+    image.src = '/android-chrome-192x192.png?v=3';
     return image.decode().then(() => image);
   }
 
@@ -10239,7 +10239,7 @@ if (window.matchMedia) {
     streaming:false,hasTranslation:false,requiredPreferences:[],listener:null};
   const $ = id => document.getElementById(id);
   const busy = () => ['waiting','queued','generating','loading'].includes(state.status);
-  const fallback = '/android-chrome-512x512.png';
+  const fallback = '/android-chrome-512x512.png?v=3';
 
   const host = document.createElement('div');
   host.id = 'ttsRoot';
