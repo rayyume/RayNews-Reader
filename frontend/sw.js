@@ -11,11 +11,12 @@ const PRECACHE = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/favicon.ico?v=2',
-  '/favicon-32x32.png?v=2',
-  '/favicon-16x16.png?v=2',
-  '/apple-touch-icon.png?v=2',
-  '/android-chrome-192x192.png',
+  '/favicon.ico?v=3',
+  '/favicon-32x32.png?v=3',
+  '/favicon-16x16.png?v=3',
+  '/apple-touch-icon.png?v=3',
+  '/android-chrome-192x192.png?v=3',
+  '/android-chrome-512x512.png?v=3',
   '/vendor/qrcode-generator-2.0.4.js',
 ];
 
