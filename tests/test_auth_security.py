@@ -1004,3 +1004,70 @@ def test_trusted_client_ip_accepts_x_real_ip_from_configured_ipv6_proxy(monkeypa
         environ_base={"REMOTE_ADDR": "2001:db8:1::8"},
     ):
         assert web_server._trusted_client_ip() == "2001:db8:2::99"
+
+
+def test_admin_pre_generated_codes_are_private_single_use_and_separate(auth_env, monkeypatch):
+    admin = _bearer(web_server.create_token(_seed_admin(), "admin"))
+    monkeypatch.setattr(models, "hash_password", lambda _: "test-hash")
+    monkeypatch.setattr(web_server, "_send_registration_notice", lambda _: False)
+    reader = _bearer(web_server.create_token(_create_login_user()["id"], "user"))
+    url = "/auth/invitation-codes"
+    for headers, status in (({}, 401), (reader, 403)):
+        assert auth_env.get(url, headers=headers).status_code == status
+        assert auth_env.post(url, headers=headers, json={"count": 2}).status_code == status
+    for count in (None, False, True, -1, 0, 101, 1.5, "3"):
+        assert auth_env.post(url, headers=admin, json={"count": count}).status_code == 400
+    assert models.list_unused_invitation_codes() == []
+    bound = models.create_invitation_code("person@example.com")
+    response = auth_env.post(url, headers=admin, json={"count": 3})
+    assert response.status_code == 201 and response.cache_control.no_store
+    codes = response.get_json()["codes"]
+    assert len(set(codes)) == len(codes) == 3
+    extra = auth_env.post(url, headers=admin, json={"count": 1}).get_json()["codes"]
+    assert models.count_pending_invitations() == 1
+    assert [row["code"] for row in models.list_pending_invitations()] == [bound]
+    assert not models.validate_invitation_code(bound, "other@example.com")
+    response = auth_env.get(url, headers=admin)
+    assert response.cache_control.no_store
+    rows = response.get_json()["codes"]
+    assert {row["code"] for row in rows} == set(codes + extra)
+    assert _register(auth_env, email="person@example.com", nickname="admin", invite_code=codes[0]).status_code == 409
+    assert _register(auth_env, email="person@example.com", nickname="new-reader", invite_code=codes[0].lower()).status_code == 201
+    assert not models.list_pending_invitations()
+    assert _register(auth_env, email="other@example.com", nickname="other", invite_code=codes[0]).status_code == 400
+    revoke = "/auth/pending-invitations/" + str(rows[0]["id"])
+    assert auth_env.delete(revoke, headers=reader).status_code == 403
+    assert auth_env.delete(revoke, headers=admin).status_code == 200
+    assert not models.validate_invitation_code(extra[0], "other@example.com")
+    unused = auth_env.get(url, headers=admin).get_json()["codes"]
+    assert {row["code"] for row in unused} == set(codes[1:])
+
+
+def test_pre_generated_code_cannot_be_redeemed_concurrently(auth_env, monkeypatch):
+    _seed_admin()
+    code, = models.generate_invitation_codes(1)
+    barrier = threading.Barrier(2)
+
+    def hash_together(_):
+        barrier.wait(timeout=5)
+        return "test-hash"
+
+    def register(i):
+        try:
+            return models.create_registered_user(f"test{i}@example.com", "password", f"user{i}", code)
+        finally:
+            models.close_db()
+
+    monkeypatch.setattr(models, "hash_password", hash_together)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(register, range(2)))
+    assert sum(user is not None for user, _ in results) == 1
+    assert not any(initial for _, initial in results)
+    assert not models.list_unused_invitation_codes()
+
+
+def test_failed_invitation_batch_rolls_back(auth_env, monkeypatch):
+    monkeypatch.setattr(models.secrets, "token_hex", lambda _: "duplicate")
+    with pytest.raises(RuntimeError):
+        models.generate_invitation_codes(2)
+    assert models.list_unused_invitation_codes() == []

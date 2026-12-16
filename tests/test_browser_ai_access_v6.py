@@ -99,6 +99,7 @@ def test_admin_grouped_menus_and_grant_controls():
         browser=pw.chromium.launch();context=browser.new_context(service_workers='block')
         context.add_init_script("localStorage.setItem('raynews_token','mock');localStorage.setItem('raynews_user',JSON.stringify(%s));" % json.dumps(admin))
         writes=[]
+        codes=[]
         email="reader.o'brien+long-address@regional.example.test"
         def route(r):
             path=urlsplit(r.request.url).path
@@ -106,6 +107,19 @@ def test_admin_grouped_menus_and_grant_controls():
                 r.fulfill(body=(ASSETS/path.lstrip('/')).read_bytes(),content_type='image/png');return
             if path in ('/','/index.html'):r.fulfill(body=HTML,content_type='text/html');return
             data={}
+            if path=='/auth/invitation-codes':
+                if r.request.method=='POST':
+                    count = r.request.post_data_json['count']
+                    assert count == 2
+                    codes.extend([{'id':i,'code':f'{i:016X}','created_at':'2026-01-01 00:00:00'} for i in (21,22)])
+                    r.fulfill(status=201,json={'codes':[row['code'] for row in codes]})
+                else:
+                    r.fulfill(json={'codes':codes})
+                return
+            if path=='/auth/pending-invitations/22' and r.request.method=='DELETE':
+                codes.clear()
+                r.fulfill(json={'ok':True})
+                return
             if r.request.method in ('PUT','DELETE'):
                 writes.append((r.request.method,path,r.request.post_data))
                 r.fulfill(json={'ok':True});return
@@ -131,7 +145,46 @@ def test_admin_grouped_menus_and_grant_controls():
         expect(own.locator('.admin-role-badge')).to_have_text('管理员')
         expect(reader).to_contain_text(email)
         expect(reader).to_contain_text('2026-01-03 11:00')
-        invites=page.locator('.member-invites')
+        panel=page.locator('.invite-codes')
+        page.evaluate("Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}}})")
+        panel.locator('summary').click()
+        expect(panel).to_contain_text('暂无未使用的邀请码')
+        panel.get_by_label('生成数量').fill('2')
+        panel.get_by_role('button',name='生成邀请码').click()
+        expect(panel.locator('code')).to_have_count(2)
+        page.set_viewport_size({'width':320,'height':750})
+        assert panel.evaluate('el=>el.scrollWidth<=el.clientWidth')
+        status=page.locator('#adminSettingsStatus')
+        expect(status).to_have_text('已生成 2 个邀请码')
+        assert status.evaluate('''el=>{
+            const box=el.getBoundingClientRect(), panel=el.closest('.ai-panel').getBoundingClientRect()
+            return box.width < panel.width * .8 && Math.abs(box.left+box.right-panel.left-panel.right)<2
+        }''')
+        before=panel.bounding_box()['y']
+        status.locator('button').click()
+        expect(status).to_be_hidden()
+        assert panel.bounding_box()['y']==before
+        page.evaluate("showSettingsStatus('请求失败 '+ 'x'.repeat(100), 'err')")
+        assert status.evaluate('''el=>{
+            const text=el.querySelector('span')
+            return text.scrollWidth<=text.clientWidth && el.offsetWidth<el.closest('.ai-panel').clientWidth
+        }''')
+        status.locator('button').click()
+        panel.get_by_text('复制本批').click()
+        assert page.evaluate('window.copied').splitlines()==[row['code'] for row in codes]
+        panel.get_by_role('button',name='复制',exact=True).first.click()
+        assert page.evaluate('window.copied')==codes[0]['code']
+        codes.pop(0)
+        panel.get_by_label('刷新未使用邀请码').click()
+        expect(panel.locator('code')).to_have_count(1)
+        panel.get_by_text('复制本批').click()
+        assert page.evaluate('window.copied')==codes[0]['code']
+        page.once('dialog',lambda d:d.accept())
+        panel.get_by_role('button',name='撤销',exact=True).click()
+        expect(panel).to_contain_text('暂无未使用的邀请码')
+        expect(panel.get_by_text('复制本批')).to_be_hidden()
+        panel.locator('summary').click()
+        invites=page.locator('.member-invites:not(.invite-codes)')
         invites.locator('summary').click()
         expect(invites.locator('code')).to_have_text('INV-1234')
         for width in (1280,390,320):
@@ -179,6 +232,14 @@ def test_admin_grouped_menus_and_grant_controls():
         page.get_by_role('button',name='语音阅读',exact=True).click()
         expect(page.locator('#adminTabTts')).to_contain_text('启用语音阅读服务')
         expect(page.locator('#ttsPassword')).to_have_attribute('type','password')
+        page.get_by_role('button',name='用户管理',exact=True).click()
+        panel.locator('summary').click()
+        panel.get_by_label('生成数量').fill('2')
+        panel.get_by_role('button',name='生成邀请码').click()
+        expect(panel.locator('code')).to_have_count(2)
+        page.evaluate('logout()')
+        expect(page.locator('#adminSettingsOverlay')).to_have_css('opacity','0')
+        expect(page.locator('#adminBody code')).to_have_count(0)
         assert errors==[]
         browser.close()
 

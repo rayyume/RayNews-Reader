@@ -50,7 +50,7 @@ from models import (
     claim_app_state_incident,
     complete_app_state_incident_if_stable,
     get_system_ai_config, set_system_ai_config,
-    create_invitation_code,
+    create_invitation_code, generate_invitation_codes, list_unused_invitation_codes,
     list_pending_invitations, delete_invitation_code, delete_invitation_code_by_code,
     add_notification, list_notifications,
     count_unread_notifications, mark_notification_read, mark_all_notifications_read,
@@ -624,6 +624,23 @@ def admin_revoke_tokens(user_id):
     if rotate_token_version(user_id):
         return jsonify({"ok": True}), 200
     return jsonify({"error": "not found"}), 404
+
+
+@app.route("/auth/invitation-codes", methods=["GET", "POST"])
+@require_role("admin")
+def admin_invitation_codes():
+    if request.method == "POST":
+        data = request.get_json(silent=True)
+        try:
+            codes = generate_invitation_codes(data.get("count") if isinstance(data, dict) else None)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        response = jsonify({"codes": codes})
+        response.status_code = 201
+    else:
+        response = jsonify({"codes": list_unused_invitation_codes()})
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @app.route("/auth/pending-invitations", methods=["GET"])
@@ -5057,9 +5074,16 @@ def _public_ai_result(article_id, access, *, titles_only=False):
         result["states"]["translated_title_summary"] = result_state(article_id, "translated_title_summary", cached)
         if cached.get("translated_title_summary"):
             result["translated_title_summary"] = cached["translated_title_summary"]
-    if result.get("translation"):
-        title, html = _cached_full_translation(result["translation"])
-        result["translation"] = json.dumps({"html": _sanitize_translated_html(html)}, ensure_ascii=False)
+    # List and detail reads share a cache in the reader. Only expose flags for
+    # visible results, and never send the actual bodies in the title batch.
+    if access["view_summary"]:
+        result["has_summary"] = bool((cached.get("summary") or "").strip())
+    if access["view_translation"]:
+        _, html = _cached_full_translation(cached.get("translation"))
+        if result.get("translation"):
+            html = _sanitize_translated_html(html)
+            result["translation"] = json.dumps({"html": html}, ensure_ascii=False)
+        result["has_translation"] = bool(html.strip())
     return result
 
 

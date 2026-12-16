@@ -272,7 +272,29 @@ a:hover{text-decoration:underline}
 .lb-close{position:absolute;z-index:2;top:calc(12px + env(safe-area-inset-top,0px));right:14px;width:44px;height:44px;border:0;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;font:600 20px/1 var(--font);cursor:pointer;touch-action:manipulation}
 
 /* ═══ Toast ═══════════════════════════════════════ */
-.toast{position:fixed;bottom:40px;left:50%;transform:translateX(-50%) translateY(20px);z-index:999;background:var(--toast-bg);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);color:var(--text);padding:10px 24px;border-radius:100px;font-size:13px;font-weight:600;opacity:0;pointer-events:none;transition:all 0.3s cubic-bezier(0.4,0,0.2,1);border:1px solid var(--border);box-shadow:var(--toast-shadow)}
+.toast,.settings-toast,.source-articles-toast{
+  width:max-content;max-width:min(440px,calc(100% - 28px));overflow-wrap:anywhere;
+  font-size:13px;font-weight:600;line-height:1.45;border-radius:22px;
+  border:1px solid var(--border);box-shadow:var(--toast-shadow);pointer-events:none
+}
+:is(.settings-toast,.source-articles-toast){
+  position:absolute;inset-inline:0;bottom:16px;margin-inline:auto;z-index:5;
+  display:none;align-items:center;gap:4px;padding:3px 4px 3px 15px;
+  color:var(--text);background:var(--toast-bg);
+  background:color-mix(in srgb,currentColor 8%,var(--toast-bg));
+  border-color:color-mix(in srgb,currentColor 24%,transparent)
+}
+:is(.settings-toast,.source-articles-toast).show{display:flex}
+:is(.settings-toast,.source-articles-toast)>span{min-width:0;max-height:35vh;overflow:auto;pointer-events:auto}
+:is(.settings-toast,.source-articles-toast) .settings-toast-close{pointer-events:auto;flex:none;color:inherit}
+:is(.settings-toast,.source-articles-toast) .sv-status-icon{color:inherit}
+:is(.settings-toast,.source-articles-toast).ok{color:#78e6a8}
+:is(.settings-toast,.source-articles-toast):is(.err,.error){color:#ff9999}
+:is(.settings-toast,.source-articles-toast).warn{color:#ffce75}
+html[data-theme="light"] :is(.settings-toast,.source-articles-toast).ok{color:#13693c}
+html[data-theme="light"] :is(.settings-toast,.source-articles-toast):is(.err,.error){color:#af2432}
+html[data-theme="light"] :is(.settings-toast,.source-articles-toast).warn{color:#884900}
+.toast{position:fixed;bottom:max(40px,calc(env(safe-area-inset-bottom,0px) + 16px));left:50%;transform:translateX(-50%) translateY(20px);z-index:999;background:var(--toast-bg);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);color:var(--text);padding:10px 18px;opacity:0;transition:opacity .3s,transform .3s cubic-bezier(0.4,0,0.2,1)}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 .new-articles-prompt{position:fixed;top:calc(68px + var(--topcat-h) + var(--controls-top));left:50%;transform:translate(-50%,-12px);z-index:140;border:1px solid var(--accent);background:var(--bg-card);color:var(--accent);padding:8px 14px;border-radius:999px;font:inherit;font-size:12px;font-weight:700;box-shadow:var(--toast-shadow);opacity:0;pointer-events:none;transition:opacity .2s ease,transform .28s cubic-bezier(.22,.61,.36,1)}
 .new-articles-prompt.show{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
@@ -430,11 +452,6 @@ body.body-scroll-lock{overflow:hidden!important}
 .fav-overlay.open{opacity:1;pointer-events:auto}
 #sourceArticlesOverlay{z-index:520}
 .fav-panel{position:relative;z-index:1;background:var(--bg-card);border:1px solid var(--border);border-radius:16px;width:520px;max-width:92vw;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,0.4)}
-.source-articles-toast{position:absolute;z-index:5;top:68px;left:20px;right:20px;display:none;align-items:flex-start;justify-content:space-between;gap:8px;padding:9px 12px;border:1px solid var(--border);border-radius:10px;background:var(--toast-bg);color:var(--text);box-shadow:var(--toast-shadow);font-size:12px;line-height:1.45}
-.source-articles-toast.show{display:flex}
-.source-articles-toast.ok{border-color:rgba(34,197,94,0.35);color:#16a34a}
-.source-articles-toast.err,.source-articles-toast.error{border-color:rgba(239,68,68,0.35);color:#ef4444}
-.source-articles-toast.warn{border-color:rgba(245,158,11,0.35);color:#d97706}
 .fav-header{display:flex;align-items:center;justify-content:space-between;padding:20px 24px;border-bottom:1px solid var(--border);flex-shrink:0}
 .fav-header h2{margin:0;font-size:18px;font-weight:700}
 .fav-close{background:none;border:none;color:var(--text-3);font-size:18px;cursor:pointer;padding:4px 8px;border-radius:6px;transition:all 0.15s}
@@ -539,11 +556,6 @@ html[data-theme="light"] .ai-grant-state[data-authorized="true"]{color:#509b72}
 .ai-save-btn:hover{opacity:0.85}
 .ai-save-btn:disabled{opacity:0.4;cursor:default}
 .ai-status{padding:8px 12px;border-radius:8px;font-size:12px;margin-top:12px}
-.settings-toast{position:sticky;top:0;z-index:4;display:none;margin:-4px 0 12px;padding:9px 12px;border-radius:10px;border:1px solid var(--border);background:var(--bg);box-shadow:0 10px 28px rgba(0,0,0,0.2);font-size:12px;line-height:1.45}
-.settings-toast.show{display:flex;align-items:flex-start;gap:8px;justify-content:space-between}
-.settings-toast.ok{border-color:rgba(34,197,94,0.35);color:#22c55e;background:rgba(34,197,94,0.08)}
-.settings-toast.err,.settings-toast.error{border-color:rgba(239,68,68,0.35);color:#ef4444;background:rgba(239,68,68,0.08)}
-.settings-toast.warn{border-color:rgba(245,158,11,0.35);color:#f59e0b;background:rgba(245,158,11,0.08)}
 .settings-toast-close{border:none;background:transparent;color:inherit;cursor:pointer;font-size:14px;line-height:1;opacity:.8}
 .ai-status.ok{background:rgba(34,197,94,0.12);color:#22c55e}
 .ai-status.err{background:rgba(239,68,68,0.12);color:#ef4444}
@@ -785,13 +797,11 @@ body::before,.app::before{content:'';position:fixed;inset:0;pointer-events:none;
   #list>.item{padding:11px 14px;gap:12px}
   #list>.item:first-child{padding-top:15px}
   #list .item-thumb{width:clamp(78px,26vw,116px);height:64px}
-  #list .item-title{font-size:15px;line-height:1.35}
   #list .item-meta{gap:6px;margin-top:6px}
   #list .badge{padding-inline:7px;letter-spacing:0}
 }
 @media(max-width:374px){
   #list>.item{padding-inline:14px;gap:8px}
-  #list .item-title{font-size:14px}
   #list .item-meta{font-size:10px;gap:4px}
   #list .badge{padding-inline:4px;letter-spacing:-.02em}
   #list .full-tag::before{margin-right:2px;width:4px;height:4px}
@@ -811,7 +821,7 @@ body::before,.app::before{content:'';position:fixed;inset:0;pointer-events:none;
 }
 .article-wrap{padding-top:18px;padding-bottom:calc(80px + env(safe-area-inset-bottom,0px))}
 .article-wrap h1{text-wrap:balance}
-@media(max-width:640px){.article-wrap h1{font-size:clamp(20px,5.35vw,23px)}}
+@media(max-width:640px){.article-wrap h1{font-size:22px;font-weight:700;text-wrap:pretty}}
 .article-meta{margin-bottom:14px;padding-bottom:11px}
 .article-body img{border-radius:14px}
 .overlay-header-inner{gap:8px;min-height:56px}
@@ -893,17 +903,17 @@ body::before,.app::before{content:'';position:fixed;inset:0;pointer-events:none;
 @media(prefers-reduced-motion:reduce){#dailySummaryBody[data-generating] .ai-generation-icon{animation:none}}
 .ai-summary-heading{display:flex;align-items:center;gap:7px;font-size:14px;font-weight:750;margin-bottom:5px}
 .ai-summary-heading .ai-mark{width:19px;height:19px}
-.article-wrap h1[data-ai-title]::after,#articleBody[data-showing-translation="true"]::before,.fav-item-title[data-ai-title]::after,.item-title[data-ai-title]+.item-meta::after{
+#articleBody[data-showing-translation="true"]::before,#list .item-meta[data-ai-content]::after{
   display:inline-block;margin-inline:6px 0;padding:0 5px;border:1px solid transparent;border-radius:6px;
   background:linear-gradient(var(--bg-card),var(--bg-card)) padding-box,var(--ai-rim) border-box;
   color:var(--text-2);font:600 10px/1.55 var(--font);vertical-align:middle;content:'AI'
 }
-.item-title[data-ai-title]{display:block;-webkit-line-clamp:unset;overflow-wrap:anywhere;text-wrap:pretty}
-.item-title[data-ai-title]+.item-meta{position:relative;padding-inline-end:28px;min-height:18px}
-.item-title[data-ai-title]+.item-meta::after{position:absolute;right:0;bottom:0;margin:0}
+.item-title[data-expanded]{display:block;-webkit-line-clamp:unset;overflow-wrap:anywhere;text-wrap:pretty}
+#list .item-meta[data-ai-content]{position:relative;padding-inline-end:28px;min-height:18px}
+#list .item-meta[data-ai-content]::after{position:absolute;right:0;bottom:0;margin:0}
 #articleBody[data-showing-translation="true"]::before{content:'AI 译文';margin:0 0 10px}
 .sv-status-icon{color:var(--text-2);margin-right:6px}
-.settings-toast.err .sv-status-icon,.toast[data-kind="error"] .sv-status-icon{color:var(--danger)}
+.toast[data-kind="error"] .sv-status-icon{color:var(--danger)}
 .tts-seek::-webkit-slider-runnable-track{
   background:linear-gradient(90deg,var(--ai-spectrum)) left / var(--tts-seek-progress,0%) 100% no-repeat,var(--track)
 }
@@ -1000,6 +1010,28 @@ body::before,.app::before{content:'';position:fixed;inset:0;pointer-events:none;
 .member-invite button{grid-area:1/2/3/3}
 .member-invite code{color:var(--accent);font-weight:700;font-size:14px;user-select:all}
 .member-invite time{color:var(--text-3);font-size:12px}
+.invite-codes{margin-top:8px}
+.invite-codes[open]{padding-bottom:10px}
+.code-generator,.code-tools,.code-row{display:flex;align-items:center;gap:8px}
+.code-generator{flex-wrap:wrap}
+.code-generator input{width:72px;flex:1;min-width:52px;height:40px;border:1px solid var(--border);background:var(--bg-card);color:var(--text);font:16px var(--font);border-radius:12px;padding:0 8px}
+.invite-codes button{min-height:38px;padding:0 9px;font:600 13px var(--font);border:0;background:transparent;color:var(--accent);border-radius:12px;cursor:pointer}
+.invite-codes button:disabled{cursor:default;opacity:.5}
+.invite-codes .code-generator button{background:var(--primary);color:white;padding-inline:14px;height:40px}
+.invite-codes .code-revoke{color:var(--danger)}
+.invite-codes button:not(:disabled):hover{box-shadow:inset 0 0 0 1px var(--border-hover)}
+.code-tools{margin-top:12px}
+.code-tools strong,.code-row div{margin-right:auto}
+.code-message{font-size:12px;color:var(--text-2);overflow-wrap:anywhere}
+.code-list{max-height:min(36dvh,360px);overflow:auto}
+.code-row{border-top:1px solid var(--border);padding:9px 0;flex-wrap:wrap;gap:4px}
+.code-row code{font:600 14px ui-monospace,monospace;letter-spacing:.025em;user-select:all}
+.code-row time{display:block;font-size:11px;color:var(--text-3)}
+@container(max-width:330px){
+  .invite-codes .code-generator button{padding-inline:8px}
+  .invite-codes button{padding-inline:5px}
+  .code-row code{font-size:13px}
+}
 .member-card{border:1px solid var(--glass-rim);border-radius:18px;background:var(--pane);box-shadow:0 3px 10px #18204408;padding:16px 18px;margin-bottom:12px}
 .member-profile{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:12px;align-items:center}
 .member-avatar{display:grid;place-items:center;width:100%;aspect-ratio:1;border-radius:50%;background:linear-gradient(145deg,#719cff42,#a58bff29);color:var(--accent);font-weight:700;font-size:17px}
@@ -1559,7 +1591,7 @@ body::before,.app::before{content:'';position:fixed;inset:0;pointer-events:none;
   </div>
 </div>
 
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <button class="new-articles-prompt" id="newArticlesPrompt" onclick="revealPendingLatest()" aria-live="polite"></button>
 
 <!-- ═══ Settings Panel ═════════════════════════════════ -->
@@ -2048,6 +2080,7 @@ function saveAuth(token, user) {
 }
 
 function logout() {
+  if (document.getElementById('adminSettingsOverlay')?.classList.contains('open')) closeAdminSettings();
   window.RayNewsTTS?.stop();
   clearTimeout(aiSettingsRetryTimer);
   aiSettingsRetryTimer = null;
@@ -3265,6 +3298,7 @@ function openAdminSettings() {
 
 function closeAdminSettings() {
   document.getElementById('adminSettingsOverlay').classList.remove('open');
+  document.getElementById('adminBody').replaceChildren();
   stopServerStatsPolling();
   unlockBodyScroll();
 }
@@ -3272,6 +3306,8 @@ function closeAdminSettings() {
 function switchAdminTab(tab) {
   if (!authUser || authUser.role !== 'admin') return;
   document.querySelectorAll('.admin-settings-tab').forEach(t => t.classList.toggle('active', t.dataset.adminTab === tab));
+  const codes = document.querySelector('#adminBody .invite-codes');
+  if (codes) codes.open = false;
   ['users','ai','sources','notify','server'].forEach(t => {
     document.getElementById('adminTab'+t.charAt(0).toUpperCase()+t.slice(1)).style.display = t === tab ? '' : 'none';
   });
@@ -6225,14 +6261,17 @@ async function _applyDeleteAllNotifications(pending, requestToken) {
 
 // ═══ Admin Panel ════════════════════════════════════
 async function loadAdminUsers() {
+  const token = authToken;
+  const current = () => token === authToken && document.getElementById('adminSettingsOverlay').classList.contains('open');
   try {
     const [users, invitations] = await Promise.all([
       apiFetch('/auth/users'),
       apiFetch('/auth/pending-invitations'),
     ]);
-    if (!users) return;
+    if (!users || !current()) return;
     renderAdminUsers(users, invitations || { invitations: [], total: 0 });
   } catch (e) {
+    if (!current()) return;
     document.getElementById('adminBody').innerHTML = '<p style="text-align:center;padding:40px;color:var(--text-3)"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-circle-x"></use></svg> 加载失败</p>';
   }
 }
@@ -6300,6 +6339,21 @@ function renderAdminUsers(data, invitationData) {
       <p>${invitations.length ? '将邀请码告知申请人，对方即可在注册页完成注册。' : '暂无待审核申请'}</p>
       ${invitationRows}
     </details>
+    <details class="member-invites invite-codes">
+      <summary><svg class="rn-icon" aria-hidden="true"><use href="#rn-mail"></use></svg>预生成邀请码<svg class="rn-icon" aria-hidden="true"><use href="#rn-chevron-right"></use></svg></summary>
+      <form class="code-generator">
+        <label for="inviteQuantity">生成数量</label>
+        <input id="inviteQuantity" type="number" min="1" max="100" step="1" required inputmode="numeric" value="5">
+        <button type="submit">生成邀请码</button>
+      </form>
+      <div class="code-tools">
+        <strong>未使用 <span class="member-count">…</span></strong>
+        <button type="button" data-copy-batch hidden>复制本批</button>
+        <button type="button" data-refresh aria-label="刷新未使用邀请码"><svg class="rn-icon" aria-hidden="true"><use href="#rn-refresh-cw"></use></svg></button>
+      </div>
+      <div class="code-message" role="status"></div>
+      <div class="code-list"></div>
+    </details>
     <h3 class="member-heading">用户列表<small>勾选即授权，自动保存</small></h3>
     <div class="member-search" role="search">
       <svg class="rn-icon" aria-hidden="true"><use href="#rn-search"></use></svg>
@@ -6310,6 +6364,7 @@ function renderAdminUsers(data, invitationData) {
     <div id="memberResults">${rows}</div>
     <p class="admin-loading" hidden>${users.length ? '没有匹配的用户' : '暂无用户'}</p>
   `;
+  setupInvitationCodes(directory.querySelector('.invite-codes'));
   const search = directory.querySelector('#memberSearch');
   const clear = directory.querySelector('.member-search button');
   const count = directory.querySelector('.member-search output');
@@ -6349,6 +6404,119 @@ function renderAdminUsers(data, invitationData) {
       if (!event.isComposing) clear.click();
     }
   };
+}
+
+// Keep the code list separate from email-bound requests and the member search.
+function setupInvitationCodes(panel) {
+  const form = panel.querySelector('form');
+  const generate = form.querySelector('button');
+  const list = panel.querySelector('.code-list');
+  const message = panel.querySelector('.code-message');
+  const copyBatch = panel.querySelector('[data-copy-batch]');
+  const token = authToken;
+  let batch = new Set();
+  let codes = [];
+  let revision = 0;
+  let timer;
+  const active = () => panel.isConnected && panel.open && token === authToken
+    && document.getElementById('adminSettingsOverlay').classList.contains('open')
+    && !document.getElementById('adminTabUsers').style.display;
+
+  async function request(url, options = {}) {
+    const response = await fetch(url, {...options, cache:'no-store',
+      headers:{Authorization:'Bearer '+token, 'Content-Type':'application/json'}});
+    return parseJsonResponse(response);
+  }
+
+  function clearList() {
+    codes = [];
+    list.replaceChildren();
+    delete list.dataset.ids;
+    copyBatch.hidden = true;
+    panel.querySelector('.member-count').textContent = '…';
+  }
+
+  async function refresh() {
+    clearTimeout(timer);
+    const current = ++revision;
+    if (!active()) {
+      clearList();
+      return;
+    }
+    try {
+      const data = await request('/auth/invitation-codes');
+      if (!active() || current !== revision) return;
+      codes = data.codes;
+      panel.querySelector('.member-count').textContent = codes.length;
+      message.textContent = codes.length ? '' : '暂无未使用的邀请码';
+      copyBatch.hidden = !codes.some(item => batch.has(item.code));
+      // Leave selection and keyboard focus alone while the list is unchanged.
+      const ids = codes.map(item => item.id).join(',');
+      if (ids !== list.dataset.ids) {
+        list.dataset.ids = ids;
+        list.innerHTML = codes.map(item => `<div class="code-row">
+          <div><code>${esc(item.code)}</code><time>${esc(formatBeijingDateTime(item.created_at))}</time></div>
+          <button type="button" data-copy="${item.id}">复制</button>
+          <button type="button" class="code-revoke" data-revoke="${item.id}">撤销</button>
+        </div>`).join('');
+      }
+    } catch (error) {
+      if (active() && current === revision) {
+        clearList();
+        message.textContent = '列表更新失败，请刷新后再使用。';
+      }
+    } finally {
+      if (active() && current === revision) timer = setTimeout(refresh, 15000);
+    }
+  }
+
+  async function copy(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      if (active()) showSettingsStatus('邀请码已复制', 'ok');
+    } catch {
+      message.textContent = '无法访问剪贴板，请选中邀请码手动复制。';
+    }
+  }
+
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (generate.disabled || !active()) return;
+    generate.disabled = true;
+    try {
+      const data = await request('/auth/invitation-codes', {
+        method:'POST', body:JSON.stringify({count:form.querySelector('input').valueAsNumber}),
+      });
+      batch = new Set(data.codes);
+      if (!active()) return;
+      showSettingsStatus('已生成 ' + batch.size + ' 个邀请码', 'ok');
+      await refresh();
+      list.scrollTop = 0;
+    } catch {
+      if (active()) showSettingsStatus('无法确认生成结果，请刷新列表后再试', 'err');
+    } finally { generate.disabled = false; }
+  };
+  panel.querySelector('[data-refresh]').onclick = refresh;
+  copyBatch.onclick = () => copy(codes.filter(item => batch.has(item.code)).map(item => item.code).join('\n'));
+  list.onclick = async event => {
+    const button = event.target.closest('button');
+    if (!button || !active()) return;
+    const item = codes.find(row => row.id === Number(button.dataset.copy || button.dataset.revoke));
+    if (!item) return;
+    if (button.dataset.copy) return copy(item.code);
+    if (!confirm('撤销邀请码 ' + item.code + '？撤销后将无法用于注册。')) return;
+    button.disabled = true;
+    try {
+      await request('/auth/pending-invitations/' + item.id, {method:'DELETE'});
+      if (active()) showSettingsStatus('邀请码已撤销', 'ok');
+    } catch {
+      if (active()) showSettingsStatus('撤销失败，邀请码可能已使用', 'err');
+    } finally {
+      button.disabled = false;
+      await refresh();
+    }
+  };
+  panel.ontoggle = refresh;
 }
 
 async function saveUserAIPermission(id,key,input) {
@@ -6458,7 +6626,8 @@ function updateArticleElement(node, item) {
   // the article detail <h1> which always goes through displayTitle().
   const wantTitle = displayTitle(item);
   if (title && title.textContent !== wantTitle) title.textContent = wantTitle;
-  title?.toggleAttribute('data-ai-title', wantTitle !== item.title);
+  title?.toggleAttribute('data-expanded', wantTitle !== item.title);
+  node.querySelector('.item-meta')?.toggleAttribute('data-ai-content', hasAIContent(item.id));
   const badge = node.querySelector('[data-role="source"]');
   if (badge) {
     const displaySource = displaySourceForArticle(feedSourceOf(item));
@@ -8238,10 +8407,9 @@ function searchArticles(query) {
     .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
 }
 
-function _setDisplayedTitle(articleId, text, isAI = true) {
+function _setDisplayedTitle(articleId, text) {
   document.querySelectorAll(`.item[data-id="${articleId}"] .item-title`).forEach(el => {
     el.textContent = text;
-    el.toggleAttribute('data-ai-title', isAI);
   });
   const overlay = document.getElementById('overlay');
   if (overlay && overlay.dataset.articleId === String(articleId)) {
@@ -8268,7 +8436,7 @@ function applyServerTitleUpdate(item) {
   const searchItem = searchItems.find(n => n.id === item.id);
   if (searchItem) { searchItem.title = item.title; searchItem.original_title = item.original_title; }
   const display = displayTitle(item);
-  if (display) _setDisplayedTitle(item.id, display, display !== item.title);
+  if (display) _setDisplayedTitle(item.id, display);
 }
 
 async function pollTitleUpdates() {
@@ -8381,12 +8549,13 @@ async function pollTranslationUpdates() {
 }
 
 function articleItemHtml(n) {
+  const text = displayTitle(n);
   return `
     <div class="item" data-id="${n.id}" onclick="openArticle(${n.id})">
       ${n.thumb ? `<div class="item-thumb"><img src="${proxyImgSrc(n.thumb)}" alt="" loading="lazy" decoding="async"></div>` : ''}
       <div class="item-body">
-        <div class="item-title"${displayTitle(n) !== n.title ? ' data-ai-title' : ''}>${esc(displayTitle(n))}</div>
-        <div class="item-meta">
+        <div class="item-title"${text !== n.title ? ' data-expanded' : ''}>${esc(text)}</div>
+        <div class="item-meta"${hasAIContent(n.id) ? ' data-ai-content' : ''}>
           <span class="badge" data-role="source" style="${badgeStyle(displaySourceForArticle(feedSourceOf(n)))}" title="${esc(articleSourceLabel(n))}">${esc(articleSourceLabel(n))}</span>
           <span data-role="time">${formatTime(n.date, n.time)}</span>
           ${n.has_full_content ? '<span class="full-tag">全文</span>' : ''}
@@ -9207,7 +9376,7 @@ function openArticle(id) {
         ? `<div style="margin-bottom:20px"><img src="${coverSrc}" alt="" decoding="async" style="max-width:100%;border-radius:var(--radius);background:var(--bg-surface)"></div>`
         : '';
       wrap.innerHTML = `
-        <h1${displayTitle(data) !== data.title ? ' data-ai-title' : ''}>${esc(displayTitle(data))}</h1>
+        <h1>${esc(displayTitle(data))}</h1>
         <div class="article-meta" style="position:relative">
           <span class="badge" style="${badgeStyle(displaySourceForArticle(feedSourceOf(data)))}" title="${esc(articleSourceLabel(data))}">${esc(articleSourceLabel(data))}</span>
           <span>${formatTime(data.date || '', data.time || '')}</span>
@@ -10367,6 +10536,13 @@ function aiTitleItems() {
   return articleViewGroups().flatMap(([items]) => items);
 }
 
+function hasAIContent(id) {
+  const result = serverTitleResults.get(Number(id));
+  if (!result) return false;
+  return !!((userAutoSettings?.view_summary && result.has_summary)
+    || (userAutoSettings?.view_translation && result.has_translation));
+}
+
 function refreshAITitleViews(ids = null) {
   const wanted = ids ? new Set(ids.map(Number)) : null;
   // AI results are shared by ID, but original titles belong to each snapshot.
@@ -10378,7 +10554,10 @@ function refreshAITitleViews(ids = null) {
       const text = displayTitle(item);
       document.querySelectorAll(`${selector}[data-id="${id}"] .item-title, ${selector}[data-id="${id}"] .fav-item-title`).forEach(el => {
         if (el.textContent !== text) el.textContent = text;
-        el.toggleAttribute('data-ai-title', text !== item.title);
+        if (el.classList.contains('item-title')) {
+          el.toggleAttribute('data-expanded', text !== item.title);
+          el.nextElementSibling?.toggleAttribute('data-ai-content', hasAIContent(id));
+        }
       });
     }
   }
@@ -10388,14 +10567,13 @@ function refreshAITitleViews(ids = null) {
   if (currentItem && (!wanted || wanted.has(currentId))) {
     const h1 = document.querySelector('#articleWrap h1');
     const text = displayTitle(currentItem);
-    if (h1) {
-      if (h1.textContent !== text) h1.textContent = text;
-      h1.toggleAttribute('data-ai-title', text !== currentItem.title);
-    }
+    if (h1 && h1.textContent !== text) h1.textContent = text;
   }
 }
 
 async function prepareAITitlesForPage(data) {
+  // Badges can arrive after first paint. Only wait for visible title changes.
+  if (!userAutoSettings?.view_title_translation && !userAutoSettings?.view_title_shortening) return;
   // Adjacent pages normally already have titles. On a cache miss give this
   // read a small budget, keeping the old page visible instead of flashing raw
   // titles. Generation and unavailable services must never hold up navigation.
@@ -10408,7 +10586,8 @@ async function loadVisibleAITitles() {
 
 async function loadAITitles(items) {
   const sequence=titleReadSequence, session=aiSessionGeneration, token=authToken, accessKey=aiAccessKey();
-  if (!token || (!userAutoSettings?.view_title_translation && !userAutoSettings?.view_title_shortening)) {
+  if (!token || (!userAutoSettings?.view_title_translation && !userAutoSettings?.view_title_shortening
+      && !userAutoSettings?.view_summary && !userAutoSettings?.view_translation)) {
     return;
   }
   const ids=[...new Set(items

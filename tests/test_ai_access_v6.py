@@ -149,14 +149,38 @@ def test_title_batch_omits_bodies_and_respects_title_permissions(app, monkeypatc
     assert response.headers['Cache-Control'] == 'private, no-store'
     data = response.get_json()['items']['1']
     assert data['title_summary'] == 'Short'
+    assert data['has_summary'] and data['has_translation']
     assert not {'summary', 'translation', 'title_translation'} & data.keys()
     models.set_user_settings(user, view_title_translation=1)
     data = client.get('/ai/results?fields=titles&ids=1', headers=headers).get_json()['items']['1']
     assert data['title_translation'] == 'Translated headline'
     authorize(user, translation=False, title_shortening=False)
     data = client.get('/ai/results?fields=titles&ids=1', headers=headers).get_json()['items']['1']
+    assert data['has_summary'] and 'has_translation' not in data
     assert not {'summary', 'translation', 'title_translation', 'title_summary'} & data.keys()
     assert client.get('/ai/results?fields=titles&ids=1').status_code == 401
+
+
+def test_list_flags_require_body_content_and_viewer_access(app):
+    with sqlite3.connect(web_server.NEWS_DB) as db:
+        db.execute("INSERT INTO articles(id,title) VALUES(2,'Translated'),(3,'Summarized')")
+    client, _, headers, user, _ = app
+    authorize(user, summary=True, translation=True)
+    models.set_user_settings(user, view_summary=1, view_translation=1)
+    web_server._save_ai_result(1, translation=json.dumps({'title': 'Only a title'}))
+    web_server._save_ai_result(2, translation='<p>Translated body</p>')
+    web_server._save_ai_result(3, summary='Summary')
+    url = '/ai/results?fields=titles&ids=1,2,3'
+    items = client.get(url, headers=headers).get_json()['items']
+    assert [(r['has_summary'], r['has_translation']) for r in (items['1'], items['2'], items['3'])] == [
+        (False, False), (False, True), (True, False)]
+    for article_id, flags in items.items():
+        detail = client.get('/ai/result/' + article_id, headers=headers).get_json()
+        assert detail['has_summary'] == flags['has_summary']
+        assert detail['has_translation'] == flags['has_translation']
+    models.set_user_settings(user, view_summary=0, view_translation=0)
+    items = client.get(url, headers=headers).get_json()['items']
+    assert all('has_summary' not in r and 'has_translation' not in r for r in items.values())
 
 
 def test_trusted_legacy_result_respects_current_grants_and_sanitizes_html(app):
