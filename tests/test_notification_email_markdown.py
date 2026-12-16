@@ -1,7 +1,9 @@
 """Safe rendering contracts for notification email bodies."""
 
 import pytest
+from bs4 import BeautifulSoup
 
+import email_templates
 import notifier
 
 
@@ -36,7 +38,7 @@ print("ok")
     assert 'rel="noopener noreferrer"' in rendered
     assert 'target="_blank"' in rendered
     assert "<pre><code" in rendered and 'print("ok")' in rendered
-    assert "<table>" in rendered and "<th>名称</th>" in rendered
+    assert '<table class="md-table">' in rendered and "<th>名称</th>" in rendered
     assert (
         'src="https://news.example/img-cache?url='
         'https%3A%2F%2Fimg.example%2Fa.png"'
@@ -236,25 +238,70 @@ def test_daily_summary_email_keeps_two_digit_item_numbers_visible(monkeypatch):
          "digest_item_count": 12},
     )
 
-    from bs4 import BeautifulSoup
     soup = BeautifulSoup(captured["html"], "html.parser")
     numbers = [row.find("td").get_text(strip=True)
                for row in soup.select(".summary table tr")]
-    assert numbers == [f"{number}." for number in range(1, 13)]
+    assert numbers == [str(number) for number in range(1, 13)]
     assert not soup.select(".summary ol")
     assert soup.select_one('.summary a[href="https://example.com/10"]')
-    assert "入选 12 篇" in captured["html"]
+    assert "入选 12 篇" not in captured["html"]
 
 
-def test_event_digest_email_uses_event_stats_instead_of_zero_defaults(monkeypatch):
-    captured = {}
-    monkeypatch.setattr(
-        notifier, "send_email",
-        lambda _key, _to, _subject, body, **_kwargs: captured.setdefault("html", body),
-    )
-    notifier.send_daily_summary_email(
-        "key", "reader@example.com", "## 新闻\n1. 一则新闻",
+def test_digest_groups_numbering_and_omits_statistics(monkeypatch):
+    monkeypatch.setenv("RAYNEWS_PUBLIC_URL", "https://news.example/")
+    monkeypatch.setattr(notifier, "send_email", lambda *args, **kwargs: args[3])
+    message = notifier.send_daily_summary_email(
+        "key", "reader@example.com",
+        "## 科技\n1. **首条：** 摘要 [🔗](https://example.org/a)\n2. 第二条\n## 政经\n1. 另一条",
         {"total_articles": 817, "events": 600, "digest_item_count": 16,
          "selected_articles_with_summary": 9},
     )
-    assert "817 篇原始 · 600 篇去重 · 入选 16 篇 · 入选中 9 篇已有摘要" in captured["html"]
+    soup = BeautifulSoup(message, "html.parser")
+    assert [n.text for n in soup.select(".summary .rn-num")] == ["1", "2", "1"]
+    assert soup.select_one(".rn-headline").text == "首条"
+    assert soup.select_one(".rn-source").text == "原文 ↗"
+    assert soup.select_one(".rn-source")["href"] == "https://example.org/a"
+    assert soup.find("a", string="打开 RayNews")["href"] == "https://news.example/"
+    assert not any(word in soup.text for word in ("篇原始", "篇去重", "入选", "已有摘要"))
+
+
+def test_email_code_wraps_preserve_the_original_text():
+    snippet = "SITE=https://example.org/?a=1&b=2\nFLAG=on\n"
+    body = notifier.render_notification_email_body(f"```env\n{snippet}```", "markdown")
+    pre = BeautifulSoup(body, "html.parser").pre
+    assert len(pre.select("wbr")) == 2
+    assert pre.get_text() == snippet
+
+
+def test_mail_templates_support_themes_and_escape_fields(monkeypatch):
+    monkeypatch.setenv("RAYNEWS_PUBLIC_URL", "https://news.example")
+    unsafe = '<img src=x onerror="alert(1)">'
+    for message in (
+        email_templates.notification(unsafe, notifier.render_notification_email_body(unsafe)),
+        email_templates.registration({"nickname": unsafe}),
+        email_templates.invitation(unsafe, "A1234567"),
+        email_templates.cleanup(dict(status=unsafe, deleted=1, total=1, images_deleted=0, errors=0), 2),
+        email_templates.test_message(),
+    ):
+        soup = BeautifulSoup(message, "html.parser")
+        assert soup.find("meta", attrs={"name": "color-scheme"})["content"] == "light dark"
+        assert "@media (prefers-color-scheme:dark)" in message
+        assert "background-color:#fff" in soup.select_one(".rn-card")["style"]
+        assert soup.select_one(".rn-brand img")["src"].startswith("https://news.example/")
+        assert not soup.select("[onerror]")
+        assert unsafe not in message
+
+
+def test_email_without_public_origin_uses_text_brand(monkeypatch):
+    monkeypatch.delenv("RAYNEWS_PUBLIC_URL", raising=False)
+    soup = BeautifulSoup(email_templates.test_message(), "html.parser")
+    assert soup.select_one(".rn-brand").text == "RayNews"
+    assert not soup.select("img, a")
+
+
+def test_markdown_table_preserves_column_alignment():
+    body = notifier.render_notification_email_body(
+        "|栏目|数量|\n|:---|---:|\n|科技|10|", "markdown"
+    )
+    table = BeautifulSoup(body, "html.parser").select_one(".md-table")
+    assert [cell["align"] for cell in table.select("td")] == ["left", "right"]

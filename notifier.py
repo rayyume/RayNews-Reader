@@ -1,12 +1,13 @@
 """RayNews Notifier — Send notifications via Resend API."""
 
 import html
-import json
+from datetime import date
 import os
 import markdown
 import requests
 from urllib.parse import quote
 
+import email_templates
 from public_urls import public_site_origin, safe_absolute_http_url
 
 from bs4 import BeautifulSoup, Comment, Declaration, Doctype, ProcessingInstruction
@@ -41,6 +42,7 @@ def render_notification_email_body(body: str, fmt: str = "plain") -> str:
     rendered = markdown.markdown(
         body,
         extensions=["fenced_code", "tables"],
+        extension_configs={"tables": {"use_align_attribute": True}},
     )
     soup = BeautifulSoup(rendered, "html.parser")
 
@@ -81,6 +83,20 @@ def render_notification_email_body(body: str, fmt: str = "plain") -> str:
                 continue
             tag["src"] = f"{public_url}/img-cache?url={quote(src, safe='')}"
 
+    # Add only template-controlled presentation after removing untrusted attributes.
+    for table in soup.find_all("table"):
+        table["class"] = "md-table"
+    for code in soup.select("pre > code"):
+        if code.find(True) or not code.string or "=" not in code.string:
+            continue
+        lines = str(code.string).splitlines(keepends=True)
+        code.clear()
+        for line in lines:
+            key, sep, value = line.partition("=")
+            code.append(key + sep)
+            if value:
+                code.append(soup.new_tag("wbr"))
+                code.append(value)
     return str(soup)
 
 
@@ -89,7 +105,11 @@ def _render_daily_summary_email_body(summary_text: str) -> str:
     soup = BeautifulSoup(
         render_notification_email_body(summary_text, fmt="markdown"), "html.parser"
     )
-    for ordered_list in soup.find_all("ol"):
+    for link in soup.find_all("a", href=True):
+        if link.get_text(strip=True) == "🔗":
+            link["class"] = "rn-source"
+            link.string = "原文 ↗"
+    for ordered_list in reversed(soup.find_all("ol")):
         table = soup.new_tag("table", attrs={
             "role": "presentation", "cellpadding": "0", "cellspacing": "0",
             "width": "100%", "style": "border-collapse:collapse",
@@ -97,14 +117,24 @@ def _render_daily_summary_email_body(summary_text: str) -> str:
         for number, item in enumerate(ordered_list.find_all("li", recursive=False), 1):
             row = soup.new_tag("tr")
             number_cell = soup.new_tag("td", attrs={
-                "width": "36", "valign": "top",
-                "style": "padding:4px 8px 4px 0;color:#e8e8ed;font-size:15px;white-space:nowrap",
+                "width": "32", "valign": "top", "style": "padding:7px 0",
             })
-            number_cell.string = f"{number}."
+            badge = soup.new_tag("span", attrs={
+                "class": "rn-num",
+                "style": "display:inline-block;min-width:22px;line-height:22px;text-align:center;"
+                         "font-size:12px;font-weight:700;background-color:#edf4ff;color:#095dce;border-radius:50%",
+            })
+            badge.string = str(number)
+            number_cell.append(badge)
             content_cell = soup.new_tag("td", attrs={
-                "valign": "top",
-                "style": "padding:4px 0;color:#e8e8ed;font-size:15px;line-height:1.8",
+                "valign": "top", "style": "padding:6px 0;font-size:14.5px;line-height:1.75",
             })
+            headline = item.find("strong", recursive=False)
+            if (headline and headline is item.contents[0] and not headline.find(True)
+                    and headline.string and headline.string.endswith("：")):
+                headline["class"] = "rn-headline"
+                headline["style"] = "display:block"
+                headline.string = headline.string[:-1]
             for child in list(item.contents):
                 content_cell.append(child.extract())
             row.append(number_cell)
@@ -185,55 +215,10 @@ def send_email(api_key: str, to_email: str, subject: str,
 def send_daily_summary_email(api_key: str, to_email: str,
                              summary_text: str, stats: dict,
                              idempotency_key: str | None = None) -> dict:
-    """Send a formatted daily summary email via Resend.
-    Converts Markdown summary_text to HTML before embedding.
-    stats includes the input counts and the number of items in the final digest.
-    """
-    summary_html = _render_daily_summary_email_body(summary_text)
-    total = stats.get("total_articles", 0)
-    deduped = stats.get("articles_after_dedup", stats.get("events", 0))
-    selected = stats.get("digest_item_count", stats.get(
-        "articles_selected_for_summary", stats.get("articles_selected_for_ai", deduped)
-    ))
-    with_summary = stats.get("selected_articles_with_summary", stats.get("articles_with_summary"))
-    summary_count = (
-        f"入选中 {with_summary} 篇已有摘要"
-        if with_summary is not None else "入选摘要覆盖未统计"
-    )
-    public_url = public_site_origin()
-    footer_link = f'<a href="{html.escape(public_url, quote=True)}">打开 RayNews</a>' if public_url else "RayNews"
-    subtitle = f"{total} 篇原始 · {deduped} 篇去重 · 入选 {selected} 篇 · {summary_count}"
-    html = f"""<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"><style>
-body{{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#0a0a0c;color:#e8e8ed;padding:20px;max-width:600px;margin:0 auto}}
-h1{{font-size:20px;font-weight:800;color:#6e8efb;margin-bottom:8px}}
-h2{{font-size:17px;font-weight:700;color:#6e8efb;margin:20px 0 10px}}
-h3{{font-size:15px;font-weight:700;color:#9aaafb;margin:16px 0 8px}}
-p{{font-size:15px;line-height:1.8;margin:8px 0;color:#e8e8ed}}
-ul,ol{{padding-left:20px;margin:8px 0}}
-li{{font-size:15px;line-height:1.8;color:#e8e8ed;margin:4px 0}}
-strong{{color:#ffffff;font-weight:700}}
-code{{background:rgba(255,255,255,0.08);padding:2px 6px;border-radius:4px;font-size:13px;color:#f0c674}}
-pre{{background:rgba(0,0,0,0.3);padding:12px 16px;border-radius:8px;overflow-x:auto;font-size:13px;line-height:1.5;color:#c5c8c6}}
-blockquote{{border-left:3px solid #6e8efb;margin:10px 0;padding:8px 16px;color:#8b8b9e;background:rgba(110,142,251,0.06);border-radius:0 6px 6px 0}}
-a{{color:#6e8efb;text-decoration:none}}
-hr{{border:none;border-top:1px solid rgba(255,255,255,0.08);margin:16px 0}}
-.date{{color:#8b8b9e;font-size:13px;margin-bottom:20px}}
-.footer{{margin-top:24px;padding-top:16px;border-top:1px solid rgba(255,255,255,0.06);font-size:12px;color:#55556a}}
-</style></head>
-<body>
-<h1>📰 RayNews 每日总结</h1>
-<p class="date">{subtitle}</p>
-<div class="summary">
-{summary_html}
-</div>
-<p class="footer">由 RayNews 自动生成 · {footer_link}</p>
-</body>
-</html>"""
+    """Keep stats in the scheduler API, but show readers only the digest."""
+    day = date.today()
+    body = email_templates.daily_digest(_render_daily_summary_email_body(summary_text), day)
     return send_email(
-        api_key, to_email,
-        f"RayNews 每日总结 — {__import__('datetime').date.today()}",
-        html,
+        api_key, to_email, f"RayNews 每日总结 — {day}", body,
         idempotency_key=idempotency_key,
     )

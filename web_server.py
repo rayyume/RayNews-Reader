@@ -26,6 +26,7 @@ from ai_result_updates import ensure_result_versions, read_updates, track_genera
 
 from bs4 import BeautifulSoup
 from flask import Flask, request, jsonify, g
+import email_templates
 from notifier import render_notification_email_body, send_email
 
 # Ensure the project root is on the path
@@ -301,27 +302,9 @@ def _send_registration_notice(user: dict) -> bool:
     if not api_key or not admin_email:
         return False
     from_email = os.environ.get("RAYNEWS_FROM_EMAIL") or "onboarding@resend.dev"
-    nickname = user.get("nickname") or "未设置"
     try:
         from notifier import send_email
-        html = f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"><style>
-body{{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#0a0a0c;color:#e8e8ed;padding:20px;max-width:560px;margin:0 auto}}
-h1{{color:#6e8efb;font-size:18px}}
-.box{{background:#111114;border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:16px;margin:16px 0}}
-.row{{margin:8px 0;color:#c9c9d4}}
-.label{{display:inline-block;width:80px;color:#8b8b9e}}
-.footer{{font-size:12px;color:#55556a;margin-top:20px}}
-</style></head><body>
-<h1>RayNews 新用户已注册</h1>
-<div class="box">
-  <div class="row"><span class="label">邮箱</span>{user.get("email", "")}</div>
-  <div class="row"><span class="label">昵称</span>{nickname}</div>
-  <div class="row"><span class="label">角色</span>{user.get("role", "")}</div>
-  <div class="row"><span class="label">时间</span>{user.get("created_at", "")}</div>
-</div>
-<p class="footer">此邮件仅用于管理员获知注册结果，不包含密码、验证码或令牌。</p>
-</body></html>"""
+        html = email_templates.registration(user)
         send_email(
             api_key,
             admin_email,
@@ -420,20 +403,7 @@ def request_invite():
     try:
         code = create_invitation_code(email)
         from notifier import send_email
-        html = f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"><style>
-body{{font-family:-apple-system,sans-serif;background:#0a0a0c;color:#e8e8ed;padding:20px;max-width:500px;margin:0 auto}}
-h1{{color:#6e8efb;font-size:18px}}
-.code{{font-size:32px;font-weight:800;letter-spacing:6px;text-align:center;padding:20px;background:#1a1a1f;border-radius:12px;margin:20px 0;color:#6e8efb}}
-.footer{{font-size:12px;color:#55556a;margin-top:20px}}
-</style></head><body>
-<h1>🔑 新用户邀请请求</h1>
-<p>邮箱：<strong>{email}</strong></p>
-<p>邀请码：</p>
-<div class="code">{code}</div>
-<p>将此邀请码告知用户，用户在注册时输入即可完成注册。</p>
-<p class="footer">RayNews · 邀请码在注册后自动失效</p>
-</body></html>"""
+        html = email_templates.invitation(email, code)
         send_email(api_key, admin_email,
                    f"RayNews 新用户邀请 — {email}",
                    html, from_name="RayNews", from_email=from_email,
@@ -1301,30 +1271,8 @@ def _send_notification_email(user_id: int, title: str, body: str,
         return False
     from_email = os.environ.get("RAYNEWS_FROM_EMAIL") or "onboarding@resend.dev"
 
-    def _esc(text: str) -> str:
-        return (text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-    safe_title = _esc(title)
-    safe_body = render_notification_email_body(body, fmt)
     try:
-        html = f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"><style>
-body{{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#0a0a0c;color:#e8e8ed;padding:20px;max-width:560px;margin:0 auto}}
-.email-title{{color:#6e8efb;font-size:18px}}
-.box{{background:#111114;border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:16px;margin:16px 0;color:#c9c9d4;line-height:1.8;word-break:break-word}}
-.box h1,.box h2,.box h3,.box h4,.box h5,.box h6{{color:#e8e8ed;line-height:1.35;margin:18px 0 8px}}
-.box h1{{font-size:22px}}.box h2{{font-size:20px}}.box h3{{font-size:18px}}.box h4{{font-size:16px}}.box h5{{font-size:15px}}.box h6{{font-size:14px}}
-.box p{{margin:8px 0}}.box ul,.box ol{{margin:8px 0;padding-left:24px}}.box li{{margin:4px 0}}
-.box a{{color:#8aa4ff;text-decoration:underline}}.box blockquote{{border-left:3px solid #6e8efb;margin:12px 0;padding:4px 14px;color:#a7a7b5}}
-.box code{{background:rgba(255,255,255,.08);border-radius:4px;padding:2px 5px;font-size:13px}}.box pre{{background:#08080a;border-radius:8px;overflow-x:auto;padding:12px}}.box pre code{{background:none;padding:0}}
-.box table{{border-collapse:collapse;display:block;max-width:100%;overflow-x:auto;margin:12px 0}}.box th,.box td{{border:1px solid rgba(255,255,255,.14);padding:6px 9px;text-align:left}}.box th{{background:rgba(255,255,255,.06)}}
-.box img{{display:block;max-width:100%;height:auto;margin:12px auto;border-radius:8px}}
-.footer{{font-size:12px;color:#55556a;margin-top:20px}}
-</style></head><body>
-<h1 class="email-title">🔔 {safe_title}</h1>
-<div class="box">{safe_body}</div>
-<p class="footer">此邮件由 RayNews 自动发送；同样内容可在 头像菜单 → 我的通知 中查看。不包含密码、验证码或令牌。</p>
-</body></html>"""
+        html = email_templates.notification(title, render_notification_email_body(body, fmt))
         send_email(
             api_key,
             to_email,
@@ -5895,9 +5843,7 @@ def _purge_articles_before(before_date: str, dry_run: bool,
                 return
             elapsed = max(0, int(final_task["finished_at"] - final_task["started_at"]))
             send_email(api_key, to_email, f"RayNews 清理任务{final_task['status']}",
-                       f"<h2>RayNews 清理任务{final_task['status']}</h2>"
-                       f"<p>已删除文章：{final_task['deleted']} / {final_task['total']}</p>"
-                       f"<p>已删除图片缓存：{final_task['images_deleted']}<br>耗时：{elapsed} 秒<br>错误：{final_task['errors']}</p>",
+                       email_templates.cleanup(final_task, elapsed),
                        idempotency_key=f"purge-{task_id}")
         except Exception as exc:
             print(f"[purge] completion email failed: {exc}")
@@ -6774,7 +6720,7 @@ def test_notification():
         from_email = os.environ.get("RAYNEWS_FROM_EMAIL") or "onboarding@resend.dev"
         result = send_email(api_key, to_email,
                             "RayNews 测试通知",
-                            "<h2>✅ 配置成功</h2><p>这是一封来自 RayNews 的测试邮件，通知功能正常工作。</p>",
+                            email_templates.test_message(),
                             from_email=from_email)
         return jsonify({"ok": True, "id": result.get("id", "")})
     except Exception:
