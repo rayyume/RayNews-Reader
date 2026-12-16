@@ -199,12 +199,47 @@ def test_home_safe_area_and_glass_rims(title_page, standalone, extra):
     assert bar.bounding_box()["height"] == 36
     expect(bar).to_have_css("border-top-width", "0px")
     expect(bar).to_have_css("padding-left", "4px")
+    assert bar.locator(".topcat-btn").evaluate_all(
+        "tabs => tabs.length > 0 && tabs.every(tab => getComputedStyle(tab,'::before').content === 'none')"
+    )
+    scroll = page.locator("#scrollTopBtn")
+    expect(scroll).to_have_css("border-radius", "50%")
+    box = scroll.bounding_box()
+    assert box["width"] == box["height"] == 44
+    assert box["x"] + box["width"] < 440
     shadow = bar.evaluate("el => getComputedStyle(el).boxShadow")
     assert "inset" in shadow
     expect(page.locator(".header-right")).to_have_css("box-shadow", shadow)
     expect(page.locator(".app")).to_have_css("padding-top", f"{top + 100}px")
     page.set_viewport_size({"width": 956, "height": 440})
     assert page.locator(".header-inner").bounding_box()["y"] == 62
+
+
+def test_reader_panels_fit_small_and_landscape_viewports(title_page):
+    page, control, _ = title_page
+    control['enabled'] = False
+    page.set_viewport_size({'width': 320, 'height': 640})
+    page.route('**/notifications', lambda route: route.fulfill(json={
+        'items': [{'id': 1, 'title': '每日总结 · 科技与财经新闻速览',
+                   'created_at': '2026-12-16T15:30:00'}], 'unread': 1,
+    }))
+    page.goto('http://raynews.test/')
+    expect(page.locator('#list .item').first).to_be_visible()
+    page.evaluate('openNotifications()')
+    expect(page.locator('.notif-item .notif-title')).to_be_visible()
+    assert page.locator('#notifPanelTitle').bounding_box()['height'] < 36
+    assert page.locator('.notif-item').evaluate("""item => {
+        const box = sel => item.querySelector(sel).getBoundingClientRect()
+        return box('.notif-time').top >= box('.notif-title').bottom &&
+               box('.notif-title').right <= box('.notif-unread-action').left
+    }""")
+    page.set_viewport_size({'width': 844, 'height': 390})
+    page.evaluate('closeNotifications();showAuth();toggleAuthMode()')
+    for selector in ['.auth-panel', '#aiOverlay .ai-panel']:
+        panel = page.locator(selector).bounding_box()
+        assert panel['y'] >= 0 and panel['y'] + panel['height'] <= 390
+        if selector == '.auth-panel':
+            page.evaluate("closeAuth();openSettings();switchSettingsTab('ai')")
 
 
 @pytest.mark.parametrize('standalone', [False, True])
