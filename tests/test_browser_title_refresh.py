@@ -183,6 +183,30 @@ def install_swipe_probe(page):
     }""")
 
 
+@pytest.mark.parametrize("standalone,extra", [(False, 0), (True, 16)])
+def test_home_safe_area_and_glass_rims(title_page, standalone, extra):
+    page, control, _ = title_page
+    control["enabled"] = False
+    page.set_viewport_size({"width": 440, "height": 956})
+    page.add_init_script(f"Object.defineProperty(navigator, 'standalone', {{value: {str(standalone).lower()}}})")
+    page.goto("http://raynews.test/")
+    expect(page.locator("#list .item").first).to_be_visible()
+    page.add_style_tag(content=":root{--safe-top:62px}")
+    top = 62 + extra
+    assert page.locator(".header-inner").bounding_box()["y"] == top
+    bar = page.locator("#topCatBar")
+    assert bar.bounding_box()["y"] == top + 57
+    assert bar.bounding_box()["height"] == 36
+    expect(bar).to_have_css("border-top-width", "0px")
+    expect(bar).to_have_css("padding-left", "4px")
+    shadow = bar.evaluate("el => getComputedStyle(el).boxShadow")
+    assert "inset" in shadow
+    expect(page.locator(".header-right")).to_have_css("box-shadow", shadow)
+    expect(page.locator(".app")).to_have_css("padding-top", f"{top + 100}px")
+    page.set_viewport_size({"width": 956, "height": 440})
+    assert page.locator(".header-inner").bounding_box()["y"] == 62
+
+
 @pytest.mark.parametrize('standalone', [False, True])
 def test_home_swipe_switches_categories_and_reserves_browser_edges(title_page, tmp_path, standalone):
     page, control, _ = title_page
