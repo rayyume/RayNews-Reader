@@ -214,7 +214,8 @@ def test_article_share_offers_link_and_downloadable_png(browser, width, has_summ
             summary: hasSummary ? [
               rgb(122, summaryTop + 45),
               rgb(1558, summaryTop + 50),
-              rgb(119, summaryTop + 45)
+              rgb(113, summaryTop + 45),
+              rgb(80, summaryTop + 45)
             ] : null
           };
         }""", has_summary)
@@ -223,9 +224,10 @@ def test_article_share_offers_link_and_downloadable_png(browser, width, has_summ
         assert pixels['opaque']
         assert pixels['previewRadius'] > 0
         if has_summary:
-            blue_edge, warm_edge, outside = pixels['summary']
+            blue_edge, warm_edge, halo, outside = pixels['summary']
             assert blue_edge[2] > 200 and blue_edge[0] < 120
             assert warm_edge[0] > 190 and warm_edge[0] > warm_edge[2]
+            assert outside[2] + 15 < halo[2] < blue_edge[2]
             assert max(outside) < 110
         with page.expect_download() as event:
             dialog.get_by_role('button', name='下载 PNG').click()
@@ -662,8 +664,12 @@ def test_tts_title_matches_translated_page_and_action_buttons_are_uniform(browse
         assert max(size['height'] for size in sizes)-min(size['height'] for size in sizes)<=1
         assert max(size['width'] for size in sizes)-min(size['width'] for size in sizes)<=1
         assert all(size['height'] >= 32 for size in sizes)
-        styles=buttons.evaluate_all("nodes=>nodes.map(node=>{const s=getComputedStyle(node);return [s.color,s.backgroundColor,s.borderRadius,s.padding].join('|')})")
+        styles=buttons.evaluate_all("nodes=>nodes.map(node=>{const s=getComputedStyle(node);return [s.color,s.borderRadius,s.padding].join('|')})")
         assert len(set(styles))==1
+        # Summary and translation are visible. Playback has not started.
+        buttons.evaluate_all("nodes => Promise.all(nodes.flatMap(node => node.getAnimations().map(a => a.finished)))")
+        backgrounds=buttons.evaluate_all("nodes=>nodes.map(node=>getComputedStyle(node).backgroundColor)")
+        assert backgrounds[1] == backgrounds[2] != backgrounds[0]
         assert page.locator('.tts-speaker svg').bounding_box()['height']==14
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
         screenshot_dir=Path(os.environ.get('RAYNEWS_QA_SCREENSHOT_DIR',str(tmp_path)))

@@ -98,16 +98,21 @@ def test_admin_grouped_menus_and_grant_controls():
     with sync_playwright() as pw:
         browser=pw.chromium.launch();context=browser.new_context(service_workers='block')
         context.add_init_script("localStorage.setItem('raynews_token','mock');localStorage.setItem('raynews_user',JSON.stringify(%s));" % json.dumps(admin))
+        writes=[]
+        email="reader.o'brien+long-address@regional.example.test"
         def route(r):
             path=urlsplit(r.request.url).path
             if (ASSETS/path.lstrip('/')).is_file() and path.endswith(('.png','.ico')):
                 r.fulfill(body=(ASSETS/path.lstrip('/')).read_bytes(),content_type='image/png');return
             if path in ('/','/index.html'):r.fulfill(body=HTML,content_type='text/html');return
             data={}
+            if r.request.method in ('PUT','DELETE'):
+                writes.append((r.request.method,path,r.request.post_data))
+                r.fulfill(json={'ok':True});return
             if path=='/auth/me':data={'user':admin}
             elif path=='/settings':data={'access':{'permissions':dict.fromkeys(SERVICES,True),'services':{key:key!='tts' for key in SERVICES},**dict.fromkeys(PREFERENCES,False)}}
-            elif path=='/auth/users':data={'users':[{**admin,'ai_permissions':dict.fromkeys(SERVICES,True)},{'id':2,'role':'user','email':'u@example.test','ai_permissions':dict.fromkeys(SERVICES,False)}],'total':2}
-            elif path=='/auth/pending-invitations':data={'invitations':[]}
+            elif path=='/auth/users':data={'users':[{**admin,'ai_permissions':dict.fromkeys(SERVICES,True)},{'id':2,'role':'user','email':email,'nickname':'测试读者','created_at':'2026-01-01 00:00:00','last_seen_at':'2026-01-03 03:00:00','ai_permissions':dict.fromkeys(SERVICES,False)}],'total':2}
+            elif path=='/auth/pending-invitations':data={'invitations':[{'email':email,'code':'INV-1234','id':9}]}
             elif path=='/api/news':data={'items':[],'total':0}
             elif path=='/notifications':data={'items':[],'unread':0}
             elif path=='/ai/result-updates':data={'items':[],'cursor':'test|0','has_more':False}
@@ -121,6 +126,54 @@ def test_admin_grouped_menus_and_grant_controls():
         if os.environ.get('RAYNEWS_QA_SCREENSHOT_DIR'):
             expect(page.locator('#adminSettingsOverlay')).to_have_css('opacity','1')
             page.screenshot(path=str(Path(os.environ['RAYNEWS_QA_SCREENSHOT_DIR']) / 'admin-ai-grants.png'))
+        own,reader=page.locator('#adminBody .member-card').all()
+        expect(own.locator('select,button')).to_have_count(0)
+        expect(own.locator('.admin-role-badge')).to_have_text('管理员')
+        expect(reader).to_contain_text(email)
+        expect(reader).to_contain_text('2026-01-03 11:00')
+        invites=page.locator('.member-invites')
+        invites.locator('summary').click()
+        expect(invites.locator('code')).to_have_text('INV-1234')
+        for width in (1280,390,320):
+            page.set_viewport_size({'width':width,'height':810})
+            assert page.locator('#adminBody').evaluate("""root => [root, ...root.querySelectorAll('*')]
+                .every(el => !el.clientWidth || el.scrollWidth <= el.clientWidth + 1)""")
+            assert page.locator('#adminSettingsBody > .settings-tabs').evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        page.once('dialog',lambda d:d.dismiss())
+        invites.get_by_role('button',name='撤销邀请').click()
+        page.once('dialog',lambda d:d.dismiss())
+        reader.get_by_role('button',name='删除用户',exact=False).click()
+        assert writes==[]
+        search=page.get_by_role('searchbox',name='搜索昵称或邮箱')
+        search.fill('  读者 ')
+        expect(own).to_be_hidden()
+        expect(reader).to_be_visible()
+        expect(page.locator('.member-search output')).to_have_text('1 / 2')
+        search.fill('不存在的名字')
+        expect(page.get_by_text('没有匹配的用户')).to_be_visible()
+        search.press('Escape')
+        expect(search).to_have_value('')
+        expect(own).to_be_visible()
+        search.fill("O'BRIEN")
+        expect(own).to_be_hidden()
+        expect(reader).to_be_visible()
+        expect(invites.locator('code')).to_be_visible()
+        grant=reader.get_by_role('checkbox',name='标题简写')
+        grant.check()
+        expect(grant).to_be_enabled()
+        assert writes[0][:2]==('PUT','/auth/users/2/ai-permissions')
+        assert json.loads(writes[0][2])=={'title_shortening':True}
+        with page.expect_response('**/auth/users/2/role'), page.expect_response('**/auth/users'):
+            reader.locator('select').select_option('admin')
+        assert writes[-1][:2]==('PUT','/auth/users/2/role')
+        assert json.loads(writes[-1][2])=={'role':'admin'}
+        expect(search).to_have_value("O'BRIEN")
+        expect(own).to_be_hidden()
+        page.get_by_role('button',name='清空用户搜索').click()
+        expect(search).to_be_focused()
+        expect(own).to_be_visible()
+        expect(reader).to_be_visible()
+        page.set_viewport_size({'width':1280,'height':800})
         page.get_by_role('button',name='AI 服务',exact=True).click()
         expect(page.locator('#adminTabAi > .settings-tabs button')).to_have_text(['接口配置','摘要','翻译','标题简写','每日总结','语音阅读'])
         page.get_by_role('button',name='语音阅读',exact=True).click()
