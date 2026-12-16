@@ -172,7 +172,8 @@ def test_article_share_offers_link_and_downloadable_png(browser, width, has_summ
         page.locator('#list .item[data-id="1"]').click()
         expect(page.locator('#articleBody')).to_contain_text('城市交通正在发生变化')
         page.get_by_role('button', name='分享', exact=True).click()
-        dialog = page.get_by_role('dialog', name='分享文章')
+        dialog = page.locator('#articleShareDialog')
+        expect(dialog).to_have_accessible_name('分享文章')
         expect(dialog).to_be_visible()
         expected_url = 'http://raynews.test/#/article/26-10-20-1'
         expect(dialog.get_by_label('文章链接')).to_be_hidden()
@@ -184,6 +185,7 @@ def test_article_share_offers_link_and_downloadable_png(browser, width, has_summ
         assert page.evaluate('window.copiedArticle') == expected_url
         dialog.get_by_role('button', name='返回分享选项').click()
         dialog.get_by_role('button', name='分享图片', exact=True).click()
+        expect(dialog).to_have_accessible_name('分享图片')
         expect(dialog.get_by_alt_text('文章分享卡片预览')).to_be_visible()
         dialog.get_by_role('button', name='发送图片').click()
         assert page.evaluate('window.sharedCardType') == 'image/png'
@@ -202,22 +204,29 @@ def test_article_share_offers_link_and_downloadable_png(browser, width, has_summ
           const rgb = (x, y) => [...context.getImageData(x, y, 1, 1).data].slice(0, 3);
           const qrTop = canvas.height - 332;
           const summaryTop = canvas.height - 626;
+          const imageData = context.getImageData(0, 0, canvas.width, canvas.height).data;
+          const opaque = imageData.every((channel, index) => index % 4 !== 3 || channel === 255);
           return {
+            opaque,
+            previewRadius: parseFloat(getComputedStyle(image).borderTopLeftRadius),
             quietZone: rgb(1324 + 16, qrTop + 17),
             firstModule: rgb(1324 + 17, qrTop + 17),
             summary: hasSummary ? [
               rgb(122, summaryTop + 45),
-              rgb(119, summaryTop + 45),
-              rgb(149, summaryTop)
+              rgb(1558, summaryTop + 50),
+              rgb(119, summaryTop + 45)
             ] : null
           };
         }""", has_summary)
         assert pixels['quietZone'] == [255, 255, 255]
         assert pixels['firstModule'] == [17, 27, 49]
+        assert pixels['opaque']
+        assert pixels['previewRadius'] > 0
         if has_summary:
-            accent, outside, top = pixels['summary']
-            assert accent == [180, 191, 254]
-            assert outside[0] < 70 and top[0] < 100
+            blue_edge, warm_edge, outside = pixels['summary']
+            assert blue_edge[2] > 200 and blue_edge[0] < 120
+            assert warm_edge[0] > 190 and warm_edge[0] > warm_edge[2]
+            assert max(outside) < 110
         with page.expect_download() as event:
             dialog.get_by_role('button', name='下载 PNG').click()
         assert event.value.suggested_filename == 'raynews-1.png'
@@ -652,7 +661,7 @@ def test_tts_title_matches_translated_page_and_action_buttons_are_uniform(browse
         assert len(sizes)==3
         assert max(size['height'] for size in sizes)-min(size['height'] for size in sizes)<=1
         assert max(size['width'] for size in sizes)-min(size['width'] for size in sizes)<=1
-        assert all(size['height']==24 for size in sizes)
+        assert all(size['height'] >= 32 for size in sizes)
         styles=buttons.evaluate_all("nodes=>nodes.map(node=>{const s=getComputedStyle(node);return [s.color,s.backgroundColor,s.borderRadius,s.padding].join('|')})")
         assert len(set(styles))==1
         assert page.locator('.tts-speaker svg').bounding_box()['height']==14
