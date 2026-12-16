@@ -24,11 +24,11 @@ def title_page():
         def access():
             return {'permissions': dict.fromkeys(('summary', 'translation', 'title_shortening', 'daily_digest', 'tts'), True),
                     'services': {}, 'ai_active': True, 'view_title_translation': control['enabled'],
-                    'view_summary': False, 'view_translation': False, 'view_title_shortening': False,
+                    'view_summary': control.get('bodies', False), 'view_translation': control.get('bodies', False), 'view_title_shortening': False,
                     'view_daily_digest': False}
 
         def titles(ids):
-            return {'items': {str(i): {'title_translation': control['titles'].get(i, f'翻译后的新闻标题 {i}')} for i in ids}, 'access': access()}
+            return {'items': {str(i): {'title_translation': control['titles'].get(i, f'翻译后的新闻标题 {i}'), **control.get('results', {}).get(i, {})} for i in ids}, 'access': access()}
 
         def route(r):
             url = urlsplit(r.request.url)
@@ -605,8 +605,9 @@ def test_category_background_refresh_waits_for_reader_to_reveal_news(title_page)
     expect(prompt).to_have_class('new-articles-prompt')
 
 
-def test_ai_marker_stays_in_metadata_and_follows_live_title_changes(title_page):
+def test_ai_marker_requires_body_content_and_survives_title_changes(title_page):
     page, control, _ = title_page
+    control.update(bodies=True, results={1: {'has_summary': True}, 2: {'has_translation': True}})
     control['titles'][1] = '澳大利亚Woolworths表示遭受网络攻击的在线购物要到2027年才能修复'
     page.set_viewport_size({'width': 320, 'height': 730})
     page.goto('http://raynews.test/')
@@ -638,7 +639,40 @@ def test_ai_marker_stays_in_metadata_and_follows_live_title_changes(title_page):
       updateArticleElement(el, news.find(item => item.id === 1))
     }""")
     expect(title).to_have_text('Original headline 1')
+    expect(page.locator('#list .item-meta[data-ai-content]')).to_have_count(2)
+    page.evaluate('userAutoSettings.view_summary = false; refreshAITitleViews()')
+    expect(page.locator('#list .item-meta[data-ai-content]')).to_have_count(1)
     assert row.locator('.item-meta').evaluate("el => getComputedStyle(el, '::after').content") == 'none'
+
+
+def test_body_markers_load_without_title_preferences_and_follow_updates(title_page):
+    page, control, _ = title_page
+    control.update(enabled=False, bodies=True, results={1: {'has_translation': True}})
+    page.goto('http://raynews.test/')
+    marks = page.locator('#list .item-meta[data-ai-content]')
+    expect(marks).to_have_count(1)
+    expect(page.locator('#list .item-title').first).to_have_text('Original headline 1')
+    control['results'] = {2: {'has_summary': True}}
+    page.evaluate('applyAIResultPage({items:[{id:1},{id:2}]})')
+    expect(page.locator('#list [data-id="2"] .item-meta[data-ai-content]')).to_have_count(1)
+    expect(marks).to_have_count(1)
+    page.locator('#list .item[data-id="2"]').click()
+    expect(page.locator('#articleBody')).to_contain_text('Original body 2')
+    page.locator('#backBtn').click()
+    expect(page.locator('#list .item[data-id="2"] .item-meta[data-ai-content]')).to_be_visible()
+    page.evaluate('logout()')
+    expect(marks).to_have_count(0)
+
+
+def test_title_translation_alone_has_no_ai_marker(title_page):
+    page, _, _ = title_page
+    page.goto('http://raynews.test/')
+    expect(page.locator('#list .item-title').first).to_have_text('翻译后的新闻标题 1')
+    expect(page.locator('#list .item-meta[data-ai-content]')).to_have_count(0)
+    page.locator('#list .item').first.click()
+    heading = page.locator('#articleWrap h1')
+    expect(heading).to_have_text('翻译后的新闻标题 1')
+    assert heading.evaluate("el => getComputedStyle(el, '::after').content") == 'none'
 
 
 @pytest.mark.parametrize('standalone,extra', [(True, 16), (False, 0)])
