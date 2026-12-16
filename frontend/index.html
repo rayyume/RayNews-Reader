@@ -2152,7 +2152,10 @@ async function parseJsonResponse(resp) {
     throw new Error('接口返回格式错误');
   }
   if (!resp.ok) {
-    throw new Error((data && data.error) || ('请求失败: HTTP ' + resp.status));
+    const error = new Error((data && data.error) || ('请求失败: HTTP ' + resp.status));
+    error.status = resp.status;
+    error.code = data?.code;
+    throw error;
   }
   return data;
 }
@@ -6492,8 +6495,17 @@ function setupInvitationCodes(panel) {
       showSettingsStatus('已生成 ' + batch.size + ' 个邀请码', 'ok');
       await refresh();
       list.scrollTop = 0;
-    } catch {
-      if (active()) showSettingsStatus('无法确认生成结果，请刷新列表后再试', 'err');
+    } catch (error) {
+      if (!active()) return;
+      let message = '无法确认生成结果，请刷新列表后再试';
+      if (error.status === 400 || (error.status === 503 && error.code === 'invitation_code_collision')) {
+        message = error.message;
+      } else if (error.status === 401) {
+        message = '登录已失效，请重新登录';
+      } else if (error.status === 403) {
+        message = '无权限执行此操作';
+      }
+      showSettingsStatus(message, 'err');
     } finally { generate.disabled = false; }
   };
   panel.querySelector('[data-refresh]').onclick = refresh;

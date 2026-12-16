@@ -150,11 +150,35 @@ def test_admin_grouped_menus_and_grant_controls():
         panel.locator('summary').click()
         expect(panel).to_contain_text('暂无未使用的邀请码')
         panel.get_by_label('生成数量').fill('2')
-        panel.get_by_role('button',name='生成邀请码').click()
+        generate=panel.get_by_role('button',name='生成邀请码')
+        status=page.locator('#adminSettingsStatus')
+        unknown='无法确认生成结果，请刷新列表后再试'
+        for http_status,body,expected in [
+            (400,{'error':'生成数量必须是 1 到 100 之间的整数'},'生成数量必须是 1 到 100 之间的整数'),
+            (401,{'error':'unauthorized'},'登录已失效，请重新登录'),
+            (403,{'error':'forbidden'},'无权限执行此操作'),
+            (503,{'code':'invitation_code_collision','error':'邀请码生成冲突，本批未生成，请重试'},'邀请码生成冲突，本批未生成，请重试'),
+            (503,{'error':'gateway unavailable'},unknown),
+            (None,None,unknown),
+        ]:
+            page.evaluate("""([status,body])=>{
+                const original=window.fetch
+                window.fetch=async (url,options)=>{
+                    if(url!=='/auth/invitation-codes'||options?.method!=='POST') return original(url,options)
+                    window.fetch=original
+                    if(!status) throw new TypeError('Failed to fetch')
+                    return new Response(JSON.stringify(body),{status})
+                }
+            }""",[http_status,body])
+            generate.click()
+            expect(status).to_have_text(expected)
+            expect(generate).to_be_enabled()
+            status.locator('button').click()
+            expect(status).to_be_hidden()
+        generate.click()
         expect(panel.locator('code')).to_have_count(2)
         page.set_viewport_size({'width':320,'height':750})
         assert panel.evaluate('el=>el.scrollWidth<=el.clientWidth')
-        status=page.locator('#adminSettingsStatus')
         expect(status).to_have_text('已生成 2 个邀请码')
         assert status.evaluate('''el=>{
             const box=el.getBoundingClientRect(), panel=el.closest('.ai-panel').getBoundingClientRect()

@@ -1067,7 +1067,25 @@ def test_pre_generated_code_cannot_be_redeemed_concurrently(auth_env, monkeypatc
 
 
 def test_failed_invitation_batch_rolls_back(auth_env, monkeypatch):
+    admin = _bearer(web_server.create_token(_seed_admin(), "admin"))
     monkeypatch.setattr(models.secrets, "token_hex", lambda _: "duplicate")
-    with pytest.raises(RuntimeError):
+    response = auth_env.post("/auth/invitation-codes", headers=admin, json={"count": 2})
+    assert response.status_code == 503
+    assert response.get_json()["code"] == "invitation_code_collision"
+    assert "本批未生成" in response.get_json()["error"]
+    assert not models.get_db().in_transaction
+    assert models.list_unused_invitation_codes() == []
+
+
+def test_invitation_batches_preserve_callers_transaction(auth_env, monkeypatch):
+    db = models.get_db()
+    db.execute("INSERT INTO invitation_codes (code, email) VALUES ('OUTER', '')")
+    codes = models.generate_invitation_codes(2)
+    assert db.in_transaction
+    monkeypatch.setattr(models.secrets, "token_hex", lambda _: "duplicate")
+    with pytest.raises(models.InvitationCodeCollisionError):
         models.generate_invitation_codes(2)
+    assert db.in_transaction
+    assert {row["code"] for row in models.list_unused_invitation_codes()} == {"OUTER", *codes}
+    db.rollback()
     assert models.list_unused_invitation_codes() == []

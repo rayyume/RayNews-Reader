@@ -1444,14 +1444,20 @@ def create_invitation_code(email: str) -> str:
 MAX_INVITATION_BATCH = 100
 
 
+class InvitationCodeCollisionError(RuntimeError):
+    """All attempts to generate a unique code failed."""
+
+
 def generate_invitation_codes(count: int) -> list[str]:
     """An empty email reserves each code for the first successful registrant."""
     if type(count) is not int or not 1 <= count <= MAX_INVITATION_BATCH:
         raise ValueError(f"生成数量必须是 1 到 {MAX_INVITATION_BATCH} 之间的整数")
     db = get_db()
     codes = []
-    with db:
-        db.execute("BEGIN IMMEDIATE")
+    # A caller with pending writes owns its transaction. Only undo this batch.
+    nested = db.in_transaction
+    db.execute("SAVEPOINT invitation_batch" if nested else "BEGIN IMMEDIATE")
+    try:
         for _ in range(count):
             for attempt in range(10):
                 code = secrets.token_hex(8).upper()
@@ -1464,7 +1470,18 @@ def generate_invitation_codes(count: int) -> list[str]:
                     codes.append(code)
                     break
             else:
-                raise RuntimeError("failed to generate unique invitation code")
+                raise InvitationCodeCollisionError("failed to generate unique invitation code")
+        if nested:
+            db.execute("RELEASE invitation_batch")
+        else:
+            db.commit()
+    except Exception:
+        if nested and db.in_transaction:
+            db.execute("ROLLBACK TO invitation_batch")
+            db.execute("RELEASE invitation_batch")
+        elif not nested:
+            db.rollback()
+        raise
     return codes
 
 

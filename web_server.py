@@ -51,6 +51,7 @@ from models import (
     complete_app_state_incident_if_stable,
     get_system_ai_config, set_system_ai_config,
     create_invitation_code, generate_invitation_codes, list_unused_invitation_codes,
+    InvitationCodeCollisionError,
     list_pending_invitations, delete_invitation_code, delete_invitation_code_by_code,
     add_notification, list_notifications,
     count_unread_notifications, mark_notification_read, mark_all_notifications_read,
@@ -635,6 +636,9 @@ def admin_invitation_codes():
             codes = generate_invitation_codes(data.get("count") if isinstance(data, dict) else None)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
+        except InvitationCodeCollisionError:
+            return jsonify({"error": "邀请码生成冲突，本批未生成，请重试",
+                            "code": "invitation_code_collision"}), 503
         response = jsonify({"codes": codes})
         response.status_code = 201
     else:
