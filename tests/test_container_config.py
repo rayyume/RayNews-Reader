@@ -109,7 +109,7 @@ def _wait_for_path(path, process, timeout=3):
 def _pid_is_running(pid):
     try:
         state = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").split()[2]
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
         return False
     return state != "Z"
 
