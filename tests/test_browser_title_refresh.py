@@ -194,6 +194,9 @@ def test_home_safe_area_and_glass_rims(title_page, standalone, extra):
     page.add_style_tag(content=":root{--safe-top:62px}")
     top = 62 + extra
     assert page.locator(".header-inner").bounding_box()["y"] == top
+    logo = page.locator(".logo-icon img")
+    logo.evaluate("img => img.decode()")
+    assert logo.evaluate("img => img.naturalWidth >= img.clientWidth * 3 && img.naturalHeight >= img.clientHeight * 3")
     bar = page.locator("#topCatBar")
     assert bar.bounding_box()["y"] == top + 57
     assert bar.bounding_box()["height"] == 36
