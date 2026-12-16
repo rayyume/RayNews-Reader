@@ -98,7 +98,7 @@ a:hover{text-decoration:underline}
 .header-inner{width:100%;max-width:960px;min-width:0;margin:0 auto;display:flex;align-items:center;justify-content:space-between;min-height:56px;position:relative}
 .logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:18px;letter-spacing:-0.02em;cursor:pointer;border-radius:8px}
 .logo-icon{width:28px;height:28px;border-radius:8px;overflow:hidden;flex-shrink:0}
-.logo-icon img{width:100%;height:100%;object-fit:cover}
+.logo-icon img{display:block;width:100%;height:100%;object-fit:cover}
 .header-right{display:flex;min-width:0;align-items:center;gap:10px;font-size:12px;color:var(--text-3);position:relative}
 .status-dot{width:6px;height:6px;background:#22c55e;border-radius:50%;display:inline-block;margin-right:4px;animation:pulse 2s infinite}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:0.4}}
@@ -301,7 +301,6 @@ html[data-theme="light"] :is(.settings-toast,.source-articles-toast).warn{color:
 
 /* ═══ Scroll-to-top Button ════════════════════════ */
 .scroll-top-btn{position:fixed;bottom:32px;right:24px;z-index:50;width:44px;height:44px;border-radius:50%;background:var(--bg-card);border:1px solid var(--border);color:var(--text-2);font-size:20px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all 0.2s;box-shadow:0 4px 12px rgba(0,0,0,0.3);font-family:var(--font)}
-.scroll-top-btn:hover{background:var(--bg-card-hover);border-color:var(--accent);color:var(--accent)}
 
 /* ═══ Footer ══════════════════════════════════════ */
 .footer{text-align:center;padding:32px 0 48px;font-size:12px;color:var(--text-3);border-top:1px solid var(--border);margin-top:20px}
@@ -324,7 +323,6 @@ html[data-theme="light"] :is(.settings-toast,.source-articles-toast).warn{color:
 
 /* ═══ Sidebar (collapsible source filter) ════════ */
 .sidebar-toggle{position:fixed;left:0;top:50%;transform:translateY(-50%);z-index:50;width:28px;height:56px;background:var(--accent-dim);border:1px solid var(--accent);border-left:none;border-radius:0 10px 10px 0;color:var(--accent);font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all 0.2s;padding:0}
-.sidebar-toggle:hover{background:rgba(110,142,251,0.22);color:var(--accent)}
 .sidebar-toggle.open{left:200px}
 .sidebar{position:fixed;left:0;top:calc(56px + var(--topcat-h));bottom:0;z-index:40;width:200px;background:var(--bg-card);border-right:1px solid var(--border);transform:translateX(-100%);transition:transform 0.25s cubic-bezier(0.4,0,0.2,1);overflow-x:hidden;overflow-y:auto;padding:16px 12px}
 .sidebar.open{transform:translateX(0);box-shadow:4px 0 20px rgba(0,0,0,0.3)}
@@ -1061,7 +1059,9 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
 @supports ((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))){
   .scroll-top-btn,.sidebar-toggle{background:var(--lens);box-shadow:var(--lens-edge);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}
 }
-.scroll-top-btn{background-color:var(--glass)}
+:is(.scroll-top-btn,.sidebar-toggle){background-color:var(--glass);color:var(--accent)}
+:is(.scroll-top-btn,.sidebar-toggle):hover{background-color:color-mix(in srgb,var(--accent) 16%,var(--glass))}
+:is(.scroll-top-btn,.sidebar-toggle):active{background-color:color-mix(in srgb,var(--accent) 28%,var(--glass))}
 /* Keep the sidebar tab's 44px touch target on narrow screens. */
 @media(max-width:1000px){
   .sidebar-toggle{width:26px;border-radius:0 14px 14px 0}
@@ -1390,7 +1390,7 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
   <header class="header">
     <div class="header-inner">
       <div class="logo" onclick="refreshHomepage()" onkeydown="handleLogoKeydown(event)" role="button" tabindex="0">
-        <div class="logo-icon"><img src="/favicon-32x32.png?v=3" alt="RayNews"></div>
+        <div class="logo-icon"><img src="/android-chrome-192x192.png?v=3" alt="RayNews"></div>
         <span>RayNews</span>
       </div>
       <div class="header-right">
