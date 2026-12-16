@@ -134,10 +134,15 @@ def test_daily_digest_plays_in_global_player_and_stops_on_revocation(browser, tm
     try:
         page.evaluate('showDailySummary()')
         expect(page.locator('#dailySummaryBody')).to_contain_text('城市交通正在发生变化')
+        button = page.locator('#dailySummaryTts').bounding_box()
+        assert button['width'] == button['height'] == page.locator('#dailySummaryOverlay .ai-close').bounding_box()['height']
         page.get_by_role('button', name='朗读每日总结').click()
         page.wait_for_function('!document.getElementById("ttsAudio").paused')
+        assert page.locator('#ttsDisc').evaluate("el=>getComputedStyle(el).backgroundImage.includes('conic-gradient')")
         page.locator('#ttsDisc').click()
         expect(page.locator('#ttsTitle')).to_have_text('每日总结')
+        assert page.locator('#ttsPlay').evaluate("el=>getComputedStyle(el).backgroundImage.includes('conic-gradient')")
+        expect(page.locator('#ttsCover')).to_have_css('box-shadow','none')
         expect(page.locator('#ttsSource')).to_have_text('2026-10-20')
         expect(page.locator('#ttsPrevious')).to_be_disabled()
         expect(page.locator('#ttsNext')).to_be_disabled()
@@ -237,6 +242,8 @@ def test_article_share_offers_link_and_downloadable_png(browser, width, has_summ
         page.screenshot(path=str(tmp_path / f'png-share-{width}.png'))
         page.keyboard.press('Escape')
         expect(dialog).to_be_hidden()
+        expect(page.locator('#overlay')).to_have_class('overlay open')
+        expect(page.locator('.tts-speaker')).to_be_in_viewport()
         assert not errors
     finally:
         context.close()
@@ -657,6 +664,11 @@ def test_tts_title_matches_translated_page_and_action_buttons_are_uniform(browse
         heading=page.locator('#articleWrap > h1')
         expect(heading).to_have_text(TRANSLATED_RESULT['translated_title_summary'])
         expect(page.locator('#articleBody')).to_contain_text('已经翻译完成的中文正文')
+        assert page.locator('#articleBody').evaluate("""el=>{
+            const badge=getComputedStyle(el,'::before')
+            return badge.display==='block' && parseFloat(badge.marginBottom)>0 &&
+                   parseFloat(badge.fontSize)>=parseFloat(getComputedStyle(el).fontSize)*.8
+        }""")
         expect(page.locator('#articleBody')).not_to_contain_text('original English article')
         buttons=page.locator('#aiActions button')
         sizes=[button.bounding_box() for button in buttons.all()]
