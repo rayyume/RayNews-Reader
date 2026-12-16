@@ -736,3 +736,35 @@ def test_reader_toolbar_clears_status_bar_during_long_article_scroll(title_page,
     assert toolbar.bounding_box()['y'] == 62
     page.locator('#backBtn').click()
     expect(page.locator('#overlay')).not_to_have_class('overlay open')
+
+
+def test_home_title_wrapping_and_reader_typography(title_page):
+    page, control, _ = title_page
+    control["enabled"] = False
+    page.set_viewport_size({"width": 320, "height": 680})
+    page.goto("http://raynews.test/")
+    title = page.locator("#list .item-title").first
+    expect(title).to_be_visible()
+    title.evaluate("e => e.textContent = '中文长标题和 English words '.repeat(10)")
+    expect(title).to_have_css("text-wrap-style", "pretty")
+    assert title.evaluate("e => Math.abs(e.clientHeight - parseFloat(getComputedStyle(e).lineHeight)*2) < 1")
+    title.evaluate("e => e.setAttribute('data-expanded', '')")
+    expect(title).to_have_css("text-wrap-style", "pretty")
+    assert title.evaluate("e => e.clientHeight > parseFloat(getComputedStyle(e).lineHeight)*2")
+    title.click()
+    body = page.locator("#articleBody")
+    expect(body).to_contain_text("Original body 1")
+    body.evaluate("""e => {
+        const long = 'LongUnbrokenText'.repeat(12);
+        e.innerHTML = `<h2>阅读体验</h2><p>第一段中文。English text. ${long}</p>
+            <blockquote><p>一段引用</p></blockquote><pre><code>${long}</code></pre>
+            <table><tr><th>来源</th><td>${long}</td></tr></table>
+            <figure><img src="/android-chrome-192x192.png"><figcaption>图片说明</figcaption></figure>`;
+    }""")
+    body.locator("img").evaluate("img => img.decode()")
+    expect(body.locator("blockquote")).to_have_css("font-style", "normal")
+    expect(body.locator("blockquote p")).to_have_css("margin-bottom", "0px")
+    for width in (320, 390, 1024):
+        page.set_viewport_size({"width": width, "height": 680})
+        assert body.evaluate("""e => [e, ...e.querySelectorAll('p, pre, td, figure')].every(
+            node => node.scrollWidth <= node.clientWidth + 1)""")
