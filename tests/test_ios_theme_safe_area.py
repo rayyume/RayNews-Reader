@@ -16,6 +16,8 @@ def test_pwa_declares_its_existing_home_identity_on_each_deployment_origin():
     manifest = json.loads((ROOT / "frontend" / "manifest.json").read_text(encoding="utf-8"))
     assert '<link rel="manifest" href="/manifest.json">' in HTML
     assert f'<meta name="apple-mobile-web-app-title" content="{manifest["short_name"]}">' in HTML
+    assert manifest["theme_color"] == manifest["background_color"] == "#171923"
+    assert '<meta name="theme-color" content="#171923" id="themeColorMeta">' in HTML
     for origin in ("https://news.example.test/", "https://another.example.test/"):
         start_url = urljoin(origin, manifest["start_url"])
         assert urljoin(start_url, manifest["id"]) == start_url == origin
@@ -25,8 +27,8 @@ def test_pwa_declares_its_existing_home_identity_on_each_deployment_origin():
 @pytest.mark.parametrize(
     ("saved_theme", "expected_background"),
     [
-        ("dark", "#0a0a0c"),
-        ("light", "#f5f7fb"),
+        ("dark", "#171923"),
+        ("light", "#f3f5fa"),
     ],
 )
 def test_first_paint_document_theme_follows_saved_preference_despite_light_ios(
@@ -57,9 +59,9 @@ def test_runtime_theme_switch_updates_document_and_theme_color():
 context.applyThemePreference('dark');
 assert.equal(context.document.documentElement.dataset.theme, 'dark');
 assert.equal(context.document.documentElement.style.colorScheme, 'dark');
-assert.equal(context.metas.themeColorMeta.content, '#0a0a0c');
+assert.equal(context.metas.themeColorMeta.content, '#171923');
 context.applyThemePreference('light');
-assert.equal(context.metas.themeColorMeta.content, '#f5f7fb');
+assert.equal(context.metas.themeColorMeta.content, '#f3f5fa');
 """, """
 context.localStorage = {setItem() {}};
 context.window = {matchMedia: () => ({matches:true})};

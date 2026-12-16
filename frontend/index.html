@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-title" content="RayNews">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#0a0a0c" id="themeColorMeta">
+<meta name="theme-color" content="#171923" id="themeColorMeta">
 <link rel="manifest" href="/manifest.json">
 <title>RayNews</title>
 <link rel="icon" type="image/x-icon" href="/favicon.ico?v=3">
@@ -25,7 +25,7 @@
       : (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
     document.documentElement.dataset.theme = mode;
     document.documentElement.style.colorScheme = mode;
-    document.getElementById('themeColorMeta').setAttribute('content', mode === 'light' ? '#f5f7fb' : '#0a0a0c');
+    document.getElementById('themeColorMeta').setAttribute('content', mode === 'light' ? '#f3f5fa' : '#171923');
   } catch (e) {
     document.documentElement.dataset.theme = 'dark';
     document.documentElement.style.colorScheme = 'dark';
@@ -35,7 +35,7 @@
 <style>
 /* ═══ Design Tokens ═══════════════════════════════ */
 :root {
-  --bg: #0a0a0c;
+  --bg: #171923;
   --bg-card: #111114;
   --bg-card-hover: #16161a;
   --bg-surface: #1a1a1f;
@@ -53,10 +53,12 @@
   --scrollbar-thumb: rgba(255,255,255,0.1);
   --radius: 12px;
   --topcat-h: 44px;
+  --safe-top: env(safe-area-inset-top,0px);
+  --home-top: var(--safe-top);
   --font: "SF Pro Display",-apple-system,"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
 }
 html[data-theme="light"] {
-  --bg: #f5f7fb;
+  --bg: #f3f5fa;
   --bg-card: #ffffff;
   --bg-card-hover: #f0f3fa;
   --bg-surface: #eef2f8;
@@ -89,10 +91,10 @@ a:hover{text-decoration:underline}
 ::-webkit-scrollbar-thumb{background:var(--scrollbar-thumb);border-radius:3px}
 
 /* ═══ Layout ══════════════════════════════════════ */
-.app{width:100%;max-width:960px;margin:0 auto;padding:calc(56px + var(--topcat-h) + env(safe-area-inset-top,0px)) 20px 0;position:relative}
+.app{width:100%;max-width:960px;margin:0 auto;padding:calc(56px + var(--topcat-h) + var(--home-top)) 20px 0;position:relative}
 
 /* ═══ Header ══════════════════════════════════════ */
-.header{position:fixed;top:0;left:0;right:0;z-index:100;background:var(--header-bg);backdrop-filter:blur(20px) saturate(1.2);-webkit-backdrop-filter:blur(20px) saturate(1.2);border-bottom:1px solid var(--border);padding:env(safe-area-inset-top,0px) 20px 0}
+.header{position:fixed;top:0;left:0;right:0;z-index:100;background:var(--header-bg);backdrop-filter:blur(20px) saturate(1.2);-webkit-backdrop-filter:blur(20px) saturate(1.2);border-bottom:1px solid var(--border);padding:var(--home-top) 20px 0}
 .header-inner{width:100%;max-width:960px;min-width:0;margin:0 auto;display:flex;align-items:center;justify-content:space-between;min-height:56px;position:relative}
 .logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:18px;letter-spacing:-0.02em;cursor:pointer;border-radius:8px}
 .logo-icon{width:28px;height:28px;border-radius:8px;overflow:hidden;flex-shrink:0}
@@ -116,7 +118,7 @@ a:hover{text-decoration:underline}
 @keyframes summaryPulse{0%,100%{opacity:1}50%{opacity:0.55}}
 @keyframes refreshSweep{0%{transform:translateX(-100%)}100%{transform:translateX(100%)}}
 
-.update-banner{position:fixed;top:calc(56px + var(--topcat-h) + env(safe-area-inset-top,0px) + 10px);left:50%;z-index:160;width:min(920px,calc(100% - 32px));display:none;align-items:center;gap:12px;padding:12px 14px;transform:translateX(-50%);border:1px solid var(--border-hover);border-left:3px solid var(--accent);border-radius:12px;background:var(--bg-card);box-shadow:0 12px 36px rgba(0,0,0,.22)}
+.update-banner{position:fixed;top:calc(56px + var(--topcat-h) + var(--home-top) + 10px);left:50%;z-index:160;width:min(920px,calc(100% - 32px));display:none;align-items:center;gap:12px;padding:12px 14px;transform:translateX(-50%);border:1px solid var(--border-hover);border-left:3px solid var(--accent);border-radius:12px;background:var(--bg-card);box-shadow:0 12px 36px rgba(0,0,0,.22)}
 .update-banner.open{display:flex}
 .update-banner-icon{display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:9px;background:var(--accent-dim);color:var(--accent);font-size:19px;font-weight:700}
 .update-banner-copy{flex:1;min-width:0}
@@ -141,7 +143,7 @@ a:hover{text-decoration:underline}
    matches .header's own fixed behavior on both desktop and PWA. .app's
    padding-top, .sidebar's top offset, and .new-articles-prompt's top all
    account for --topcat-h so nothing renders underneath it. */
-.topcat-bar{position:fixed;top:calc(56px + env(safe-area-inset-top,0px));left:0;right:0;z-index:45;max-width:960px;margin:0 auto;height:var(--topcat-h);box-sizing:border-box;display:flex;align-items:center;gap:8px;padding:0 20px;overflow-x:auto;scrollbar-width:none;background:var(--header-bg);backdrop-filter:blur(20px) saturate(1.2);-webkit-backdrop-filter:blur(20px) saturate(1.2);border-bottom:1px solid var(--border)}
+.topcat-bar{position:fixed;top:calc(56px + var(--home-top));left:0;right:0;z-index:45;max-width:960px;margin:0 auto;height:var(--topcat-h);box-sizing:border-box;display:flex;align-items:center;gap:8px;padding:0 20px;overflow-x:auto;scrollbar-width:none;background:var(--header-bg);backdrop-filter:blur(20px) saturate(1.2);-webkit-backdrop-filter:blur(20px) saturate(1.2);border-bottom:1px solid var(--border)}
 .topcat-bar::-webkit-scrollbar{display:none}
 .topcat-btn{flex-shrink:0;border:1px solid var(--border);background:var(--bg-surface);color:var(--text-2);font-size:12px;font-weight:700;cursor:pointer;padding:5px 14px;border-radius:100px;font-family:var(--font);white-space:nowrap;transition:background .15s,border-color .15s,color .15s}
 .topcat-btn:hover{background:var(--accent-dim);border-color:var(--accent);color:var(--accent)}
@@ -272,7 +274,7 @@ a:hover{text-decoration:underline}
 /* ═══ Toast ═══════════════════════════════════════ */
 .toast{position:fixed;bottom:40px;left:50%;transform:translateX(-50%) translateY(20px);z-index:999;background:var(--toast-bg);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);color:var(--text);padding:10px 24px;border-radius:100px;font-size:13px;font-weight:600;opacity:0;pointer-events:none;transition:all 0.3s cubic-bezier(0.4,0,0.2,1);border:1px solid var(--border);box-shadow:var(--toast-shadow)}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
-.new-articles-prompt{position:fixed;top:calc(68px + var(--topcat-h) + env(safe-area-inset-top,0px));left:50%;transform:translate(-50%,-12px);z-index:140;border:1px solid var(--accent);background:var(--bg-card);color:var(--accent);padding:8px 14px;border-radius:999px;font:inherit;font-size:12px;font-weight:700;box-shadow:var(--toast-shadow);opacity:0;pointer-events:none;transition:opacity .2s ease,transform .28s cubic-bezier(.22,.61,.36,1)}
+.new-articles-prompt{position:fixed;top:calc(68px + var(--topcat-h) + var(--home-top));left:50%;transform:translate(-50%,-12px);z-index:140;border:1px solid var(--accent);background:var(--bg-card);color:var(--accent);padding:8px 14px;border-radius:999px;font:inherit;font-size:12px;font-weight:700;box-shadow:var(--toast-shadow);opacity:0;pointer-events:none;transition:opacity .2s ease,transform .28s cubic-bezier(.22,.61,.36,1)}
 .new-articles-prompt.show{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
 
 /* ═══ Scroll-to-top Button ════════════════════════ */
@@ -319,7 +321,7 @@ a:hover{text-decoration:underline}
 .cat-header.active{background:var(--accent-dim);color:var(--accent);border-radius:6px}
 .cat-header.active .arrow{color:var(--accent)}
 @media(max-width:768px){
-  .sidebar{top:calc(56px + var(--topcat-h) + env(safe-area-inset-top,0px));width:180px}
+  .sidebar{top:calc(56px + var(--topcat-h) + var(--home-top));width:180px}
   .sidebar-toggle.open{left:180px}
 }
 @media(min-width:769px){
@@ -704,9 +706,360 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
 @media(max-height:700px){.tts-cover{width:min(160px,35vw)}.tts-title{font-size:17px;margin-top:12px}.tts-status{margin-top:6px}.tts-controls{margin:10px 0}.tts-panel-top{margin-bottom:6px}}
 @media(prefers-reduced-motion:reduce){.tts-record img,.tts-panel{animation:none}.tts-spinner{animation:none}}
 
+/* RayNews 6.2. Blur is limited to floating surfaces. Feed rows are opaque. */
+:root {
+  --bg:#171923; --bg-card:#212430; --bg-card-hover:#2b303e; --bg-surface:#2c303d;
+  --text:#f4f5fa; --text-2:#c0c7d7; --text-3:#a0aabc;
+  --accent:#78b5ff; --primary:#0867db; --danger:#ff8d86;
+  --accent-dim:#78b5ff24; --border:#e6ebff18; --border-hover:#e6ebff33;
+  --header-bg:#171923ee; --overlay-bg:#171923; --toast-bg:#272c39;
+  --glass:#252936eb; --glass-rim:#ffffff17; --glass-selected:#414757;
+  --glass-shadow:0 6px 22px #080b1740;
+  --wash:linear-gradient(115deg,#202b41 0%,#252639 58%,#292538 100%);
+  --ai-spectrum:#49afff,#747aff 29%,#aa70ff 48%,#ef67b8 72%,#ffba84;
+  --ai-rim:linear-gradient(125deg,var(--ai-spectrum));
+  --track:#5c6374; --thumb:#f3f5fc; --radius:16px;
+}
+html[data-theme="light"] {
+  --bg:#f3f5fa; --bg-card:#fdfdff; --bg-card-hover:#f2f5fb; --bg-surface:#e9edf5;
+  --text:#171d2b; --text-2:#515c70; --text-3:#616d82;
+  --accent:#075bd4; --primary:#0564dd; --danger:#b72830;
+  --accent-dim:#1268e414; --border:#25375b17; --border-hover:#25375b2c;
+  --header-bg:#f1f3faee; --overlay-bg:#fdfdff; --toast-bg:#fdfdff;
+  --glass:#f7f8fdec; --glass-rim:#ffffffb0; --glass-selected:#fff;
+  --glass-shadow:0 5px 21px #253a631a;
+  --wash:linear-gradient(115deg,#e6eefb 0%,#f0edf8 65%,#f4edf5 100%);
+  --track:#c7ccda; --thumb:#fff;
+}
+.rn-symbols{position:absolute;width:0;height:0;overflow:hidden;pointer-events:none}
+.rn-icon{width:1.15em;height:1.15em;flex:none;vertical-align:-.17em;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
+.rn-icon.ai-mark{width:1.2em;height:1.2em;stroke:none}
+:is(button,[role="button"],a,input,select,textarea):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.header{border:0;background:var(--wash);backdrop-filter:none;-webkit-backdrop-filter:none}
+/* Keep home controls below the iOS status bar fade in portrait. */
+@media (orientation:portrait) and (max-width:768px){
+  .ios-standalone{--home-top:calc(var(--safe-top) + min(16px,var(--safe-top)))}
+}
+.ios-standalone .topcat-bar{background:var(--bg-card)}
+.header-inner{gap:6px;min-height:56px}
+.header-right{gap:5px;min-height:38px;border-radius:999px;padding:0 5px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glass-rim),var(--glass-shadow)}
+.header-right .refresh-btn{font-size:13px;min-height:36px;padding:0 8px;border:0;background:none;color:var(--text-2)}
+.header-right .icon-btn{border:0;background:none;color:var(--text-2)}
+.header-right #searchBtn svg,.header-right #dailySummaryBtn svg{width:18px;height:18px}
+.daily-summary-btn.running{animation:none}
+.daily-summary-btn.ready{text-shadow:none}
+.daily-summary-btn:is(.ready,.running,.failed)::after,.header-avatar.has-unread::after{box-shadow:none;right:6px;top:5px;width:5px;height:5px}
+.topcat-bar{border:0;border-radius:999px;gap:3px;padding:4px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glass-rim),var(--glass-shadow);backdrop-filter:none;-webkit-backdrop-filter:none;width:calc(100% - 36px);max-width:920px;height:36px;top:calc(57px + var(--home-top))}
+.topcat-btn{flex:1 0 auto;border:0;background:transparent;font-size:13px;padding:5px 10px}
+.topcat-btn.active{background:var(--glass-selected);color:var(--accent);box-shadow:0 1px 5px #10172a20}
+.topcat-btn.pending{box-shadow:inset 0 -2px var(--accent)}
+.list{border:1px solid var(--border)}
+.item-thumb{border-radius:10px}
+.full-tag::before{content:'';display:inline-block;width:5px;height:5px;margin-right:4px;vertical-align:2px;background:currentColor;border-radius:50%}
+.overlay-header,.search-header{border:0;background:var(--wash);backdrop-filter:none;-webkit-backdrop-filter:none}
+.overlay-header-inner{gap:8px;min-height:56px}
+.article-toolbar,.back-btn,.search-back,.scroll-top-btn,.sidebar-toggle{
+  background:var(--glass);border:1px solid var(--glass-rim);box-shadow:var(--glass-shadow)
+}
+.article-toolbar{border-radius:999px;padding:0 5px}
+.article-toolbar .share-btn{min-height:39px;padding-inline:8px}
+.article-toolbar .share-btn+.share-btn{border-left:1px solid var(--border)}
+.article-toolbar .share-btn.on{color:var(--accent)}
+.article-toolbar .share-btn.on svg{fill:currentColor;stroke:currentColor}
+.back-btn,.search-back{border-radius:999px;min-height:39px;padding-inline:12px}
+.article-ai-actions{border-radius:999px;background:var(--bg-surface);padding:2px}
+.article-ai-actions .article-ai-btn{border:0;gap:5px;background:transparent;height:auto;min-height:32px}
+.article-ai-actions .article-ai-btn.active{background:var(--glass-selected);box-shadow:0 1px 4px #11182720}
+:is(.user-menu-inner,.sidebar,.auth-panel,.ai-panel,.fav-panel,.share-dialog,.tts-panel){
+  background:var(--glass);border:1px solid var(--glass-rim);border-radius:24px;box-shadow:var(--glass-shadow)
+}
+.update-banner{background:var(--glass);border-color:var(--glass-rim);border-radius:18px;box-shadow:var(--glass-shadow)}
+.update-banner-actions button{border-radius:999px}
+.update-now{background:var(--primary);border-color:transparent}
+@supports ((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))) {
+  :is(.user-menu.open .user-menu-inner,.sidebar.open,.auth-modal.open .auth-panel,.ai-overlay.open .ai-panel,.fav-overlay.open .fav-panel,.share-dialog[open],.tts-overlay:not([hidden]) .tts-panel){
+    -webkit-backdrop-filter:blur(12px) saturate(120%);backdrop-filter:blur(12px) saturate(120%)
+  }
+}
+.header-avatar{background:none;border:0;border-radius:50%;cursor:pointer}
+.user-menu{top:calc(100% + 5px)}
+.user-menu-inner{min-width:225px}
+.user-menu-items{padding:4px 8px}
+.user-menu-item{display:flex;align-items:center;gap:11px;min-height:44px;color:var(--text);font-size:14px;border-radius:12px}
+.user-menu-item>span:first-child{display:flex;align-items:center;gap:11px}
+.user-menu-item .rn-icon{font-size:16px}
+.user-menu-item[data-danger]{color:var(--danger)}
+#settingsMenuItem,.user-menu-item[data-danger]{border-top:1px solid var(--border)}
+.sidebar{border-radius:0 24px 24px 0}
+.sidebar.open{box-shadow:var(--glass-shadow)}
+.sidebar .fbtn{border-color:transparent;background:none;min-height:36px;border-radius:10px}
+.sidebar .cat-header{color:var(--text);border-radius:11px}
+.sidebar :is(.cat-header,.fbtn).active{background:var(--accent-dim);color:var(--accent)}
+.cat-header .arrow{font-size:15px}
+.auth-input,.ai-input,.ai-select,.source-cat-select,.admin-role-select{background:var(--bg-surface);border-radius:11px}
+:is(.ai-save-btn,.auth-btn,.tts-play){background:var(--primary);color:white;border-radius:999px}
+:is(.ai-close,.auth-close,.fav-close,.search-clear,.settings-toast-close){
+  display:inline-grid;place-items:center;min-width:36px;min-height:36px;border-radius:999px;color:var(--text-2)
+}
+:is(.ai-close,.auth-close){background:var(--bg-surface)}
+.ai-overlay,.auth-backdrop,.fav-overlay,.share-dialog::backdrop,.tts-overlay{background:#080c1958}
+.settings-tabs{gap:2px;padding:3px;background:var(--bg-surface);border:0;border-radius:15px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+.settings-tabs :is(.settings-tab,.admin-settings-tab){flex:1 0 auto;margin:0;padding:8px 11px;border:0;border-radius:11px;white-space:nowrap;color:var(--text-2)}
+.settings-tabs :is(.settings-tab,.admin-settings-tab).active{background:var(--glass-selected);color:var(--text);box-shadow:0 1px 4px #10172820}
+.ai-feature-row{margin:0;border-radius:0;border:0;border-bottom:1px solid var(--border);background:var(--bg-surface)}
+.ai-feature-row:first-of-type{border-radius:14px 14px 0 0}
+.ai-feature-row:last-of-type{border-radius:0 0 14px 14px;border-bottom:0}
+.ai-feature-copy{display:flex;flex-direction:column;gap:1px}
+.ai-feature-switch{position:relative;min-width:46px;width:46px;height:44px;padding:0;border:0;background:transparent!important;color:transparent!important;font-size:0}
+.ai-feature-switch::before{content:'';position:absolute;left:0;right:0;top:8px;height:28px;border-radius:999px;background:var(--track)}
+.ai-feature-switch::after{content:'';position:absolute;left:3px;top:11px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0004;transition:transform .15s}
+.ai-feature-switch[aria-pressed="true"]::before{background:#239845}
+.ai-feature-switch[aria-pressed="true"]::after{transform:translateX(18px)}
+.ai-hint,.ai-grant-state{color:var(--text-3)}
+#aiSummaryTop,.daily-summary-content{
+  border:1px solid transparent;border-radius:17px;padding:13px 16px;
+  background:linear-gradient(var(--bg-card),var(--bg-card)) padding-box,var(--ai-rim) border-box;
+  font-size:15px;line-height:1.7
+}
+#aiSummaryTop{margin:8px 0 17px}
+#dailySummaryBody[data-generating] .ai-generation-icon{color:var(--accent);animation:ai-generation-turn 1.5s linear infinite}
+@keyframes ai-generation-turn{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#dailySummaryBody[data-generating] .ai-generation-icon{animation:none}}
+.ai-summary-heading{display:flex;align-items:center;gap:7px;font-size:14px;font-weight:750;margin-bottom:5px}
+.article-wrap h1[data-ai-title]::after,#articleBody[data-showing-translation="true"]::before,:is(.item-title,.fav-item-title)[data-ai-title]::after{
+  display:inline-block;margin-inline:6px 0;padding:0 5px;border:1px solid transparent;border-radius:6px;
+  background:linear-gradient(var(--bg-card),var(--bg-card)) padding-box,var(--ai-rim) border-box;
+  color:var(--text-2);font:600 10px/1.55 var(--font);vertical-align:middle;content:'AI'
+}
+#articleBody[data-showing-translation="true"]::before{content:'AI 译文';margin:0 0 10px}
+.sv-status-icon{color:var(--text-2);margin-right:6px}
+.settings-toast.err .sv-status-icon,.toast[data-kind="error"] .sv-status-icon{color:var(--danger)}
+.tts-seek::-webkit-slider-runnable-track{
+  background:linear-gradient(90deg,var(--ai-spectrum)) left / var(--tts-seek-progress,0%) 100% no-repeat,var(--track)
+}
+.tts-seek::-moz-range-track{background:var(--track)}
+.tts-seek::-moz-range-progress{background:linear-gradient(90deg,var(--ai-spectrum))}
+.tts-seek::-webkit-slider-thumb{background:var(--thumb);box-shadow:0 1px 4px #11183155}
+.tts-seek::-moz-range-thumb{background:var(--thumb);box-shadow:0 1px 4px #11183155}
+.share-dialog{width:min(490px,calc(100% - 20px));padding:18px;overscroll-behavior:contain}
+.share-dialog header{display:grid;grid-template-columns:44px 1fr 44px;gap:6px}
+.share-dialog h2{text-align:center;font-size:17px}
+.share-dialog[data-mode="options"] h2{text-align:left;grid-column:1/3}
+.share-dialog header form{grid-column:3;justify-self:end}
+.share-dialog header button{width:42px;min-height:42px}
+.share-dialog img{border-radius:14px;max-height:52dvh;margin:10px auto 16px}
+.share-dialog #shareOptions:not([hidden]){display:block;border-top:1px solid var(--border)}
+.share-dialog #shareOptions .share-choice{
+  display:flex;align-items:center;gap:13px;width:100%;min-height:68px;height:auto;
+  text-align:left;border:none;border-radius:0;padding:8px 3px;background:none;color:var(--text);font:inherit
+}
+.share-choice+.share-choice{border-top:1px solid var(--border)!important}
+.share-choice .choice-icon{display:grid;place-items:center;width:43px;height:43px;border-radius:50%;background:var(--accent-dim);color:var(--accent);font-size:19px}
+.share-choice strong,.share-choice small{display:block}
+.share-choice small{color:var(--text-2);font-size:12px}
+.share-choice>.rn-icon:last-child{margin-left:auto;color:var(--text-3)}
+.share-dialog .share-actions :is(#shareDownloadCard,#shareNativeCard,#shareCopyLink,#shareNativeLink,#shareRetryCard){
+  flex:1;gap:7px;min-height:46px;font-size:14px
+}
+.share-dialog :is(#shareNativeCard,#shareNativeLink){background:var(--primary);border-color:transparent;color:#fff}
+@media(prefers-reduced-transparency:reduce){
+  :is(.user-menu.open .user-menu-inner,.sidebar.open,.auth-modal.open .auth-panel,.ai-overlay.open .ai-panel,.fav-overlay.open .fav-panel,.share-dialog[open],.tts-overlay:not([hidden]) .tts-panel){
+    background:var(--bg-card);-webkit-backdrop-filter:none;backdrop-filter:none
+  }
+}
+@media(max-width:768px){
+  .share-dialog{margin:auto auto calc(8px + env(safe-area-inset-bottom,0px));max-height:calc(100dvh - env(safe-area-inset-bottom,0px) - env(safe-area-inset-top,0px) - 18px)}
+  .tts-panel{width:calc(100% - 16px);margin:0 auto max(env(safe-area-inset-bottom,0px),8px);padding-bottom:20px}
+  .header-right{gap:0;padding:0 2px}
+}
+@media(max-width:359px){
+  .header{padding-left:10px;padding-right:10px}
+  .logo{gap:5px;font-size:16px}
+  .header-right .refresh-btn{padding-inline:5px}
+}
+@media(prefers-reduced-motion:reduce){
+  .ai-feature-switch::after,.user-menu,.sidebar,.auth-modal,.fav-overlay,.ai-overlay{transition:none}
+}
+
 </style>
 </head>
 <body>
+<!-- Lucide paths, see vendor/lucide-icons.LICENSE. -->
+<svg class="rn-symbols" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><defs>
+<linearGradient id="rn-spectrum" x1="0" y1=".15" x2="1" y2=".88" gradientUnits="objectBoundingBox"><stop stop-color="#159cf8"/><stop offset=".42" stop-color="#7358fa"/><stop offset=".72" stop-color="#dc409c"/><stop offset="1" stop-color="#ff9b55"/></linearGradient>
+<symbol id="rn-bell" viewBox="0 0 24 24">
+  <path d="M10.268 21a2 2 0 0 0 3.464 0" />
+  <path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" />
+</symbol>
+<symbol id="rn-panel-left" viewBox="0 0 24 24">
+  <rect width="18" height="18" x="3" y="3" rx="2" />
+  <path d="M9 3v18" />
+</symbol>
+<symbol id="rn-x" viewBox="0 0 24 24">
+  <path d="M18 6 6 18" />
+  <path d="m6 6 12 12" />
+</symbol>
+<symbol id="rn-circle-x" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="10" />
+  <path d="m15 9-6 6" />
+  <path d="m9 9 6 6" />
+</symbol>
+<symbol id="rn-rotate-cw" viewBox="0 0 24 24">
+  <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+  <path d="M21 3v5h-5" />
+</symbol>
+<symbol id="rn-chevron-left" viewBox="0 0 24 24">
+  <path d="m15 18-6-6 6-6" />
+</symbol>
+<symbol id="rn-trash-2" viewBox="0 0 24 24">
+  <path d="M10 11v6" />
+  <path d="M14 11v6" />
+  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+  <path d="M3 6h18" />
+  <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+</symbol>
+<symbol id="rn-ai" viewBox="0 0 24 24">
+<path fill="url(#rn-spectrum)" d="M10.5 1.5C12 7.6 14.4 10 20.5 11.5 14.4 13 12 15.4 10.5 21.5 9 15.4 6.6 13 .5 11.5 6.6 10 9 7.6 10.5 1.5ZM20.5 1C21 3 22 4 24 4.5 22 5 21 6 20.5 8 20 6 19 5 17 4.5 19 4 20 3 20.5 1ZM20 15.5C20.5 17.4 21.6 18.5 23.5 19 21.6 19.5 20.5 20.6 20 22.5 19.5 20.6 18.4 19.5 16.5 19 18.4 18.5 19.5 17.4 20 15.5Z"/>
+</symbol>
+<symbol id="rn-star" viewBox="0 0 24 24">
+  <path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z" />
+</symbol>
+<symbol id="rn-settings" viewBox="0 0 24 24">
+  <path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />
+  <circle cx="12" cy="12" r="3" />
+</symbol>
+<symbol id="rn-shield-check" viewBox="0 0 24 24">
+  <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+  <path d="m9 12 2 2 4-4" />
+</symbol>
+<symbol id="rn-log-out" viewBox="0 0 24 24">
+  <path d="m16 17 5-5-5-5" />
+  <path d="M21 12H9" />
+  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+</symbol>
+<symbol id="rn-plug" viewBox="0 0 24 24">
+  <path d="M12 22v-5" />
+  <path d="M15 8V2" />
+  <path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z" />
+  <path d="M9 8V2" />
+</symbol>
+<symbol id="rn-file-text" viewBox="0 0 24 24">
+  <path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" />
+  <path d="M14 2v5a1 1 0 0 0 1 1h5" />
+  <path d="M10 9H8" />
+  <path d="M16 13H8" />
+  <path d="M16 17H8" />
+</symbol>
+<symbol id="rn-languages" viewBox="0 0 24 24">
+  <path d="m5 8 6 6" />
+  <path d="m4 14 6-6 2-3" />
+  <path d="M2 5h12" />
+  <path d="M7 2h1" />
+  <path d="m22 22-5-10-5 10" />
+  <path d="M14 18h6" />
+</symbol>
+<symbol id="rn-megaphone" viewBox="0 0 24 24">
+  <path d="M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z" />
+  <path d="M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14" />
+  <path d="M8 6v8" />
+</symbol>
+<symbol id="rn-chart-column" viewBox="0 0 24 24">
+  <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+  <path d="M18 17V9" />
+  <path d="M13 17V5" />
+  <path d="M8 17v-3" />
+</symbol>
+<symbol id="rn-calendar-days" viewBox="0 0 24 24">
+  <path d="M8 2v3" />
+  <path d="M16 2v3" />
+  <rect x="3" y="3" width="18" height="18" rx="2" />
+  <path d="M3 9h18" />
+  <path d="M8 13h.01" />
+  <path d="M12 13h.01" />
+  <path d="M16 13h.01" />
+  <path d="M8 17h.01" />
+  <path d="M12 17h.01" />
+  <path d="M16 17h.01" />
+</symbol>
+<symbol id="rn-mail" viewBox="0 0 24 24">
+  <path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7" />
+  <rect x="2" y="4" width="20" height="16" rx="2" />
+</symbol>
+<symbol id="rn-image" viewBox="0 0 24 24">
+  <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+  <circle cx="9" cy="9" r="2" />
+  <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+</symbol>
+<symbol id="rn-clock" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="10" />
+  <path d="M12 6v6l4 2" />
+</symbol>
+<symbol id="rn-arrow-up" viewBox="0 0 24 24">
+  <path d="m5 12 7-7 7 7" />
+  <path d="M12 19V5" />
+</symbol>
+<symbol id="rn-refresh-cw" viewBox="0 0 24 24">
+  <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+  <path d="M21 3v5h-5" />
+  <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+  <path d="M8 16H3v5" />
+</symbol>
+<symbol id="rn-loader-circle" viewBox="0 0 24 24">
+  <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+</symbol>
+<symbol id="rn-moon" viewBox="0 0 24 24">
+  <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" />
+</symbol>
+<symbol id="rn-cloud-alert" viewBox="0 0 24 24">
+  <path d="M12 12v4" />
+  <path d="M12 20h.01" />
+  <path d="M8.128 16.949A7 7 0 1 1 15.71 8h1.79a1 1 0 0 1 0 9h-1.642" />
+</symbol>
+<symbol id="rn-chevron-right" viewBox="0 0 24 24">
+  <path d="m9 18 6-6-6-6" />
+</symbol>
+<symbol id="rn-search" viewBox="0 0 24 24">
+  <path d="m21 21-4.34-4.34" />
+  <circle cx="11" cy="11" r="8" />
+</symbol>
+<symbol id="rn-inbox" viewBox="0 0 24 24">
+  <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
+  <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11" />
+</symbol>
+<symbol id="rn-lock-keyhole" viewBox="0 0 24 24">
+  <circle cx="12" cy="16" r="1" />
+  <rect x="3" y="10" width="18" height="12" rx="2" />
+  <path d="M7 10V7a5 5 0 0 1 10 0v3" />
+</symbol>
+<symbol id="rn-circle-check" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="10" />
+  <path d="m16 9-5.5 5.5L8 12" />
+</symbol>
+<symbol id="rn-triangle-alert" viewBox="0 0 24 24">
+  <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
+  <path d="M12 9v4" />
+  <path d="M12 17h.01" />
+</symbol>
+<symbol id="rn-link" viewBox="0 0 24 24">
+  <path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13" />
+  <path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11" />
+  <path d="m9 15 6-6" />
+</symbol>
+<symbol id="rn-copy" viewBox="0 0 24 24">
+  <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+  <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+</symbol>
+<symbol id="rn-share" viewBox="0 0 24 24">
+  <path d="M12 2v13" />
+  <path d="m16 6-4-4-4 4" />
+  <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+</symbol>
+<symbol id="rn-download" viewBox="0 0 24 24">
+  <path d="M12 15V3" />
+  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+  <path d="m7 10 5 5 5-5" />
+</symbol>
+</defs></svg>
 <div class="app">
   <header class="header">
     <div class="header-inner">
@@ -715,12 +1068,12 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
         <span>RayNews</span>
       </div>
       <div class="header-right">
-        <button class="icon-btn" id="searchBtn" onclick="openSearch()" title="搜索文章" aria-label="搜索文章"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
-        <button class="icon-btn daily-summary-btn" id="dailySummaryBtn" onclick="showDailySummary()" title="每日总结" aria-label="每日总结">✨</button>
+        <button class="icon-btn" id="searchBtn" onclick="openSearch()" title="搜索文章" aria-label="搜索文章"><svg width="17" height="17" viewBox="2.5 2.5 19 19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
+        <button class="icon-btn daily-summary-btn" id="dailySummaryBtn" onclick="showDailySummary()" title="每日总结" aria-label="每日总结"><svg class="rn-icon ai-mark" aria-hidden="true" focusable="false"><use href="#rn-ai"></use></svg></button>
         <span class="status-text"><span class="status-dot"></span>实时更新</span>
         <span class="hide-m" id="count"></span>
         <button class="refresh-btn" id="refreshBtn" onclick="triggerRefresh()"><span>刷新</span></button>
-        <div class="user-menu" id="userMenu">
+        <div class="user-menu" id="userMenu" inert>
       <div class="user-menu-inner">
         <div class="user-menu-header">
           <div class="user-avatar" id="userAvatarBtn" onclick="toggleUserMenu()">
@@ -733,11 +1086,11 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
           </div>
         </div>
         <div class="user-menu-items">
-          <button class="user-menu-item notif-menu-item" onclick="openNotifications()" id="notifMenuItem"><span>🔔 我的通知</span><span class="notification-new-tag" id="notifMenuBadge" style="display:none">new</span></button>
-          <button class="user-menu-item" onclick="openFavorites()" id="favMenuItem">⭐ 我的收藏</button>
-          <button class="user-menu-item" onclick="openSettings()" id="settingsMenuItem">⚙️ 用户设置</button>
-          <button class="user-menu-item" onclick="openAdminSettings()" id="adminSettingsBtn" style="display:none">🛠️ 管理员设置</button>
-          <button class="user-menu-item" onclick="logout()">🚪 退出登录</button>
+          <button class="user-menu-item notif-menu-item" onclick="openNotifications()" id="notifMenuItem"><span><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-bell"></use></svg> 我的通知</span><span class="notification-new-tag" id="notifMenuBadge" style="display:none">new</span></button>
+          <button class="user-menu-item" onclick="openFavorites()" id="favMenuItem"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-star"></use></svg> 我的收藏</button>
+          <button class="user-menu-item" onclick="openSettings()" id="settingsMenuItem"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-settings"></use></svg> 用户设置</button>
+          <button class="user-menu-item" onclick="openAdminSettings()" id="adminSettingsBtn" style="display:none"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-shield-check"></use></svg> 管理员设置</button>
+          <button class="user-menu-item" data-danger onclick="logout()"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-log-out"></use></svg> 退出登录</button>
         </div>
       </div>
     </div>
@@ -745,7 +1098,7 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
     </div>
   </header>
 
-  <button class="sidebar-toggle" id="sidebarToggle" onclick="toggleSidebar()" title="分类与来源">☰</button>
+  <button class="sidebar-toggle" id="sidebarToggle" onclick="toggleSidebar()" title="分类与来源" aria-label="分类与来源" aria-controls="sidebar" aria-expanded="false"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-panel-left"></use></svg></button>
   <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeSidebar()" aria-hidden="true"></div>
   <div class="sidebar" id="sidebar">
     <div class="sidebar-header">分类与来源</div>
@@ -760,7 +1113,7 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
     <div class="skeleton-item"><div class="skeleton-thumb"></div><div class="skeleton-lines"><div class="skeleton-line"></div><div class="skeleton-line"></div></div></div>
   </div>
   <div class="pagination" id="pagination"></div>
-  <div class="footer" id="footer"><!-- {{CUSTOM_FOOTER_HTML_START}} -->RayNews - 👀open eyes to see the world. · 每 15 分钟更新 <!-- {{CUSTOM_FOOTER_HTML_END}} -->· {{FULL_BUILD_VERSION}} · <a href="https://github.com/rayyume/RayNews-Reader" target="_blank" rel="noopener" style="color:var(--text-3)">GitHub</a></div>
+  <div class="footer" id="footer"><!-- {{CUSTOM_FOOTER_HTML_START}} -->RayNews - open eyes to see the world. · 每 15 分钟更新 <!-- {{CUSTOM_FOOTER_HTML_END}} -->· {{FULL_BUILD_VERSION}} · <a href="https://github.com/rayyume/RayNews-Reader" target="_blank" rel="noopener" style="color:var(--text-3)">GitHub</a></div>
 </div>
 
 <div class="search-overlay" id="searchOverlay" aria-hidden="true">
@@ -769,7 +1122,7 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
       <div class="search-box">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
         <input class="search-input" id="articleSearchInput" type="text" placeholder="搜索标题、来源、摘要" autocomplete="off" enterkeyhint="search" oninput="scheduleSearchRender()">
-        <button class="search-clear" id="articleSearchClear" onclick="clearArticleSearch()" title="清空搜索" aria-label="清空搜索">×</button>
+        <button class="search-clear" id="articleSearchClear" onclick="clearArticleSearch()" title="清空搜索" aria-label="清空搜索"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-x"></use></svg></button>
       </div>
       <button class="search-close" onclick="closeSearch()">关闭</button>
     </div>
@@ -783,13 +1136,13 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
 </div>
 
 <div class="overlay" id="overlay">
-  <header class="overlay-header"><div class="overlay-header-inner"><button class="back-btn" id="backBtn"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M10 12L6 8l4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>返回</button><div class="article-top-scroll-zone" id="articleTopScrollZone" aria-hidden="true"></div><div style="display:flex;align-items:center;gap:4px"><button class="share-btn" id="favBtn" onclick="toggleFavorite()" style="display:none" title="收藏"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg><span>收藏</span></button><button class="share-btn" id="shareBtn" onclick="shareArticle()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>分享</button></div></div></header>
+  <header class="overlay-header"><div class="overlay-header-inner"><button class="back-btn" id="backBtn"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M10 12L6 8l4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>返回</button><div class="article-top-scroll-zone" id="articleTopScrollZone" aria-hidden="true"></div><div class="article-toolbar" style="display:flex;align-items:center;gap:4px"><button class="share-btn" id="favBtn" onclick="toggleFavorite()" style="display:none" title="收藏"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg><span>收藏</span></button><button class="share-btn" id="shareBtn" onclick="shareArticle()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>分享</button></div></div></header>
   <div class="article-wrap" id="articleWrap"></div>
 </div>
 
 <div class="lb" id="lb" role="dialog" aria-modal="true"
      aria-label="图片全屏查看" aria-hidden="true" inert>
-  <button class="lb-close" id="lbCloseBtn" type="button" aria-label="关闭图片">✕</button>
+  <button class="lb-close" id="lbCloseBtn" type="button" aria-label="关闭图片"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-x"></use></svg></button>
   <div class="lb-stage" id="lbStage">
     <img src="" id="lbImg" alt="" draggable="false">
   </div>
@@ -801,7 +1154,7 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
   <div class="auth-panel">
     <div class="auth-header">
       <h2 id="authTitle">登录</h2>
-      <button class="auth-close" onclick="closeAuth()">✕</button>
+      <button class="auth-close" onclick="closeAuth()" aria-label="关闭"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-x"></use></svg></button>
     </div>
     <div class="auth-body">
       <div id="authForm">
@@ -824,7 +1177,7 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
 <!-- ═══ Admin Settings Panel ═══════════════════════════════ -->
 <div class="ai-overlay" id="adminSettingsOverlay">
   <div class="ai-backdrop" onclick="closeAdminSettings()" style="position:absolute;inset:0"></div>
-  <div class="ai-panel"><div class="ai-header"><h2>🛠️ 管理员设置</h2><button class="ai-close" onclick="closeAdminSettings()">✕</button></div>
+  <div class="ai-panel"><div class="ai-header"><h2><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-shield-check"></use></svg> 管理员设置</h2><button class="ai-close" onclick="closeAdminSettings()" aria-label="关闭"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-x"></use></svg></button></div>
   <div class="ai-body" id="adminSettingsBody"><div class="settings-tabs"><button class="admin-settings-tab active" data-admin-tab="users" onclick="switchAdminTab('users')">用户管理</button><button class="admin-settings-tab" data-admin-tab="ai" onclick="switchAdminTab('ai')">AI 服务</button><button class="admin-settings-tab" data-admin-tab="sources" onclick="switchAdminTab('sources')">订阅源</button><button class="admin-settings-tab" data-admin-tab="notify" onclick="switchAdminTab('notify')">通知发布</button><button class="admin-settings-tab" data-admin-tab="server" onclick="switchAdminTab('server')">系统维护</button></div>
   <div id="adminSettingsStatus" class="settings-toast" role="status" aria-live="polite"></div>
   <div id="adminTabUsers">
@@ -851,14 +1204,14 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
 <input id="sysAiEnabled" onclick="event.stopPropagation()" type="checkbox"/>
 <span>启用系统 AI</span>
 </div>
-<button class="ai-save-btn" onclick="saveSystemAiConfig()">💾 保存接口配置</button>
-<p class="ai-hint" style="margin:6px 0 0;text-align:center;font-size:11px;color:var(--text-3)">💡 修改配置后请先保存，再点击下方测试</p>
-<button class="ai-save-btn" onclick="testSystemAiConnection()" style="margin-top:10px;background:var(--bg-card);color:var(--text);border:1px solid var(--border)">🔌 测试 API 连接</button>
+<button class="ai-save-btn" onclick="saveSystemAiConfig()"> 保存接口配置</button>
+<p class="ai-hint" style="margin:6px 0 0;text-align:center;font-size:11px;color:var(--text-3)"> 修改配置后请先保存，再点击下方测试</p>
+<button class="ai-save-btn" onclick="testSystemAiConnection()" style="margin-top:10px;background:var(--bg-card);color:var(--text);border:1px solid var(--border)"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-plug"></use></svg> 测试 API 连接</button>
 <p class="ai-hint" style="margin-top:8px">此 Key 仅在服务端使用，供摘要、翻译、标题简写、每日总结和来源分类使用，不会发送给普通用户。</p>
 </div><div id="adminTabSummary" style="display:none">
 <div class="ai-toggle" onclick="document.getElementById('autoSummaryEnabled').click()">
 <input id="autoSummaryEnabled" onclick="event.stopPropagation()" type="checkbox"/>
-<span>📝 自动生成文章摘要</span>
+<span><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-file-text"></use></svg> 自动生成文章摘要</span>
 </div>
 <p class="ai-hint" style="margin-top:8px">开启后，系统会用“接口配置”配置的系统 Key，在后台小批量为新文章生成摘要，结果供已授权的用户查看。</p>
 
@@ -867,17 +1220,17 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
 </div><div id="adminTabTranslate" style="display:none">
 <div class="ai-toggle" onclick="document.getElementById('autoTranslateTitle').click()">
 <input id="autoTranslateTitle" onclick="event.stopPropagation()" type="checkbox"/>
-<span>🌐 自动翻译标题</span>
+<span><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-languages"></use></svg> 自动翻译标题</span>
 </div>
 <div class="ai-toggle" onclick="document.getElementById('autoTranslateContent').click()" style="margin-top:8px">
 <input id="autoTranslateContent" onclick="event.stopPropagation()" type="checkbox"/>
-<span>📄 自动翻译内容</span>
+<span><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-languages"></use></svg> 自动翻译内容</span>
 </div>
 <p class="ai-hint" style="margin-top:8px">开启后，系统会用系统 API 在后台小批量翻译英文标题或正文，结果供已授权的用户查看。</p>
 <button class="ai-save-btn" onclick="saveGeneralSettings()" style="margin-top:16px">保存翻译设置</button>
 </div><div id="adminTabTitle" style="display:none"><div class="ai-toggle" onclick="document.getElementById('autoTitleSummaryEnabled').click()" style="margin-top:12px">
 <input id="autoTitleSummaryEnabled" onclick="event.stopPropagation()" type="checkbox"/>
-<span>🏷️ 自动简写过长文章标题</span>
+<span> 自动简写过长文章标题</span>
 </div><p class="ai-hint" style="margin-top:8px">开启后，抓取到当天标题超过 30 个中文字符的文章时，会在后台用系统 API 简写标题，结果供已授权的用户查看。</p><button class="ai-save-btn" onclick="saveSummarySettings()">保存标题简写设置</button></div>
 <div id="adminTabDigest" style="display:none">
 <fieldset id="adminDigestFields" disabled style="border:0;padding:0;margin:0;min-width:0">
@@ -930,7 +1283,7 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
 <div id="publisherDomainList"></div>
 </div>
 <div class="ai-hint" id="sourceManagerStatus" style="margin-bottom:8px"></div>
-<input class="ai-input" id="sourceSearchInput" oninput="renderSourceManager(sourceRows)" placeholder="🔍 搜索订阅源..." style="margin-bottom:8px" type="text"/>
+<input class="ai-input" id="sourceSearchInput" oninput="renderSourceManager(sourceRows)" placeholder="搜索订阅源..." style="margin-bottom:8px" type="text"/>
 <div class="source-manager" id="sourceManagerList">
 <div class="fav-empty">加载中...</div>
 </div>
@@ -952,21 +1305,21 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
 <p class="ai-hint" style="margin-top:6px">勾选后除站内通知外，会给每个设置了邮箱的用户各发一封邮件（后台发送，未配置发信服务时自动跳过）。Markdown 模式会在邮件中同步保留文字排版和图片（图片经服务器缓存代理）；纯文本模式仍按输入内容原样显示。</p>
 <label class="ai-label" style="margin-top:14px">预览</label>
 <div class="notif-detail-body notif-markdown" id="notifPubPreview" style="border:1px solid var(--border);border-radius:10px;padding:12px;min-height:48px;background:var(--bg-surface)"></div>
-<button class="ai-save-btn" onclick="publishBroadcast()" style="margin-top:16px">📣 发布通知</button>
+<button class="ai-save-btn" onclick="publishBroadcast()" style="margin-top:16px"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-megaphone"></use></svg> 发布通知</button>
 <p class="ai-hint" style="margin-top:8px">发布后立即推送到全部用户（含你自己）的「我的通知」。</p>
 </div><div id="adminTabServer" style="display:none">
 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
-<div class="source-step-title" style="margin:0">📊 服务器统计</div>
+<div class="source-step-title" style="margin:0"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-chart-column"></use></svg> 服务器统计</div>
 </div>
 <div id="serverStatsBody">
 <div class="admin-loading">加载中...</div>
 </div>
 <div class="source-step" style="margin-top:20px">
-<div class="source-step-title">🗑️ 清理历史文章</div>
+<div class="source-step-title"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-trash-2"></use></svg> 清理历史文章</div>
 <p class="ai-hint">删除所选日期<strong>及之前</strong>的所有历史文章，连同其图片缓存一并删除。<strong>已被任何用户收藏的文章会被自动排除</strong>，不会删除。此操作不可撤销。</p>
 <div class="source-step-actions source-admin-only" style="align-items:center">
 <input class="ai-input" id="purgeBeforeDate" inputmode="numeric" pattern="\d{4}/\d{2}/\d{2}" placeholder="YYYY/MM/DD" style="width:auto;margin:0" type="text"/>
-<button class="ai-save-btn" id="purgeDatePickerBtn" onclick="openPurgeDatePicker()" style="margin:0;width:auto;padding:8px 10px;background:var(--bg-card);color:var(--text);border:1px solid var(--border)" title="选择日期" type="button">📅</button>
+<button class="ai-save-btn" id="purgeDatePickerBtn" onclick="openPurgeDatePicker()" style="margin:0;width:auto;padding:8px 10px;background:var(--bg-card);color:var(--text);border:1px solid var(--border)" title="选择日期" type="button"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-calendar-days"></use></svg></button>
 <input aria-hidden="true" id="purgeDatePicker" onchange="applyPurgeDatePicker()" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none" tabindex="-1" type="date"/>
 <button class="ai-save-btn" id="purgePreviewBtn" onclick="previewPurge()" style="margin:0;width:auto;padding:8px 12px">预览</button>
 <button class="ai-save-btn" disabled="" id="purgeConfirmBtn" onclick="confirmPurge()" style="margin:0;width:auto;padding:8px 12px;background:rgba(239,68,68,0.12);color:#ef4444;border:1px solid rgba(239,68,68,0.3)">确认删除</button>
@@ -983,8 +1336,8 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
   <div class="fav-backdrop" onclick="closeFavorites()" style="position:absolute;inset:0"></div>
   <div class="fav-panel">
     <div class="fav-header">
-      <h2>⭐ 我的收藏</h2>
-      <button class="fav-close" onclick="closeFavorites()">✕</button>
+      <h2><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-star"></use></svg> 我的收藏</h2>
+      <button class="fav-close" onclick="closeFavorites()" aria-label="关闭"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-x"></use></svg></button>
     </div>
     <div class="fav-body" id="favBody">
       <div class="fav-empty">加载中...</div>
@@ -997,7 +1350,7 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
   <div class="fav-panel">
     <div class="fav-header">
       <h2 id="sourceArticlesTitle">订阅源文章</h2>
-      <button class="fav-close" onclick="closeSourceArticles()">✕</button>
+      <button class="fav-close" onclick="closeSourceArticles()" aria-label="关闭"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-x"></use></svg></button>
     </div>
     <div id="sourceArticlesStatus" class="source-articles-toast" role="status" aria-live="polite"></div>
     <div class="fav-body" id="sourceArticlesBody">
@@ -1012,14 +1365,14 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
   <div class="fav-panel">
     <div class="fav-header">
       <div style="display:flex;align-items:center;gap:8px;min-width:0">
-        <button class="fav-close" id="notifBackBtn" onclick="showNotifList()" style="display:none;padding:4px 6px">←</button>
-        <h2 id="notifPanelTitle">🔔 我的通知</h2>
+        <button class="fav-close" id="notifBackBtn" onclick="showNotifList()" style="display:none;padding:4px 6px" aria-label="返回"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-chevron-left"></use></svg></button>
+        <h2 id="notifPanelTitle"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-bell"></use></svg> 我的通知</h2>
       </div>
       <div class="notif-list-actions" id="notifListActions">
         <button class="notif-btn" onclick="markAllNotifRead()">全部已读</button>
         <button class="notif-btn notif-delete-btn" onclick="deleteAllNotifications()">全部删除</button>
       </div>
-      <button class="fav-close" onclick="closeNotifications()">✕</button>
+      <button class="fav-close" onclick="closeNotifications()" aria-label="关闭"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-x"></use></svg></button>
     </div>
     <div class="fav-body" id="notifBody">
       <div class="fav-empty">加载中...</div>
@@ -1036,7 +1389,7 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
   <div class="ai-panel">
     <div class="ai-header">
       <h2>用户设置</h2>
-      <button class="ai-close" onclick="closeAISettings()">✕</button>
+      <button class="ai-close" onclick="closeAISettings()" aria-label="关闭"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-x"></use></svg></button>
     </div>
     <div class="ai-body" id="settingsBody">
 <div class="settings-tabs"><button class="settings-tab active" data-tab="account" onclick="switchSettingsTab('account')">账号</button><button class="settings-tab" data-tab="notify" onclick="switchSettingsTab('notify')">通知</button><button class="settings-tab" data-tab="theme" onclick="switchSettingsTab('theme')">主题</button><button class="settings-tab" data-tab="ai" onclick="switchSettingsTab('ai')">AI 功能</button></div><div id="settingsStatus" class="settings-toast" role="status" aria-live="polite"></div>
@@ -1073,13 +1426,13 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
           <label class="ai-label">每日总结推送</label><p class="ai-hint" id="dailySummaryAccessHint"></p>
           <div class="ai-toggle" onclick="document.getElementById('dailySummaryInappToggle').click()">
             <input type="checkbox" id="dailySummaryInappToggle" onclick="event.stopPropagation()">
-            <span>🔔 站内通知</span>
+            <span><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-bell"></use></svg> 站内通知</span>
           </div>
           <p class="ai-hint" style="margin-top:4px">默认开启。摘要生成后会出现在 头像菜单 → 我的通知 中。</p>
 
           <div class="ai-toggle" onclick="document.getElementById('dailySummaryToggle').click()">
             <input type="checkbox" id="dailySummaryToggle" onclick="event.stopPropagation()">
-            <span>📅 邮件推送</span>
+            <span><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-mail"></use></svg> 邮件推送</span>
           </div>
           <p class="ai-hint" style="margin-top:4px">需填写下方接收邮箱。两个通道相互独立，可只留其一。</p>
           <p class="ai-hint" style="margin-top:4px">摘要按管理员设置的时间和服务器时区统一生成，推送方式还需由服务器开启。</p>
@@ -1090,7 +1443,7 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
         <p class="ai-hint">用于接收每日总结和测试通知。发件人由服务端 RAYNEWS_FROM_EMAIL 配置。</p>
 
         <button class="ai-save-btn" onclick="saveNotifyConfig()" style="margin-top:14px">保存通知配置</button>
-        <button class="ai-save-btn" onclick="testNotification()" style="margin-top:8px;background:var(--bg-card);color:var(--text);border:1px solid var(--border)">📧 发送测试邮件</button>
+        <button class="ai-save-btn" onclick="testNotification()" style="margin-top:8px;background:var(--bg-card);color:var(--text);border:1px solid var(--border)"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-mail"></use></svg> 发送测试邮件</button>
       </div>
 
       <!-- Theme Tab -->
@@ -1112,7 +1465,7 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
             <img src="" id="settingsAvatarImg" alt="">
             <span id="settingsAvatarLetter" style="font-size:24px"></span>
           </div>
-          <button class="ai-save-btn" onclick="uploadAvatar()" style="margin:0">🖼️ 更换头像</button>
+          <button class="ai-save-btn" onclick="uploadAvatar()" style="margin:0"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-image"></use></svg> 更换头像</button>
         </div>
         <p class="ai-hint">支持 JPG/PNG/GIF/WebP，最大 500KB</p>
       </div>
@@ -1120,26 +1473,25 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
   </div>
 </div>
 
-<dialog class="share-dialog" id="articleShareDialog" aria-labelledby="articleShareHeading">
-  <header><h2 id="articleShareHeading">分享文章</h2><form method="dialog"><button class="ai-close" aria-label="关闭分享">✕</button></form></header>
+<dialog class="share-dialog" id="articleShareDialog" data-mode="options" aria-labelledby="articleShareHeading">
+  <header><button class="ai-close" id="shareBack" type="button" aria-label="返回分享选项" hidden><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-chevron-left"></use></svg></button><h2 id="articleShareHeading">分享文章</h2><form method="dialog"><button class="ai-close" aria-label="关闭分享"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-x"></use></svg></button></form></header>
   <div class="share-actions" id="shareOptions">
-    <button class="article-ai-btn" type="button" id="shareLinkMode">分享链接</button>
-    <button class="article-ai-btn" type="button" id="shareCardMode">分享图片</button>
+    <button class="share-choice" type="button" id="shareLinkMode" aria-label="分享链接"><span class="choice-icon"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-link"></use></svg></span><span><strong>分享链接</strong><small>复制或发送文章链接</small></span><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-chevron-right"></use></svg></button>
+    <button class="share-choice" type="button" id="shareCardMode" aria-label="分享图片"><span class="choice-icon"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-image"></use></svg></span><span><strong>分享图片</strong><small>生成带二维码的分享卡片</small></span><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-chevron-right"></use></svg></button>
   </div>
   <div id="shareLinkPanel" hidden>
     <input class="ai-input" id="shareLinkInput" type="url" readonly aria-label="文章链接">
     <div class="share-actions">
-      <button class="article-ai-btn" type="button" id="shareCopyLink">复制链接</button>
-      <button class="article-ai-btn" type="button" id="shareNativeLink" hidden>发送链接</button>
+      <button class="article-ai-btn" type="button" id="shareCopyLink"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-copy"></use></svg> 复制链接</button>
+      <button class="article-ai-btn" type="button" id="shareNativeLink" hidden><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-share"></use></svg> 发送链接</button>
     </div>
   </div>
-  <button class="article-ai-btn" type="button" id="shareBack" hidden>返回分享选项</button>
   <div id="shareCardPanel" hidden>
     <img id="shareCardPreview" alt="文章分享卡片预览" hidden>
     <div class="share-actions">
-      <button class="article-ai-btn" type="button" id="shareDownloadCard" disabled>下载 PNG</button>
-      <button class="article-ai-btn" type="button" id="shareNativeCard" hidden>发送图片</button>
-      <button class="article-ai-btn" type="button" id="shareRetryCard" hidden>重试</button>
+      <button class="article-ai-btn" type="button" id="shareDownloadCard" disabled><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-download"></use></svg> 下载 PNG</button>
+      <button class="article-ai-btn" type="button" id="shareNativeCard" hidden><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-share"></use></svg> 发送图片</button>
+      <button class="article-ai-btn" type="button" id="shareRetryCard" hidden><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-rotate-cw"></use></svg> 重试</button>
     </div>
   </div>
   <p id="articleShareStatus" role="status"></p>
@@ -1150,27 +1502,27 @@ body.tts-active .scroll-top-btn{bottom:calc(102px + env(safe-area-inset-bottom,0
   <div class="ai-backdrop" onclick="closeDailySummary()" style="position:absolute;inset:0"></div>
   <div class="ai-panel" style="width:600px">
     <div class="ai-header">
-      <h2>📊 每日总结</h2>
+      <h2><svg class="rn-icon ai-mark" aria-hidden="true" focusable="false"><use href="#rn-ai"></use></svg> 每日总结</h2>
       <div style="display:flex;align-items:center;gap:8px">
         <button class="article-ai-btn" id="dailySummaryTts" type="button" hidden aria-label="朗读每日总结" title="朗读每日总结" onclick="RayNewsTTS.start(dailySummaryState.result?.date)"></button>
-        <button class="ai-close" onclick="closeDailySummary()">✕</button>
+        <button class="ai-close" onclick="closeDailySummary()" aria-label="关闭"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-x"></use></svg></button>
       </div>
     </div>
     <!-- Placeholder only: renderDailySummaryBody() replaces this as soon as the
          panel opens, once the real schedule state is known. -->
     <div class="ai-body" id="dailySummaryBody">
       <div style="text-align:center;padding:36px;color:var(--text-3)">
-        <div style="font-size:20px;margin-bottom:10px">🕘</div>
+        <div style="font-size:20px;margin-bottom:10px"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-clock"></use></svg></div>
         <p>每日总结由服务器按计划生成，正在读取生成时间…</p>
       </div>
     </div>
   </div>
 </div>
 
-<button class="scroll-top-btn" id="scrollTopBtn" onclick="scrollToTopAndCheckLatest()" title="回到顶部，检查新文章">↑</button>
+<button class="scroll-top-btn" id="scrollTopBtn" onclick="scrollToTopAndCheckLatest()" title="回到顶部，检查新文章"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-arrow-up"></use></svg></button>
 
 <div class="update-banner" id="updateBanner" role="status" aria-live="polite">
-  <span class="update-banner-icon" aria-hidden="true">↻</span>
+  <span class="update-banner-icon" aria-hidden="true"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-refresh-cw"></use></svg></span>
   <div class="update-banner-copy">
     <strong>发现新版本</strong>
     <span>更新页面缓存，即可使用最新版本。</span>
@@ -1329,7 +1681,7 @@ function applyThemePreference(pref) {
   document.documentElement.style.colorScheme = mode;
   localStorage.setItem('raynews_theme', safe);
   const meta = document.getElementById('themeColorMeta');
-  if (meta) meta.setAttribute('content', mode === 'light' ? '#f5f7fb' : '#0a0a0c');
+  if (meta) meta.setAttribute('content', mode === 'light' ? '#f3f5fa' : '#171923');
   const select = document.getElementById('themePreference');
   if (select) select.value = safe;
 }
@@ -2618,8 +2970,12 @@ function updateUserUI() {
     // Show avatar in header
     let existingAvatar = document.querySelector('.header-avatar');
     if (!existingAvatar) {
-      const wrap = document.createElement('div');
+      const wrap = document.createElement('button');
+      wrap.type = 'button';
       wrap.className = 'header-avatar';
+      wrap.setAttribute('aria-label', '账户菜单');
+      wrap.setAttribute('aria-controls', 'userMenu');
+      wrap.setAttribute('aria-expanded', 'false');
       wrap.onclick = toggleUserMenu;
       wrap.innerHTML = '<div class="user-avatar" style="width:32px;height:32px"><img src="" alt="" id="hdrAvatarImg"><span id="hdrAvatarLetter" style="display:none"></span></div>';
       headerRight.prepend(wrap);
@@ -2662,12 +3018,17 @@ function updateUserUI() {
 
 function toggleUserMenu() {
   const menu = document.getElementById('userMenu');
-  menu.classList.toggle('open');
-  if (menu.classList.contains('open')) refreshNotifStatus();
+  const opened = menu.classList.toggle('open');
+  menu.inert = !opened;
+  document.querySelector('.header-avatar')?.setAttribute('aria-expanded', String(opened));
+  if (opened) refreshNotifStatus();
 }
 
 function closeUserMenu() {
-  document.getElementById('userMenu').classList.remove('open');
+  const menu = document.getElementById('userMenu');
+  menu.classList.remove('open');
+  menu.inert = true;
+  document.querySelector('.header-avatar')?.setAttribute('aria-expanded', 'false');
 }
 
 // Click outside user menu to close
@@ -2703,7 +3064,7 @@ function closeAISettings() {
 }
 
 function switchSettingsTab(tab) {
-  document.querySelectorAll('.settings-tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.settings-tab[data-tab]').forEach(t => t.classList.remove('active'));
   document.querySelector('.settings-tab[data-tab="' + tab + '"]').classList.add('active');
   ['account','notify','theme','ai'].forEach(t => {
     document.getElementById('settingsTab' + t.charAt(0).toUpperCase() + t.slice(1)).style.display = t === tab ? '' : 'none';
@@ -2881,7 +3242,7 @@ function showSettingsStatus(msg, type) {
   clearTimeout(settingsToastTimer);
   const kind = type === 'error' ? 'err' : (type || 'ok');
   el.className = 'settings-toast show ' + kind;
-  el.innerHTML = `<span>${esc(msg)}</span><button class="settings-toast-close" onclick="hideSettingsStatus()" title="关闭">×</button>`;
+  el.innerHTML = `<span>${renderUiStatus(msg)}</span><button class="settings-toast-close" onclick="hideSettingsStatus()" title="关闭"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-x"></use></svg></button>`;
   const delay = kind === 'err' || kind === 'error' ? 5200 : (kind === 'warn' ? 4200 : 2600);
   settingsToastTimer = setTimeout(hideSettingsStatus, delay);
 }
@@ -2900,7 +3261,7 @@ function showSourceArticlesStatus(msg, type) {
   clearTimeout(sourceArticlesToastTimer);
   const kind = type === 'error' ? 'err' : (type || 'ok');
   el.className = 'source-articles-toast show ' + kind;
-  el.innerHTML = `<span>${esc(msg)}</span><button class="settings-toast-close" onclick="hideSourceArticlesStatus()" title="关闭">×</button>`;
+  el.innerHTML = `<span>${renderUiStatus(msg)}</span><button class="settings-toast-close" onclick="hideSourceArticlesStatus()" title="关闭"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-x"></use></svg></button>`;
   sourceArticlesToastTimer = setTimeout(
     hideSourceArticlesStatus,
     kind === 'err' ? 5200 : (kind === 'warn' ? 4200 : 2600),
@@ -2948,7 +3309,7 @@ function renderSourceCategoryDefinitions() {
       ${item.is_system ? '<span class="ai-hint">系统项</span>' : `
         <label class="ai-hint" style="display:flex;align-items:center;gap:4px"><input data-category-enabled="${esc(item.category)}" type="checkbox" ${item.enabled ? 'checked' : ''}>启用</label>
         <button class="ai-save-btn" onclick="saveSourceCategory(${index})" style="width:auto;padding:6px 8px">保存</button>
-        <button class="source-delete-btn" onclick="deleteSourceCategory(${index})" title="删除分类">×</button>`}
+        <button class="source-delete-btn" onclick="deleteSourceCategory(${index})" title="删除分类"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-trash-2"></use></svg></button>`}
     </div>`).join('');
 }
 
@@ -3122,7 +3483,7 @@ function renderSourceManager(rows) {
     const sourceMeta = row.grouped
       ? ` · 包含 ${row.source_count || row.sources.length} 个来源变体`
       : (row.label && row.label !== row.source ? ` · 原始：${row.source}` : '');
-    const unlinkedWarn = row.reason === 'unlinked' ? ' ⚠️未关联' : '';
+    const unlinkedWarn = row.reason === 'unlinked' ? ' · 未关联' : '';
     const statusLabel = ({
       pending: '待 AI 处理', review: '待人工审核', failed: 'AI 处理失败',
       classified: '已分类', manual: '手动设置',
@@ -3133,7 +3494,7 @@ function renderSourceManager(rows) {
     // Show all source names in tooltip for grouped rows
     const allSources = (row.sources || [row.source]).map(s => esc(s)).join('\n');
     const adminDelete = canManageSources
-      ? `<button class="source-delete-btn" onclick="deleteSourceArticles(${origIdx})" title="删除该订阅源及其全部文章">🗑</button>`
+      ? `<button class="source-delete-btn" onclick="deleteSourceArticles(${origIdx})" title="删除该订阅源及其全部文章"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-trash-2"></use></svg></button>`
       : '<span></span>';
     const editAttrs = canManageSources ? '' : 'disabled aria-readonly="true"';
     const labelHandler = canManageSources ? `oninput="scheduleSourceSave(${origIdx})"` : '';
@@ -3142,7 +3503,7 @@ function renderSourceManager(rows) {
       ? `<button class="ai-save-btn" onclick="acceptSourceSuggestion(${origIdx})" title="AI 建议 ${esc(row.suggested_category)}，置信度 ${Math.round((row.suggested_confidence || 0) * 100)}%">采纳建议</button>`
       : '';
     const redetectButton = canManageSources
-      ? `<button class="source-redetect-btn" onclick="redetectSourceArticles(${origIdx})" title="重新识别该来源下所有文章的来源标签">🔄</button>`
+      ? `<button class="source-redetect-btn" onclick="redetectSourceArticles(${origIdx})" title="重新识别该来源下所有文章的来源标签"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-refresh-cw"></use></svg></button>`
       : '<span></span>';
     return `
       <div class="source-row" data-source-idx="${origIdx}">
@@ -3799,13 +4160,13 @@ async function previewPurge() {
   const confirmBtn = document.getElementById('purgeConfirmBtn');
   confirmBtn.disabled = true;
   if (!date) { status.textContent = '请先选择日期'; return; }
-  status.textContent = '⏳ 统计中...';
+  status.textContent = '统计中...';
   const data = await apiFetch('/admin/articles/purge', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ before_date: date, dry_run: true }),
   });
-  if (!data || data.error) { status.textContent = '❌ ' + ((data && data.error) || '预览失败'); return; }
+  if (!data || data.error) { status.textContent = data?.error || '预览失败'; return; }
   status.innerHTML = `将删除 <strong>${data.to_delete}</strong> 篇文章（${date} 及之前，共匹配 ${data.matched} 篇，已排除收藏 ${data.favorites_excluded} 篇）。`;
   confirmBtn.disabled = data.to_delete === 0;
 }
@@ -3817,21 +4178,21 @@ async function confirmPurge() {
   if (!date) return;
   if (!confirm(`确认删除 ${date} 及之前的所有非收藏历史文章及其图片缓存？此操作不可撤销。`)) return;
   confirmBtn.disabled = true;
-  status.textContent = '⏳ 删除中...';
+  status.textContent = '删除中...';
   const data = await apiFetch('/admin/articles/purge', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ before_date: date, dry_run: false }),
   });
-  if (!data || data.error) { status.textContent = '❌ ' + ((data && data.error) || '删除失败'); return; }
+  if (!data || data.error) { status.textContent = data?.error || '删除失败'; return; }
   const poll = async () => {
     const task = await apiFetch('/admin/articles/purge/' + encodeURIComponent(data.task_id));
-    if (!task || task.error) { status.textContent = '❌ 无法获取清理进度'; return; }
-    status.innerHTML = `⏳ 清理中：${task.processed || 0} / ${task.total || data.to_delete} 篇文章，已删除图片 ${task.images_deleted || 0} 张。`;
+    if (!task || task.error) { status.textContent = '无法获取清理进度'; return; }
+    status.innerHTML = `清理中：${task.processed || 0} / ${task.total || data.to_delete} 篇文章，已删除图片 ${task.images_deleted || 0} 张。`;
     if (task.status === 'running') { setTimeout(poll, 1000); return; }
     status.innerHTML = task.status === 'completed'
-      ? `✅ 清理完成：已删除 <strong>${task.deleted}</strong> 篇文章、${task.images_deleted || 0} 张图片缓存；结果已邮件通知管理员。`
-      : `❌ 清理结束：${task.status}${task.error ? '（' + esc(task.error) + '）' : ''}；结果已邮件通知管理员。`;
+      ? `清理完成：已删除 <strong>${task.deleted}</strong> 篇文章、${task.images_deleted || 0} 张图片缓存；结果已邮件通知管理员。`
+      : `清理结束：${task.status}${task.error ? '（' + esc(task.error) + '）' : ''}；结果已邮件通知管理员。`;
     loadServerStats();
   };
   poll();
@@ -3850,7 +4211,7 @@ async function loadSystemAiConfig() {
     document.getElementById('sysAiEnabled').checked = !!data.enabled;
     const keyInput = document.getElementById('sysAiApiKey');
     keyInput.value = '';
-    keyInput.placeholder = data.has_api_key ? '✅ 已配置，留空保持不变' : '输入 API Key';
+    keyInput.placeholder = data.has_api_key ? '已配置，留空保持不变' : '输入 API Key';
   } catch (e) {}
 }
 
@@ -4326,7 +4687,7 @@ function openDailySummaryPushSettings() {
 
 function dailySummaryPushSettingsButton(marginTop) {
   return '<button class="ai-save-btn" onclick="openDailySummaryPushSettings()" style="width:auto;margin:' +
-    (marginTop || '14px') + ' auto 0;padding:8px 16px;font-size:12px">🔔 每日总结推送设置</button>';
+    (marginTop || '14px') + ' auto 0;padding:8px 16px;font-size:12px"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-bell"></use></svg> 每日总结推送设置</button>';
 }
 
 function isDailySummaryAdmin() {
@@ -4379,6 +4740,7 @@ async function retryDailySummary() {
 function renderDailySummaryBody() {
   const body = document.getElementById('dailySummaryBody');
   if (!body) return;
+  body.toggleAttribute('data-generating', ['generating', 'retrying'].includes(dailySummaryState.status));
   const generateAt = dailySummaryState.generateAt || '21:00';
   const timezone = dailySummaryState.timezone || '服务器配置时区';
   const tts = document.getElementById('dailySummaryTts');
@@ -4397,6 +4759,11 @@ function renderDailySummaryBody() {
       '</div><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px">' +
       '<p style="font-size:11px;color:var(--text-3);margin:0">于 ' + generatedTime + ' 基于 ' + data.article_count + ' 篇文章生成</p>' +
       '</div>';
+    for (const link of body.querySelectorAll('.daily-summary-content a[href]')) {
+      if (link.textContent.trim() !== '🔗') continue;
+      link.setAttribute('aria-label', '查看原文');
+      link.innerHTML = '<svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-link"></use></svg>';
+    }
     return;
   }
 
@@ -4413,7 +4780,7 @@ function renderDailySummaryBody() {
         + (dailySummaryState.maxRetries || 3) + ' 次）。';
     body.innerHTML =
       '<div style="text-align:center;padding:32px 20px;color:var(--text-3)">' +
-      '<div style="font-size:20px;margin-bottom:10px">' + (gaveUp ? '❌' : '🔁') + '</div>' +
+      '<div style="font-size:20px;margin-bottom:10px">' + (gaveUp ? '<svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-circle-x"></use></svg>' : '<svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-rotate-cw"></use></svg>') + '</div>' +
       '<p style="color:var(--text-2);font-weight:600">今日摘要生成失败</p>' +
       '<p class="ai-hint" style="margin-top:10px;text-align:left;word-break:break-word;' +
       'background:var(--bg-card);border:1px solid var(--border);border-radius:8px;padding:10px 12px">' +
@@ -4422,7 +4789,7 @@ function renderDailySummaryBody() {
       '<button class="ai-save-btn" id="dailySummaryRetryBtn" onclick="retryDailySummary()" ' +
       'style="width:auto;margin:14px auto 0;padding:8px 16px;font-size:12px"' +
       (dailySummaryRetryInFlight ? ' disabled' : '') + '>' +
-      (dailySummaryRetryInFlight ? '⏳ 重试中…' : '🔄 重试生成') + '</button>' +
+      (dailySummaryRetryInFlight ? '重试中…' : '重试生成') + '</button>' +
       dailySummaryPushSettingsButton('10px') +
       '</div>';
     return;
@@ -4431,9 +4798,9 @@ function renderDailySummaryBody() {
   if (dailySummaryState.status === 'generating' || dailySummaryState.status === 'retrying') {
     body.innerHTML =
       '<div style="text-align:center;padding:36px;color:var(--text-3)">' +
-      '<div style="font-size:20px;margin-bottom:10px">⏳</div>' +
+      '<div style="font-size:20px;margin-bottom:10px"><svg class="rn-icon ai-generation-icon" aria-hidden="true" focusable="false"><use href="#rn-loader-circle"></use></svg></div>' +
       '<p>今日摘要正在生成，稍后回来查看。</p>' +
-      '<p class="ai-hint" style="margin-top:8px">生成完成后首页 ✨ 会高亮提示。</p>' +
+      '<p class="ai-hint" style="margin-top:8px">生成完成后，首页的每日总结图标会显示提示。</p>' +
       dailySummaryPushSettingsButton() +
       '</div>';
     return;
@@ -4442,7 +4809,7 @@ function renderDailySummaryBody() {
   if (dailySummaryState.status === 'unavailable' || dailySummaryState.status === 'failed') {
     body.innerHTML =
       '<div style="text-align:center;padding:36px;color:var(--text-3)">' +
-      '<div style="font-size:20px;margin-bottom:10px">🌙</div>' +
+      '<div style="font-size:20px;margin-bottom:10px"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-moon"></use></svg></div>' +
       '<p>今日暂无可用摘要。</p>' +
       '<p class="ai-hint" style="margin-top:8px">下次计划为每天 ' + esc(generateAt) + '（' + esc(timezone) + '）。</p>' +
       dailySummaryPushSettingsButton() +
@@ -4462,7 +4829,7 @@ function renderDailySummaryBody() {
   // runs once per day (see ai_daily_summary() in web_server.py).
   body.innerHTML =
     '<div style="text-align:center;padding:36px;color:var(--text-3)">' +
-    '<div style="font-size:20px;margin-bottom:10px">🕘</div>' +
+    '<div style="font-size:20px;margin-bottom:10px"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-clock"></use></svg></div>' +
     '<p>每日总结将在每天 ' + esc(generateAt) + '（' + esc(timezone) + '）生成显示</p>' +
     dailySummaryPushSettingsButton() +
     '</div>';
@@ -4640,7 +5007,8 @@ function closeSidebar() {
   sidebar.classList.remove('open');
   document.getElementById('sidebarBackdrop').classList.remove('open');
   toggle.classList.remove('open');
-  toggle.textContent = '☰';
+  toggle.innerHTML = '<svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-panel-left"></use></svg>';
+  toggle.setAttribute('aria-expanded', 'false');
   try { localStorage.setItem('raynews_sidebar', '0'); } catch(e) {}
 }
 
@@ -5029,8 +5397,7 @@ async function autoDisplaySummary(articleId, prefetched = null) {
       if (existingSummary) existingSummary.remove();
       const summaryDiv = document.createElement('div');
       summaryDiv.id = 'aiSummaryTop';
-      summaryDiv.style.cssText = 'background:rgba(110,142,251,0.08);border:1px solid var(--accent);border-radius:var(--radius);padding:14px 16px;margin-bottom:16px;font-size:13px;line-height:1.7;color:var(--text)';
-      summaryDiv.innerHTML = '<div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:11px;font-weight:700;color:var(--accent)">📝 AI 摘要</div>' + esc(data.summary);
+      summaryDiv.innerHTML = '<div class="ai-summary-heading"><svg class="rn-icon ai-mark" aria-hidden="true" focusable="false"><use href="#rn-ai"></use></svg> AI 摘要</div>' + esc(data.summary);
       const h1 = articleWrap.querySelector('h1');
       const meta = articleWrap.querySelector('.article-meta');
       if (meta && meta.nextSibling) {
@@ -5139,10 +5506,10 @@ async function loadFavorites() {
   try {
     const data = await apiFetch('/favorites');
     if (!data || session !== aiSessionGeneration || token !== authToken) return;
-    if (data.error) { document.getElementById('favBody').innerHTML = '<div class="fav-empty">❌ ' + esc(data.error) + '</div>'; return; }
+    if (data.error) { document.getElementById('favBody').innerHTML = '<div class="fav-empty"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-circle-x"></use></svg> ' + esc(data.error) + '</div>'; return; }
     renderFavorites(data);
   } catch (e) {
-    if (session === aiSessionGeneration && token === authToken) document.getElementById('favBody').innerHTML = '<div class="fav-empty">❌ 加载失败</div>';
+    if (session === aiSessionGeneration && token === authToken) document.getElementById('favBody').innerHTML = '<div class="fav-empty"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-circle-x"></use></svg> 加载失败</div>';
   }
 }
 
@@ -5367,7 +5734,7 @@ function openNotifications() {
   document.getElementById('notifBackBtn').style.display = 'none';
   const actions = document.getElementById('notifListActions');
   if (actions) actions.style.display = '';
-  document.getElementById('notifPanelTitle').textContent = '🔔 我的通知';
+  document.getElementById('notifPanelTitle').innerHTML = '<svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-bell"></use></svg> 我的通知';
   if (notifItems.length || notifLoadState === 'error') renderNotifList();
   else document.getElementById('notifBody').innerHTML = '<div class="fav-empty">加载中...</div>';
   refreshNotifStatus().then(() => {
@@ -5438,7 +5805,7 @@ function showNotifList() {
   document.getElementById('notifBackBtn').style.display = 'none';
   const actions = document.getElementById('notifListActions');
   if (actions) actions.style.display = '';
-  document.getElementById('notifPanelTitle').textContent = '🔔 我的通知';
+  document.getElementById('notifPanelTitle').innerHTML = '<svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-bell"></use></svg> 我的通知';
   renderNotifList();
 }
 
@@ -5687,7 +6054,7 @@ async function loadAdminUsers() {
     if (!users) return;
     renderAdminUsers(users, invitations || { invitations: [], total: 0 });
   } catch (e) {
-    document.getElementById('adminBody').innerHTML = '<p style="text-align:center;padding:40px;color:var(--text-3)">❌ 加载失败</p>';
+    document.getElementById('adminBody').innerHTML = '<p style="text-align:center;padding:40px;color:var(--text-3)"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-circle-x"></use></svg> 加载失败</p>';
   }
 }
 
@@ -5737,7 +6104,7 @@ function renderAdminUsers(data, invitationData) {
       <thead><tr><th>用户</th><th>角色</th><th>服务访问权限</th><th>时间</th><th>访问</th><th></th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
-    <div style="margin-top:20px;font-size:13px;font-weight:700;color:var(--text-2)">🕓 待审核邀请申请（已申请邀请码但尚未完成注册）</div>
+    <div style="margin-top:20px;font-size:13px;font-weight:700;color:var(--text-2)"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-clock"></use></svg> 待审核邀请申请（已申请邀请码但尚未完成注册）</div>
     <p class="ai-hint" style="margin:4px 0 8px">把邀请码告知申请人后，对方在注册页填码完成注册即可，无需在此手动处理。</p>
     <div class="admin-table-wrap"><table class="admin-table">
       <thead><tr><th>邮箱</th><th>申请时间</th><th>邀请码</th><th></th></tr></thead>
@@ -6372,7 +6739,7 @@ function renderColdStartInitializing() {
   const detail = coldStartInitializationTimedOut
     ? '初始化耗时较长，可稍后点击刷新查看最新内容'
     : '正在初始化内容，文章将在后台抓取完成后自动出现';
-  list.innerHTML = `<div class="empty"><div class="empty-icon">⏳</div><p>${detail}</p>${coldStartInitializationTimedOut ? '<button class="refresh-btn" onclick="triggerRefresh()" style="margin-top:12px">刷新</button>' : ''}</div>`;
+  list.innerHTML = `<div class="empty"><div class="empty-icon"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-loader-circle"></use></svg></div><p>${detail}</p>${coldStartInitializationTimedOut ? '<button class="refresh-btn" onclick="triggerRefresh()" style="margin-top:12px">刷新</button>' : ''}</div>`;
   document.getElementById('count').textContent = '正在初始化';
   renderPagination(0);
 }
@@ -6563,17 +6930,17 @@ function retryColdStartLoad() {
 function renderColdStartError(message) {
   const list = document.getElementById('list');
   if (!list || news.length || list.querySelector('.item[data-id]')) return;
-  list.innerHTML = '<div class="empty"><div class="empty-icon">📡</div><p>' + esc(message) + '</p><button class="refresh-btn" onclick="retryColdStartLoad()" style="margin-top:12px">重试</button></div>';
+  list.innerHTML = '<div class="empty"><div class="empty-icon"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-cloud-alert"></use></svg></div><p>' + esc(message) + '</p><button class="refresh-btn" onclick="retryColdStartLoad()" style="margin-top:12px">重试</button></div>';
 }
 
 function renderCategoryLoadError() {
-  document.getElementById('list').innerHTML = '<div class="empty"><div class="empty-icon">📡</div><p>加载失败，请重试</p><button class="refresh-btn" onclick="selectFilter(filter)" style="margin-top:12px">重试</button></div>';
+  document.getElementById('list').innerHTML = '<div class="empty"><div class="empty-icon"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-cloud-alert"></use></svg></div><p>加载失败，请重试</p><button class="refresh-btn" onclick="selectFilter(filter)" style="margin-top:12px">重试</button></div>';
 }
 
 function renderSourceDeepLinkError(message) {
   const list = document.getElementById('list');
   if (!list || news.length || list.querySelector('.item[data-id]')) return;
-  list.innerHTML = '<div class="empty"><div class="empty-icon">📡</div><p>' + esc(message) + '</p><button class="refresh-btn" onclick="retrySourceDeepLink()" style="margin-top:12px">重试</button></div>';
+  list.innerHTML = '<div class="empty"><div class="empty-icon"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-cloud-alert"></use></svg></div><p>' + esc(message) + '</p><button class="refresh-btn" onclick="retrySourceDeepLink()" style="margin-top:12px">重试</button></div>';
 }
 
 function applyNewsPage(data, page, activeFilter, { animate = false, preserveDom = false } = {}) {
@@ -7370,7 +7737,7 @@ function renderFilters() {
   const el = document.getElementById('filters');
   const groups = rebuildSourceFilterGroups();
   // "All" button at top
-  let html = `<div class="cat-header ${filter === 'all' ? 'active' : ''}" data-f="all" data-is-all="1">All<span class="arrow" style="opacity:0">▶</span></div>`;
+  let html = `<div class="cat-header ${filter === 'all' ? 'active' : ''}" data-f="all" data-is-all="1">All<span class="arrow" style="opacity:0" aria-hidden="true"></span></div>`;
   // Category groups — use original CATEGORY_ORDER
   for (const cat of CATEGORY_ORDER) {
     const catGroups = groups
@@ -7379,7 +7746,7 @@ function renderFilters() {
     const collapsedKey = 'raynews_cat_' + cat;
     const headerActive = filter === 'cat:' + cat ? ' active' : '';
     const expandBody = filter === 'cat:' + cat || localStorage.getItem(collapsedKey) !== '1';
-    html += `<div class="cat-header${headerActive}" data-cat="${esc(cat)}">${esc(categoryDisplayName(cat))}<span class="arrow ${expandBody ? 'open' : ''}">▶</span></div>`;
+    html += `<div class="cat-header${headerActive}" data-cat="${esc(cat)}">${esc(categoryDisplayName(cat))}<span class="arrow ${expandBody ? 'open' : ''}"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-chevron-right"></use></svg></span></div>`;
     html += `<div class="cat-body ${expandBody ? '' : 'collapsed'}" data-cat="${esc(cat)}">`;
     html += catGroups.map(group => {
       const title = group.sources.length > 1
@@ -7778,11 +8145,11 @@ function articleItemHtml(n) {
     <div class="item" data-id="${n.id}" onclick="openArticle(${n.id})">
       ${n.thumb ? `<div class="item-thumb"><img src="${proxyImgSrc(n.thumb)}" alt="" loading="lazy" decoding="async"></div>` : ''}
       <div class="item-body">
-        <div class="item-title">${esc(displayTitle(n))}</div>
+        <div class="item-title"${displayTitle(n) !== n.title ? ' data-ai-title' : ''}>${esc(displayTitle(n))}</div>
         <div class="item-meta">
           <span class="badge" data-role="source" style="${badgeStyle(displaySourceForArticle(feedSourceOf(n)))}" title="${esc(articleSourceLabel(n))}">${esc(articleSourceLabel(n))}</span>
           <span data-role="time">${formatTime(n.date, n.time)}</span>
-          ${n.has_full_content ? '<span class="full-tag">● 全文</span>' : ''}
+          ${n.has_full_content ? '<span class="full-tag">全文</span>' : ''}
         </div>
       </div>
       <div class="item-arrow">›</div>
@@ -7879,7 +8246,7 @@ function renderSearchResults() {
   if (!query) {
     status.textContent = '搜索全部历史文章';
     resultsEl.className = '';
-    resultsEl.innerHTML = '<div class="search-empty"><div class="search-empty-icon">⌕</div><p>输入关键词搜索标题、来源或摘要</p></div>';
+    resultsEl.innerHTML = '<div class="search-empty"><div class="search-empty-icon"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-search"></use></svg></div><p>输入关键词搜索标题、来源或摘要</p></div>';
     return;
   }
 
@@ -7891,7 +8258,7 @@ function renderSearchResults() {
       resultsEl.innerHTML = matches.map(articleItemHtml).join('');
     } else {
       resultsEl.className = '';
-      resultsEl.innerHTML = '<div class="search-empty"><div class="search-empty-icon">⌕</div><p>正在搜索...</p></div>';
+      resultsEl.innerHTML = '<div class="search-empty"><div class="search-empty-icon"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-search"></use></svg></div><p>正在搜索...</p></div>';
     }
     return;
   }
@@ -7909,7 +8276,7 @@ function renderServerSearchItems() {
     resultsEl.className = '';
     resultsEl.innerHTML = searchResultsCached
       ? '<div class="search-empty"><p>缓存中未找到相关文章</p>' + searchRetryCardHtml() + '</div>'
-      : '<div class="search-empty"><div class="search-empty-icon">⌕</div><p>未找到相关文章</p></div>';
+      : '<div class="search-empty"><div class="search-empty-icon"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-search"></use></svg></div><p>未找到相关文章</p></div>';
     return;
   }
   resultsEl.className = 'search-results';
@@ -7965,7 +8332,7 @@ function renderSearchRetryExhausted(query, localMatches, { append = false } = {}
     return;
   }
   resultsEl.className = '';
-  resultsEl.innerHTML = '<div class="search-empty"><div class="search-empty-icon">⌕</div><p>完整搜索暂时不可用</p>' + searchRetryCardHtml() + '</div>';
+  resultsEl.innerHTML = '<div class="search-empty"><div class="search-empty-icon"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-search"></use></svg></div><p>完整搜索暂时不可用</p>' + searchRetryCardHtml() + '</div>';
 }
 
 function retryServerSearch() {
@@ -8043,7 +8410,8 @@ function toggleSidebar() {
   const isOpen = sidebar.classList.toggle('open');
   document.getElementById('sidebarBackdrop').classList.toggle('open', isOpen);
   toggle.classList.toggle('open', isOpen);
-  toggle.textContent = isOpen ? '✕' : '☰';
+  toggle.innerHTML = isOpen ? '<svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-x"></use></svg>' : '<svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-panel-left"></use></svg>';
+  toggle.setAttribute('aria-expanded', String(isOpen));
   // Save preference
   try { localStorage.setItem('raynews_sidebar', isOpen ? '1' : '0'); } catch(e) {}
 }
@@ -8093,9 +8461,9 @@ function renderList() {
       const channelHint = d.telegram_channel_default
         ? '<p style="margin-top:6px;color:#f59e0b">TELEGRAM_CHANNEL 未配置或仍为 your_channel</p>'
         : '';
-      el.innerHTML = `<div class="empty"><div class="empty-icon">📭</div><p>数据源暂无文章</p>${channelHint}<p style="margin-top:6px;color:var(--text-3);font-size:12px">DB: ${esc(d.db_path || '')} · size ${esc(String(d.db_size || 0))} · count ${esc(String(d.article_count || 0))}</p><button class="refresh-btn" onclick="triggerRefresh()" style="margin-top:12px">刷新</button></div>`;
+      el.innerHTML = `<div class="empty"><div class="empty-icon"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-inbox"></use></svg></div><p>数据源暂无文章</p>${channelHint}<p style="margin-top:6px;color:var(--text-3);font-size:12px">DB: ${esc(d.db_path || '')} · size ${esc(String(d.db_size || 0))} · count ${esc(String(d.article_count || 0))}</p><button class="refresh-btn" onclick="triggerRefresh()" style="margin-top:12px">刷新</button></div>`;
     } else {
-      el.innerHTML = `<div class="empty"><div class="empty-icon">🔍</div><p>该分类暂无新闻</p></div>`;
+      el.innerHTML = `<div class="empty"><div class="empty-icon"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-search"></use></svg></div><p>该分类暂无新闻</p></div>`;
     }
     renderPagination(0);
     return;
@@ -8122,7 +8490,7 @@ function renderLockedList(items) {
       <div class="locked-content">${blurred}</div>
       <div class="locked-overlay" onclick="showAuth('list')">
         <div class="locked-overlay-card">
-          <div class="locked-lock-icon">🔒</div>
+          <div class="locked-lock-icon"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-lock-keyhole"></use></svg></div>
           <div class="locked-overlay-text">登录后可查看全部新闻</div>
           <button class="locked-overlay-btn" onclick="event.stopPropagation();showAuth('list')">立即登录</button>
         </div>
@@ -8599,11 +8967,11 @@ function openArticle(id) {
         ? `<div style="margin-bottom:20px"><img src="${coverSrc}" alt="" decoding="async" style="max-width:100%;border-radius:var(--radius);background:var(--bg-surface)"></div>`
         : '';
       wrap.innerHTML = `
-        <h1>${esc(displayTitle(data))}</h1>
+        <h1${displayTitle(data) !== data.title ? ' data-ai-title' : ''}>${esc(displayTitle(data))}</h1>
         <div class="article-meta" style="position:relative">
           <span class="badge" style="${badgeStyle(displaySourceForArticle(feedSourceOf(data)))}" title="${esc(articleSourceLabel(data))}">${esc(articleSourceLabel(data))}</span>
           <span>${formatTime(data.date || '', data.time || '')}</span>
-          <span style="margin-left:auto;display:flex;gap:8px;align-items:center" id="aiActions" data-article-id="${id}">
+          <span class="article-ai-actions" style="margin-left:auto;display:flex;gap:2px;align-items:center" id="aiActions" data-article-id="${id}">
             ${isRestrictedUser() ? '' : `${window.ttsButtonHtml ? ttsButtonHtml(id) : ''}<button class="article-ai-btn ai-summarize-btn" onclick="aiSummarize(${id})">摘要</button><button class="article-ai-btn ai-translate-btn" onclick="aiTranslate(${id})">翻译</button>`}
           </span>
         </div>
@@ -8644,7 +9012,7 @@ function openArticle(id) {
     <div class="article-meta" style="position:relative">
       <span class="badge" style="${badgeStyle(displaySourceForArticle(feedSourceOf(n)))}" title="${esc(articleSourceLabel(n))}">${esc(articleSourceLabel(n))}</span>
       <span>${formatTime(n.date, n.time)}</span>
-      <span style="margin-left:auto;display:flex;gap:8px;align-items:center" id="aiActions" data-article-id="${id}">
+      <span class="article-ai-actions" style="margin-left:auto;display:flex;gap:2px;align-items:center" id="aiActions" data-article-id="${id}">
         ${isRestrictedUser() ? '' : `${window.ttsButtonHtml ? ttsButtonHtml(id) : ''}<button class="article-ai-btn ai-summarize-btn" onclick="aiSummarize(${id})">摘要</button><button class="article-ai-btn ai-translate-btn" onclick="aiTranslate(${id})">翻译</button>`}
       </span>
     </div>
@@ -8823,9 +9191,28 @@ function formatTime(date, time) {
   return short + ' ' + esc(time);
 }
 
+// Only RayNews status prefixes are promoted to icons. Message bodies remain text.
+const uiStatusIcons = {
+  '✅': '<svg class="rn-icon sv-status-icon" aria-hidden="true" focusable="false"><use href="#rn-circle-check"></use></svg>',
+  '❌': '<svg class="rn-icon sv-status-icon" aria-hidden="true" focusable="false"><use href="#rn-circle-x"></use></svg>',
+  '⏳': '<svg class="rn-icon sv-status-icon" aria-hidden="true" focusable="false"><use href="#rn-loader-circle"></use></svg>',
+  '📧': '<svg class="rn-icon sv-status-icon" aria-hidden="true" focusable="false"><use href="#rn-mail"></use></svg>',
+  '🔒': '<svg class="rn-icon sv-status-icon" aria-hidden="true" focusable="false"><use href="#rn-lock-keyhole"></use></svg>',
+  '🔄': '<svg class="rn-icon sv-status-icon" aria-hidden="true" focusable="false"><use href="#rn-refresh-cw"></use></svg>',
+  '⚠️': '<svg class="rn-icon sv-status-icon" aria-hidden="true" focusable="false"><use href="#rn-triangle-alert"></use></svg>',
+};
+function renderUiStatus(message) {
+  const text = String(message);
+  const prefix = Object.keys(uiStatusIcons).find(value => text.startsWith(value + ' '));
+  return prefix
+    ? uiStatusIcons[prefix] + esc(text.slice(prefix.length).trimStart())
+    : esc(text);
+}
+
 function showToast(msg) {
   const el = document.getElementById('toast');
-  el.textContent = msg;
+  el.innerHTML = renderUiStatus(msg);
+  el.dataset.kind = String(msg).startsWith('❌ ') ? 'error' : '';
   el.classList.add('show');
   clearTimeout(el._t);
   el._t = setTimeout(() => el.classList.remove('show'), 2000);
@@ -9187,6 +9574,8 @@ const articleShare = (() => {
   let active, qrScript;
 
   function setMode(mode) {
+    dialog.dataset.mode = mode;
+    el('articleShareHeading').textContent = mode === 'card' ? '分享图片' : mode === 'link' ? '分享链接' : '分享文章';
     el('shareOptions').hidden = mode !== 'options';
     el('shareBack').hidden = mode === 'options';
     el('shareLinkPanel').hidden = mode !== 'link';
@@ -9324,6 +9713,15 @@ const articleShare = (() => {
     const clean = text => text.replace(/\s+/g, ' ').trim();
     context.font = titleFont;
     const title = wrap(context, clean(data.title), inner);
+    // Avoid a lone final glyph when the last two lines can share a short word.
+    const lastLine = title.at(-1);
+    if (title.length > 1 && /^[\p{Script=Han}，。？！]$/u.test(lastLine)) {
+      const previous = [...title[title.length - 2]];
+      if (previous.length > 3) {
+        title[title.length - 2] = previous.slice(0, -3).join('');
+        title[title.length - 1] = previous.slice(-3).join('') + lastLine;
+      }
+    }
     context.font = bodyFont;
     const body = wrap(context, clean(summary), inner - 52);
     const titleTop = 154, titleLeading = 63;
@@ -9336,27 +9734,23 @@ const articleShare = (() => {
     canvas.height = height * pixelRatio;
     context.scale(pixelRatio, pixelRatio);
     context.textBaseline = 'top';
-    roundedPath(context, 0, 0, width, height, 32);
-    context.clip();
 
+    // Fill the entire PNG. In-app rounding is applied to the preview in CSS.
     const background = context.createLinearGradient(0, 0, width * .7, height);
-    background.addColorStop(0, '#1c233b');
-    background.addColorStop(.69, '#111725');
-    background.addColorStop(1, '#111622');
+    background.addColorStop(0, '#151d36');
+    background.addColorStop(.69, '#10172d');
+    background.addColorStop(1, '#0d1324');
     context.fillStyle = background;
     context.fillRect(0, 0, width, height);
     context.save();
     context.translate(width * .84, height * .04);
     context.scale(width * 1.05, height * .82);
     const wash = context.createRadialGradient(0, 0, 0, 0, 0, .69);
-    wash.addColorStop(0, '#303963');
-    wash.addColorStop(1, 'rgba(48,57,99,0)');
+    wash.addColorStop(0, '#414078');
+    wash.addColorStop(1, 'rgba(65,64,120,0)');
     context.fillStyle = wash;
     context.fillRect(-2, -2, 4, 4);
     context.restore();
-    roundedPath(context, .5, .5, width - 1, height - 1, 32);
-    context.strokeStyle = 'rgba(150,175,197,.22)';
-    context.stroke();
 
     context.font = '400 19px ' + font;
     context.fillStyle = muted;
@@ -9383,29 +9777,38 @@ const articleShare = (() => {
     }
 
     if (body.length) {
-      const x = padding, y = summaryTop, radius = 15;
+      const x = padding, y = summaryTop, radius = 21;
+      const glass = context.createLinearGradient(x, y, x + inner, y + summaryHeight);
+      glass.addColorStop(0, 'rgba(104,148,238,.18)');
+      glass.addColorStop(.48, 'rgba(142,144,236,.09)');
+      glass.addColorStop(1, 'rgba(244,153,198,.12)');
       roundedPath(context, x, y, inner, summaryHeight, radius);
-      context.fillStyle = inset;
+      context.fillStyle = glass;
       context.fill();
-      roundedPath(context, x + .5, y + .5, inner - 1, summaryHeight - 1, radius - .5);
-      context.strokeStyle = rule;
+
+      const spectrum = context.createLinearGradient(x, y, x + inner, y + summaryHeight);
+      const colors = ['#49afff', '#747aff', '#aa70ff', '#ef67b8', '#ffba84'];
+      colors.forEach((color, index) => spectrum.addColorStop(index / (colors.length - 1), color));
+      roundedPath(context, x + 1, y + 1, inner - 2, summaryHeight - 2, radius - 1);
+      context.strokeStyle = spectrum;
+      context.lineWidth = 1.6;
       context.stroke();
-      // Fill the left border inside the panel. Its ends meet the fine border
-      // partway around each corner, like the original rounded CSS border.
-      const center = x + radius, top = y + radius, bottom = y + summaryHeight - radius;
-      const join = Math.PI * .32;
+
+      const starX = x + 35, starY = y + 23, starRadius = 9;
+      const star = context.createLinearGradient(starX - starRadius, starY, starX + starRadius, starY + starRadius);
+      colors.forEach((color, index) => star.addColorStop(index / (colors.length - 1), color));
       context.beginPath();
-      context.arc(center, top, radius, Math.PI + join, Math.PI, true);
-      context.lineTo(x, bottom);
-      context.arc(center, bottom, radius, Math.PI, Math.PI - join, true);
-      context.ellipse(center, bottom, radius - 3, radius - 1, 0, Math.PI - join, Math.PI);
-      context.lineTo(x + 3, top);
-      context.ellipse(center, top, radius - 3, radius - 1, 0, Math.PI, Math.PI + join);
-      context.closePath();
-      context.fillStyle = accent;
+      context.moveTo(starX, starY - starRadius);
+      context.quadraticCurveTo(starX + 2, starY - 2, starX + starRadius, starY);
+      context.quadraticCurveTo(starX + 2, starY + 2, starX, starY + starRadius);
+      context.quadraticCurveTo(starX - 2, starY + 2, starX - starRadius, starY);
+      context.quadraticCurveTo(starX - 2, starY - 2, starX, starY - starRadius);
+      context.fillStyle = star;
       context.fill();
+
       context.font = '600 17px ' + font;
-      context.fillText('AI 摘要', x + 26, y + 15);
+      context.fillStyle = titleColor;
+      context.fillText('AI 摘要', x + 52, y + 15);
       context.fillStyle = '#ccd4eb';
       context.font = bodyFont;
       body.forEach((line, index) => context.fillText(line, x + 26, y + 45 + index * 44));
@@ -9729,6 +10132,7 @@ function refreshAITitleViews(ids = null) {
       const text = displayTitle(item);
       document.querySelectorAll(`${selector}[data-id="${id}"] .item-title, ${selector}[data-id="${id}"] .fav-item-title`).forEach(el => {
         if (el.textContent !== text) el.textContent = text;
+        el.toggleAttribute('data-ai-title', text !== item.title);
       });
     }
   }
@@ -9738,7 +10142,10 @@ function refreshAITitleViews(ids = null) {
   if (currentItem && (!wanted || wanted.has(currentId))) {
     const h1 = document.querySelector('#articleWrap h1');
     const text = displayTitle(currentItem);
-    if (h1 && h1.textContent !== text) h1.textContent = text;
+    if (h1) {
+      if (h1.textContent !== text) h1.textContent = text;
+      h1.toggleAttribute('data-ai-title', text !== currentItem.title);
+    }
   }
 }
 
@@ -10967,7 +11374,8 @@ try {
     document.getElementById('sidebar').classList.add('open');
     document.getElementById('sidebarBackdrop').classList.add('open');
     document.getElementById('sidebarToggle').classList.add('open');
-    document.getElementById('sidebarToggle').textContent = '✕';
+    document.getElementById('sidebarToggle').innerHTML = '<svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-x"></use></svg>';
+    document.getElementById('sidebarToggle').setAttribute('aria-expanded', 'true');
   }
 } catch(e) {}
 // Hash change from browser back/forward or direct URL paste

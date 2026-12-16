@@ -1276,12 +1276,12 @@ def test_mobile_header_is_fixed_and_content_respects_safe_area():
     # header AND the bar via the shared --topcat-h custom property, so page
     # content never renders underneath either of them.
     assert "--topcat-h: 44px;" in html
-    assert ".app{width:100%;max-width:960px;margin:0 auto;padding:calc(56px + var(--topcat-h) + env(safe-area-inset-top,0px))" in html
-    assert ".topcat-bar{position:fixed;top:calc(56px + env(safe-area-inset-top,0px));left:0;right:0;" in html
+    assert ".app{width:100%;max-width:960px;margin:0 auto;padding:calc(56px + var(--topcat-h) + var(--home-top))" in html
+    assert ".topcat-bar{position:fixed;top:calc(56px + var(--home-top));left:0;right:0;" in html
     mobile_start = html.index("@media(max-width:768px)")
     mobile_end = html.index("@media(min-width:769px)", mobile_start)
     mobile_block = html[mobile_start:mobile_end]
-    assert ".sidebar{top:calc(56px + var(--topcat-h) + env(safe-area-inset-top,0px));width:180px}" in mobile_block
+    assert ".sidebar{top:calc(56px + var(--topcat-h) + var(--home-top));width:180px}" in mobile_block
 
 
 def test_admin_user_tables_scroll_horizontally_instead_of_clipping_on_narrow_pwa():

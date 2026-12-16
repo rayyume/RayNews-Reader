@@ -2650,7 +2650,7 @@ def _alert_admins_daily_summary_failure(date_str: str, state: dict) -> int:
         f"失败原因：{reason}\n\n"
         f"共尝试 {attempts} 次（首次为 {config['generate_at']}（{config['timezone']}）的定时生成，"
         f"之后每 {DAILY_SUMMARY_RETRY_INTERVAL_SECONDS // 60} 分钟重试一次）。\n\n"
-        f"可在首页 ✨ 每日总结面板点击「重试生成」手动再试一次。"
+        f"可在首页的每日总结面板点击「重试生成」手动再试一次。"
     )
     notified = _notify_admins("daily_summary_failed", DAILY_SUMMARY_FAILURE_TITLE, body)
     print(f"[daily-summary] {date_str} gave up after {attempts} attempt(s); "
