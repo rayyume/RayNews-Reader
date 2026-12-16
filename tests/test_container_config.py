@@ -83,6 +83,16 @@ def _injected_wrapper_command(filter_command, producer_command, *, grace=0.1):
     ]
 
 
+# The child scripts use the PID file as a readiness signal. Publish it only
+# after closing the complete file, before the parent can signal the group.
+_PUBLISH_PID = (
+    "pid_path = pathlib.Path(sys.argv[1])\n"
+    "tmp_path = pid_path.with_suffix('.pid.tmp')\n"
+    "tmp_path.write_text(str(os.getpid()), encoding='utf-8')\n"
+    "tmp_path.replace(pid_path)\n"
+)
+
+
 def _wait_for_path(path, process, timeout=3):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -99,7 +109,7 @@ def _wait_for_path(path, process, timeout=3):
 def _pid_is_running(pid):
     try:
         state = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").split()[2]
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
         return False
     return state != "Z"
 
@@ -157,8 +167,8 @@ def test_filter_failure_terminates_and_reaps_idle_term_ignoring_producer(tmp_pat
     producer.write_text(
         "import os, pathlib, signal, sys, time\n"
         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-        "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n"
-        "while True: time.sleep(1)\n",
+        + _PUBLISH_PID
+        + "while True: time.sleep(1)\n",
         encoding="utf-8",
     )
     failing_filter = tmp_path / "failing_filter.py"
@@ -196,16 +206,16 @@ def test_wrapper_stays_alive_with_term_ignoring_members_until_group_kill(tmp_pat
     producer.write_text(
         "import os, pathlib, signal, sys, time\n"
         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-        "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n"
-        "while True: time.sleep(1)\n",
+        + _PUBLISH_PID
+        + "while True: time.sleep(1)\n",
         encoding="utf-8",
     )
     blocking_filter = tmp_path / "blocking_filter.py"
     blocking_filter.write_text(
         "import os, pathlib, signal, sys\n"
         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-        "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n"
-        "sys.stdin.buffer.read()\n",
+        + _PUBLISH_PID
+        + "sys.stdin.buffer.read()\n",
         encoding="utf-8",
     )
     process = subprocess.Popen(
@@ -251,15 +261,15 @@ def test_wrapper_does_not_kill_remaining_member_after_peer_exits_on_term(tmp_pat
     producer.write_text(
         "import os, pathlib, signal, sys, time\n"
         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-        "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n"
-        "while True: time.sleep(1)\n",
+        + _PUBLISH_PID
+        + "while True: time.sleep(1)\n",
         encoding="utf-8",
     )
     cooperative_filter = tmp_path / "cooperative_filter.py"
     cooperative_filter.write_text(
         "import os, pathlib, sys\n"
-        "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n"
-        "sys.stdin.buffer.read()\n",
+        + _PUBLISH_PID
+        + "sys.stdin.buffer.read()\n",
         encoding="utf-8",
     )
     process = subprocess.Popen(
@@ -357,8 +367,8 @@ def test_wrapper_returns_sigterm_after_reaping_cooperative_members(tmp_path):
     producer = tmp_path / "producer.py"
     producer.write_text(
         "import os, pathlib, sys, time\n"
-        "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n"
-        "while True: time.sleep(1)\n",
+        + _PUBLISH_PID
+        + "while True: time.sleep(1)\n",
         encoding="utf-8",
     )
     process = subprocess.Popen(

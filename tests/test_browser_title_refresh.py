@@ -603,3 +603,64 @@ def test_category_background_refresh_waits_for_reader_to_reveal_news(title_page)
     prompt.click()
     expect(page.locator('#list .item').first).to_have_attribute('data-id', '888')
     expect(prompt).to_have_class('new-articles-prompt')
+
+
+def test_ai_marker_stays_in_metadata_and_follows_live_title_changes(title_page):
+    page, control, _ = title_page
+    control['titles'][1] = '澳大利亚Woolworths表示遭受网络攻击的在线购物要到2027年才能修复'
+    page.set_viewport_size({'width': 320, 'height': 730})
+    page.goto('http://raynews.test/')
+    row = page.locator('#list .item[data-id="1"]')
+    title = row.locator('.item-title')
+    expect(title).to_have_text(control['titles'][1])
+    row.evaluate("""el => {
+      const item = news.find(item => item.id === 1)
+      item.thumb = 'https://example.test/thumb.png'
+      item.has_full_content = true
+      item.source = 'Bloomberg'
+      el.outerHTML = articleItemHtml(item)
+    }""")
+    for width in (320, 390, 440, 1024):
+        page.set_viewport_size({'width': width, 'height': 800})
+        assert row.evaluate("""el => {
+          const title = el.querySelector('.item-title')
+          const meta = el.querySelector('.item-meta')
+          const mark = getComputedStyle(meta, '::after')
+          return getComputedStyle(title, '::after').content === 'none'
+            && title.scrollHeight <= title.clientHeight + 1
+            && getComputedStyle(title).webkitLineClamp === 'none'
+            && mark.content === '"AI"' && mark.right === '0px' && mark.bottom === '0px'
+            && meta.scrollWidth <= meta.clientWidth
+            && getComputedStyle(el).backgroundColor === 'rgba(0, 0, 0, 0)'
+        }""")
+    row.evaluate("""el => {
+      userAutoSettings.view_title_translation = false
+      updateArticleElement(el, news.find(item => item.id === 1))
+    }""")
+    expect(title).to_have_text('Original headline 1')
+    assert row.locator('.item-meta').evaluate("el => getComputedStyle(el, '::after').content") == 'none'
+
+
+@pytest.mark.parametrize('standalone,extra', [(True, 16), (False, 0)])
+def test_reader_toolbar_clears_status_bar_during_long_article_scroll(title_page, standalone, extra):
+    page, _, _ = title_page
+    page.set_viewport_size({'width': 440, 'height': 956})
+    page.add_init_script(f"Object.defineProperty(navigator, 'standalone', {{value: {str(standalone).lower()}}})")
+    page.goto('http://raynews.test/')
+    page.add_style_tag(content=':root{--safe-top:62px}')
+    page.locator('#list .item').first.click()
+    expect(page.locator('#articleBody')).to_contain_text('Original body')
+    page.add_style_tag(content="#articleBody{min-height:3000px}")
+    expect(page.locator("#overlay")).to_have_css("transform", "none")
+    toolbar = page.locator('.overlay-header-inner')
+    expect(toolbar).to_be_visible()
+    for offset in (0, 800):
+        page.locator('#overlay').evaluate('(el, y) => el.scrollTop = y', offset)
+        assert page.locator("#overlay").evaluate("el => el.scrollTop") == offset
+        assert toolbar.bounding_box()['y'] == 62 + extra
+        for selector in ('#backBtn', '#favBtn', '#shareBtn'):
+            assert page.locator(selector).bounding_box()['y'] >= 62 + extra
+    page.set_viewport_size({'width': 956, 'height': 440})
+    assert toolbar.bounding_box()['y'] == 62
+    page.locator('#backBtn').click()
+    expect(page.locator('#overlay')).not_to_have_class('overlay open')
