@@ -48,11 +48,13 @@
   --border-hover: rgba(255,255,255,0.12);
   --header-bg: rgba(10,10,12,0.82);
   --overlay-bg: rgba(10,10,12,0.9);
-  --toast-bg: rgba(24,24,30,0.94);
+  --toast-bg: #272c39;
   --toast-shadow: 0 10px 32px rgba(0,0,0,0.32);
   --scrollbar-thumb: rgba(255,255,255,0.1);
   --radius: 12px;
   --topcat-h: 44px;
+  --notice-top:calc(56px + var(--topcat-h) + var(--controls-top) + 10px);
+  --toast-gap:16px;
   --safe-top: env(safe-area-inset-top,0px);
   --controls-top: var(--safe-top);
   --font: "SF Pro Display",-apple-system,"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
@@ -71,7 +73,7 @@ html[data-theme="light"] {
   --border-hover: rgba(23,25,35,0.16);
   --header-bg: rgba(245,247,251,0.86);
   --overlay-bg: rgba(245,247,251,0.94);
-  --toast-bg: rgba(255,255,255,0.96);
+  --toast-bg: #fdfdff;
   --toast-shadow: 0 10px 30px rgba(23,25,35,0.12);
   --scrollbar-thumb: rgba(23,25,35,0.16);
 }
@@ -118,7 +120,7 @@ a:hover{text-decoration:underline}
 @keyframes summaryPulse{0%,100%{opacity:1}50%{opacity:0.55}}
 @keyframes refreshSweep{0%{transform:translateX(-100%)}100%{transform:translateX(100%)}}
 
-.update-banner{position:fixed;top:calc(56px + var(--topcat-h) + var(--controls-top) + 10px);left:50%;z-index:160;width:min(920px,calc(100% - 32px));display:none;align-items:center;gap:12px;padding:12px 14px;transform:translateX(-50%);border:1px solid var(--border-hover);border-left:3px solid var(--accent);border-radius:12px;background:var(--bg-card);box-shadow:0 12px 36px rgba(0,0,0,.22)}
+.update-banner{position:fixed;top:var(--notice-top);left:50%;z-index:160;width:min(920px,calc(100% - 32px));display:none;align-items:center;gap:12px;padding:12px 14px;transform:translateX(-50%);border:1px solid var(--border-hover);border-left:3px solid var(--accent);border-radius:12px;background:var(--bg-card);box-shadow:0 12px 36px rgba(0,0,0,.22)}
 .update-banner.open{display:flex}
 .update-banner-icon{display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:9px;background:var(--accent-dim);color:var(--accent);font-size:19px;font-weight:700}
 .update-banner-copy{flex:1;min-width:0}
@@ -279,17 +281,21 @@ a:hover{text-decoration:underline}
 .lb img{max-width:92vw;max-height:92vh;border-radius:8px;object-fit:contain;transform-origin:center;will-change:transform;user-select:none;-webkit-user-drag:none}
 .lb-close{position:absolute;z-index:2;top:calc(12px + env(safe-area-inset-top,0px));right:14px;width:44px;height:44px;border:0;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;font:600 20px/1 var(--font);cursor:pointer;touch-action:manipulation}
 
-/* ═══ Toast ═══════════════════════════════════════ */
+/* Text floats over dense headlines. Keep a solid base under the glass highlights. */
+.toast,.settings-toast,.source-articles-toast,.new-articles-prompt,.update-banner{
+  background-color:var(--toast-bg);
+  background-image:linear-gradient(145deg,#ffffff0d,transparent 65%);
+  box-shadow:inset 0 1px 0 var(--glass-rim),var(--toast-shadow)
+}
 .toast,.settings-toast,.source-articles-toast{
   width:max-content;max-width:min(440px,calc(100% - 28px));overflow-wrap:anywhere;
   font-size:13px;font-weight:600;line-height:1.45;border-radius:22px;
-  border:1px solid var(--border);box-shadow:var(--toast-shadow);pointer-events:none
+  border:1px solid var(--border-hover);pointer-events:none
 }
 :is(.settings-toast,.source-articles-toast){
-  position:absolute;inset-inline:0;bottom:16px;margin-inline:auto;z-index:5;
+  position:absolute;inset-inline:0;bottom:var(--toast-gap);margin-inline:auto;z-index:5;
   display:none;align-items:center;gap:4px;padding:3px 4px 3px 15px;
-  color:var(--text);background:var(--toast-bg);
-  background:color-mix(in srgb,currentColor 8%,var(--toast-bg));
+  color:var(--text);background-color:color-mix(in srgb,currentColor 8%,var(--toast-bg));
   border-color:color-mix(in srgb,currentColor 24%,transparent)
 }
 :is(.settings-toast,.source-articles-toast).show{display:flex}
@@ -302,10 +308,37 @@ a:hover{text-decoration:underline}
 html[data-theme="light"] :is(.settings-toast,.source-articles-toast).ok{color:#13693c}
 html[data-theme="light"] :is(.settings-toast,.source-articles-toast):is(.err,.error){color:#af2432}
 html[data-theme="light"] :is(.settings-toast,.source-articles-toast).warn{color:#884900}
-.toast{position:fixed;bottom:max(40px,calc(env(safe-area-inset-bottom,0px) + 16px));left:50%;transform:translateX(-50%) translateY(20px);z-index:999;background:var(--toast-bg);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);color:var(--text);padding:10px 18px;opacity:0;transition:opacity .3s,transform .3s cubic-bezier(0.4,0,0.2,1)}
-.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
-.new-articles-prompt{position:fixed;top:calc(68px + var(--topcat-h) + var(--controls-top));left:50%;transform:translate(-50%,-12px);z-index:140;border:1px solid var(--accent);background:var(--bg-card);color:var(--accent);padding:8px 14px;border-radius:999px;font:inherit;font-size:12px;font-weight:700;box-shadow:var(--toast-shadow);opacity:0;pointer-events:none;transition:opacity .2s ease,transform .28s cubic-bezier(.22,.61,.36,1)}
-.new-articles-prompt.show{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
+.toast{
+  position:fixed;bottom:calc(env(safe-area-inset-bottom,0px) + var(--toast-gap));left:50%;
+  transform:translate(-50%,10px);z-index:999;color:var(--text);padding:10px 16px;text-align:center;
+  opacity:0;transition:opacity .2s,transform .2s
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+/* A background refresh can finish while a local, dismissible message is open. */
+body:has(.ai-overlay.open .settings-toast.show,.fav-overlay.open .source-articles-toast.show) .toast{
+  bottom:auto;top:calc(var(--controls-top) + var(--toast-gap))
+}
+/* Reserve the floating controls' footprint only when the viewport is narrow. */
+@media(max-width:640px){
+  body:not(:has(:is(.overlay,.search-overlay,.ai-overlay,.fav-overlay,.auth-modal,.lb).open,.tts-overlay:not([hidden]))) .toast{
+    max-width:calc(100% - 144px)
+  }
+  body.tts-active:has(.tts-disc:not([hidden])) :is(.toast,.settings-toast,.source-articles-toast){
+    max-width:min(440px,calc(100vw - 176px))
+  }
+}
+.new-articles-prompt{
+  position:fixed;top:var(--notice-top);left:50%;transform:translate(-50%,-8px);z-index:140;
+  max-width:calc(100% - 32px);min-height:40px;padding:8px 16px;border-radius:999px;
+  border:1px solid var(--border-hover);color:var(--accent);
+  background-color:color-mix(in srgb,var(--accent) 9%,var(--toast-bg));
+  font:inherit;font-size:13px;font-weight:700;line-height:1.45;overflow-wrap:anywhere;
+  visibility:hidden;pointer-events:none;transition:transform .2s ease
+}
+.new-articles-prompt.show{visibility:visible;pointer-events:auto;transform:translate(-50%,0)}
+/* A pending count stays queued while another control owns the header area. */
+body:has(.update-banner.open) .new-articles-prompt,
+body:has(:is(.user-menu,.sidebar,.ai-overlay,.fav-overlay,.auth-modal,.overlay,.search-overlay,.lb).open,.tts-overlay:not([hidden])) :is(.new-articles-prompt,.update-banner){visibility:hidden;pointer-events:none}
 
 /* ═══ Scroll-to-top Button ════════════════════════ */
 .scroll-top-btn{position:fixed;bottom:32px;right:24px;z-index:50;width:44px;height:44px;border-radius:50%;background:var(--bg-card);border:1px solid var(--border);color:var(--text-2);font-size:20px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all 0.2s;box-shadow:0 4px 12px rgba(0,0,0,0.3);font-family:var(--font)}
@@ -717,7 +750,7 @@ body.tts-active .scroll-top-btn{margin-right:8px;bottom:calc(102px + env(safe-ar
   --text:#f4f5fa; --text-2:#c0c7d7; --text-3:#a0aabc;
   --accent:#78b5ff; --primary:#0867db; --danger:#ff8d86;
   --accent-dim:#78b5ff24; --border:#e6ebff18; --border-hover:#e6ebff33;
-  --header-bg:#171923ee; --overlay-bg:#171923; --toast-bg:#272c39;
+  --header-bg:#171923ee; --overlay-bg:#171923;
   --glass:#252936eb; --glass-rim:#ffffff17; --glass-selected:#414757;
   --glass-shadow:0 6px 22px #080b1740;
   --sky:radial-gradient(ellipse at 9% 18%,#384f7f88,transparent 58%),radial-gradient(ellipse at 96% 8%,#6d416f66,transparent 54%),linear-gradient(145deg,#1a2031,#252841 60%,#212a3b);
@@ -742,7 +775,7 @@ html[data-theme="light"] {
   --text:#171d2b; --text-2:#515c70; --text-3:#616d82;
   --accent:#075bd4; --primary:#0564dd; --danger:#b72830;
   --accent-dim:#1268e414; --border:#25375b17; --border-hover:#25375b2c;
-  --header-bg:#f1f3faee; --overlay-bg:#fdfdff; --toast-bg:#fdfdff;
+  --header-bg:#f1f3faee; --overlay-bg:#fdfdff;
   --glass:#f7f8fdec; --glass-rim:#ffffffb0; --glass-selected:#fff;
   --glass-shadow:0 5px 21px #253a631a;
   --sky:radial-gradient(ellipse at 3% 12%,#d8eafa,transparent 53%),radial-gradient(ellipse at 98% 2%,#f4dff0,transparent 50%),linear-gradient(150deg,#ebeafa,#eceffa 52%,#e2e6f7);
@@ -846,7 +879,7 @@ body::before,.app::before{content:'';position:fixed;inset:0;pointer-events:none;
 :is(.user-menu-inner,.sidebar,.auth-panel,.ai-panel,.fav-panel,.share-dialog,.tts-panel){
   background:var(--sheet);border:1px solid var(--glass-rim);border-radius:24px;box-shadow:inset 0 1px 2px #ffffff17,0 16px 48px #0c132d2b
 }
-.update-banner{background:var(--glass);border-color:var(--glass-rim);border-radius:18px;box-shadow:var(--glass-shadow)}
+.update-banner{border-radius:18px}
 .update-banner-actions button{border-radius:999px}
 .update-now{background:var(--primary);border-color:transparent}
 @supports ((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))) {
@@ -983,7 +1016,7 @@ body::before,.app::before{content:'';position:fixed;inset:0;pointer-events:none;
 .page-info{text-align:center;padding-inline:2px}
 @media(max-width:359px){.page-btn{padding-inline:10px}}
 .search-box:focus-within{box-shadow:0 0 0 2px var(--accent-dim)}
-.search-close,.page-btn,.ai-action-btn,.new-articles-prompt{
+.search-close,.page-btn,.ai-action-btn{
   border-radius:999px;border:1px solid transparent;background:var(--lens);box-shadow:var(--lens-edge);min-height:36px
 }
 .search-close{padding-inline:12px;min-height:42px}
@@ -1078,7 +1111,7 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
 @media(prefers-reduced-transparency:reduce){
   body::before,.app::before,.header,.ios-standalone .header{background-image:none}
   .ai-overlay.open,.auth-modal.open .auth-backdrop,.fav-overlay.open,.share-dialog::backdrop,.tts-overlay:not([hidden]){-webkit-backdrop-filter:none;backdrop-filter:none}
-  .article-toolbar,.back-btn,.search-back,.search-box,.search-close,.page-btn,.new-articles-prompt,.ai-action-btn,.ai-save-btn.secondary,.source-article-toolbar,#dailySummaryTts:not(.active){background:var(--bg-card)}
+  .article-toolbar,.back-btn,.search-back,.search-box,.search-close,.page-btn,.ai-action-btn,.ai-save-btn.secondary,.source-article-toolbar,#dailySummaryTts:not(.active){background:var(--bg-card)}
   #list,.search-results,.header-right,.topcat-bar,.ios-standalone .topcat-bar,.scroll-top-btn,.sidebar-toggle{background:var(--bg-card);-webkit-backdrop-filter:none;backdrop-filter:none}
   :is(.user-menu.open .user-menu-inner,.sidebar.open,.auth-modal.open .auth-panel,.ai-overlay.open .ai-panel,.fav-overlay.open .fav-panel,.share-dialog[open],.tts-overlay:not([hidden]) .tts-panel){
     background:var(--bg-card);-webkit-backdrop-filter:none;backdrop-filter:none
@@ -1095,7 +1128,7 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
   .header-right .refresh-btn{padding-inline:5px}
 }
 @media(prefers-reduced-motion:reduce){
-  .ai-feature-switch::after,.ai-toggle>input[type=checkbox]::before,.user-menu,.sidebar,.auth-modal,.fav-overlay,.ai-overlay{transition:none}
+  .ai-feature-switch::after,.ai-toggle>input[type=checkbox]::before,.user-menu,.sidebar,.auth-modal,.fav-overlay,.ai-overlay,.toast,.new-articles-prompt{transition:none}
 }
 
 /* Member directory */
@@ -1995,8 +2028,6 @@ let searchItems = [];
 let searchQuery = '';
 let searchResultsReady = false;
 let searchResultsCached = false;
-let settingsToastTimer = null;
-let sourceArticlesToastTimer = null;
 let sourceSaveTimers = {};
 let sourceArticlesState = { rowIdx: -1, items: [] };
 // User settings cache for auto-translate decisions
@@ -3393,10 +3424,11 @@ function openSettings() {
   loadNotifyConfig();
   loadThemeSettings();
   loadAccountTab();
-  hideSettingsStatus();
+  hidePanelStatus(document.getElementById('settingsStatus'));
 }
 
 function closeAISettings() {
+  hidePanelStatus(document.getElementById('settingsStatus'));
   document.getElementById('aiOverlay').classList.remove('open');
   unlockBodyScroll();
 }
@@ -3423,6 +3455,7 @@ function openAdminSettings() {
 }
 
 function closeAdminSettings() {
+  hidePanelStatus(document.getElementById('adminSettingsStatus'));
   document.getElementById('adminSettingsOverlay').classList.remove('open');
   document.getElementById('adminBody').replaceChildren();
   stopServerStatsPolling();
@@ -3571,50 +3604,35 @@ function loadAccountTab() {
   }
 }
 
-function _activeSettingsToastEl() {
-  // Settings/admin-settings/daily-summary all reuse this toast widget; pick
-  // whichever overlay is currently open, falling back to the user settings one.
-  return document.querySelector('.ai-overlay.open .settings-toast') || document.getElementById('settingsStatus');
+function hidePanelStatus(el) {
+  if (!el) return;
+  clearTimeout(el._t);
+  el.classList.remove('show', 'ok', 'warn', 'err', 'error');
+  el.textContent = '';
+}
+
+function showPanelStatus(el, msg, type) {
+  if (!el) return;
+  hidePanelStatus(el);
+  const kind = type === 'error' ? 'err' : (type || 'ok');
+  el.classList.add('show', kind);
+  el.innerHTML = `<span>${renderUiStatus(msg)}</span><button type="button" class="settings-toast-close" aria-label="关闭提示" title="关闭"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-x"></use></svg></button>`;
+  el.querySelector('button').onclick = () => hidePanelStatus(el);
+  // A delayed close must target the original panel even if another one has opened.
+  el._t = setTimeout(() => hidePanelStatus(el), kind === 'err' ? 5200 : (kind === 'warn' ? 4200 : 2600));
 }
 
 function showSettingsStatus(msg, type) {
-  const el = _activeSettingsToastEl();
-  if (!el) return;
-  clearTimeout(settingsToastTimer);
-  const kind = type === 'error' ? 'err' : (type || 'ok');
-  el.className = 'settings-toast show ' + kind;
-  el.innerHTML = `<span>${renderUiStatus(msg)}</span><button class="settings-toast-close" onclick="hideSettingsStatus()" title="关闭"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-x"></use></svg></button>`;
-  const delay = kind === 'err' || kind === 'error' ? 5200 : (kind === 'warn' ? 4200 : 2600);
-  settingsToastTimer = setTimeout(hideSettingsStatus, delay);
-}
-
-function hideSettingsStatus() {
-  const el = _activeSettingsToastEl();
-  if (!el) return;
-  clearTimeout(settingsToastTimer);
-  el.className = 'settings-toast';
-  el.textContent = '';
+  const el = document.querySelector('.ai-overlay.open .settings-toast') || document.getElementById('settingsStatus');
+  showPanelStatus(el, msg, type);
 }
 
 function showSourceArticlesStatus(msg, type) {
-  const el = document.getElementById('sourceArticlesStatus');
-  if (!el) return;
-  clearTimeout(sourceArticlesToastTimer);
-  const kind = type === 'error' ? 'err' : (type || 'ok');
-  el.className = 'source-articles-toast show ' + kind;
-  el.innerHTML = `<span>${renderUiStatus(msg)}</span><button class="settings-toast-close" onclick="hideSourceArticlesStatus()" title="关闭"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-x"></use></svg></button>`;
-  sourceArticlesToastTimer = setTimeout(
-    hideSourceArticlesStatus,
-    kind === 'err' ? 5200 : (kind === 'warn' ? 4200 : 2600),
-  );
+  showPanelStatus(document.getElementById('sourceArticlesStatus'), msg, type);
 }
 
 function hideSourceArticlesStatus() {
-  const el = document.getElementById('sourceArticlesStatus');
-  if (!el) return;
-  clearTimeout(sourceArticlesToastTimer);
-  el.className = 'source-articles-toast';
-  el.textContent = '';
+  hidePanelStatus(document.getElementById('sourceArticlesStatus'));
 }
 
 // ─── Source Manager ─────────────────────────────────────

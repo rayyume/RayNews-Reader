@@ -773,3 +773,76 @@ def test_home_title_wrapping_and_reader_typography(title_page):
         page.set_viewport_size({"width": width, "height": 680})
         assert body.evaluate("""e => [e, ...e.querySelectorAll('p, pre, td, figure')].every(
             node => node.scrollWidth <= node.clientWidth + 1)""")
+
+
+@pytest.mark.parametrize("theme,width", [("light", 320), ("dark", 390), ("light", 1024)])
+def test_notification_surfaces_and_positions(title_page, theme, width):
+    page, control, _ = title_page
+    control["enabled"] = False
+    page.set_viewport_size({"width": width, "height": 812})
+    page.emulate_media(reduced_motion="reduce")
+    page.goto("http://raynews.test/")
+    expect(page.locator("#list .item").first).to_be_visible()
+    page.evaluate("""theme => {
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.setProperty('--safe-top', '48px');
+        document.documentElement.classList.add('ios-standalone');
+        const prompt = document.getElementById('newArticlesPrompt');
+        prompt.textContent = '有 12 篇新文章，点击查看';
+        prompt.classList.add('show');
+    }""", theme)
+
+    def check_surface(selector):
+        notice = page.locator(selector)
+        expect(notice).to_be_visible()
+        # Canvas resolves both rgb() and color-mix() results to an alpha byte.
+        assert notice.evaluate("""el => {
+            const ctx = document.createElement('canvas').getContext('2d');
+            ctx.fillStyle = getComputedStyle(el).backgroundColor;
+            ctx.fillRect(0, 0, 1, 1);
+            return ctx.getImageData(0, 0, 1, 1).data[3] === 255 && el.scrollWidth <= el.clientWidth + 1;
+        }""")
+        box = notice.bounding_box()
+        assert abs(box["x"] + box["width"] / 2 - width / 2) < 1
+        return box
+
+    prompt = page.locator("#newArticlesPrompt")
+    top = check_surface("#newArticlesPrompt")["y"]
+    bar = page.locator("#topCatBar").bounding_box()
+    assert bar["y"] + bar["height"] < top < bar["y"] + bar["height"] + 24
+    page.evaluate("showUpdateBanner()")
+    expect(prompt).to_be_hidden()
+    assert check_surface("#updateBanner")["y"] == top
+    page.evaluate("dismissUpdateBanner()")
+    expect(prompt).to_be_visible()
+    page.evaluate("document.getElementById('userMenu').classList.add('open')")
+    expect(prompt).to_be_hidden()
+    page.evaluate("""() => {
+        document.getElementById('userMenu').classList.remove('open');
+        showToast('已显示缓存内容，可点击刷新查看更新');
+    }""")
+    toast = check_surface("#toast")
+    assert toast["x"] + toast["width"] < page.locator("#scrollTopBtn").bounding_box()["x"]
+    page.evaluate("""() => {
+        document.body.classList.add('tts-active');
+        document.getElementById('ttsDisc').hidden = false;
+    }""")
+    toast = check_surface("#toast")
+    assert toast["x"] + toast["width"] < page.locator("#ttsDisc").bounding_box()["x"]
+    page.evaluate("document.getElementById('toast').classList.remove('show')")
+    for overlay, status, show in [
+        ("aiOverlay", "settingsStatus", "showSettingsStatus('设置已保存')"),
+        ("adminSettingsOverlay", "adminSettingsStatus", "showSettingsStatus('已生成 3 个邀请码')"),
+        ("sourceArticlesOverlay", "sourceArticlesStatus", "showSourceArticlesStatus('加载失败，请重试','err')"),
+    ]:
+        page.evaluate("id => document.getElementById(id).classList.add('open')", overlay)
+        page.evaluate(show)
+        box = check_surface("#" + status)
+        panel = page.locator(f"#{overlay} :is(.ai-panel,.fav-panel)").bounding_box()
+        assert 15 <= panel["y"] + panel["height"] - box["y"] - box["height"] <= 18
+        page.evaluate("showToast('已是最新')")
+        concurrent = check_surface("#toast")
+        assert concurrent["y"] + concurrent["height"] < box["y"]
+        page.locator("#" + status + " button").click()
+        expect(page.locator("#" + status)).to_be_hidden()
+        page.evaluate("id => document.getElementById(id).classList.remove('open')", overlay)
