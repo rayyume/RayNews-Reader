@@ -846,3 +846,101 @@ def test_notification_surfaces_and_positions(title_page, theme, width):
         page.locator("#" + status + " button").click()
         expect(page.locator("#" + status)).to_be_hidden()
         page.evaluate("id => document.getElementById(id).classList.remove('open')", overlay)
+
+
+def test_translated_search_online_offline_and_access_changes(title_page):
+    page, control, release = title_page
+    control["titles"].update({1: "吉利准备建造另一个工厂", 91: "吉利新车发布"})
+    page.goto("http://raynews.test/")
+    expect(page.locator('#list .item[data-id="1"] .item-title')).to_have_text(control["titles"][1])
+    page.evaluate("""() => {
+        news[0].title = 'Geely plans to build another factory';
+        openSearch();
+    }""")
+    assert page.evaluate("searchArticles('吉利').map(item => item.id)") == [1]
+    assert page.evaluate("searchArticles('GEELY').map(item => item.id)") == [1]
+    queries = []
+
+    def search(route):
+        assert route.request.headers.get("authorization") == "Bearer mock"
+        query = parse_qs(urlsplit(route.request.url).query)["q"][0]
+        queries.append(query)
+        route.fulfill(json={"items": [
+            {"id": 91, "title": "Geely launches a car", "timestamp": 1792065601},
+            {"id": 1, "title": "Geely plans to build another factory", "timestamp": 1792065599},
+        ], "total": 2, "page": 1})
+
+    page.route("**/ai/search?*", search)
+    field = page.locator("#articleSearchInput")
+    results = page.locator("#searchResults .item-title")
+    field.fill("吉利")
+    expect(page.locator("#searchStatus")).to_contain_text("已显示 2 / 2 条")
+    for _ in range(100):
+        if control["pending"]:
+            break
+        page.wait_for_timeout(20)
+    assert control["pending"]
+    release()
+    expect(results).to_have_text([control["titles"][91], control["titles"][1]])
+    assert queries == ["吉利"]
+    page.context.set_offline(True)
+    field.fill("工厂")
+    expect(page.locator("#searchStatus")).to_contain_text("缓存结果")
+    expect(results).to_have_text([control["titles"][1]])
+    field.fill("吉利")
+    expect(page.locator("#searchStatus")).to_contain_text("缓存结果")
+    expect(results).to_have_text([control["titles"][91], control["titles"][1]])
+    assert queries == ["吉利"]
+    page.context.set_offline(False)
+    expect(page.locator("#searchStatus")).to_have_text("已显示 2 / 2 条与「吉利」相关的新闻")
+    control["enabled"] = False
+    page.route("**/api/news?*q=*", lambda r: r.fulfill(json={"items": [], "total": 0}))
+    page.evaluate("synchronizeAIAccessState({...userAutoSettings, view_title_translation:false})")
+    expect(page.locator("#searchResults")).to_contain_text("未找到相关文章")
+    assert page.evaluate("aiSearchPages.size") == 0
+    assert page.evaluate("searchArticles('吉利').length") == 0
+    page.evaluate("logout()")
+    expect(field).to_have_value("")
+
+
+def test_full_search_mode_and_offline_ranking(title_page):
+    page, control, _ = title_page
+    control["titles"][1] = "吉利扩建工厂"
+    page.set_viewport_size({"width": 320, "height": 700})
+    page.goto("http://raynews.test/")
+    expect(page.locator('#list .item[data-id="1"] .item-title')).to_have_text(control["titles"][1])
+    page.evaluate("""() => {
+        news[1].title = '吉利汽车';
+        news[1].timestamp += 100;
+        articleBodyCache[3] = {body_html: '<p>吉利集团</p>'};
+        openSearch();
+    }""")
+    mode = page.get_by_label("搜索范围")
+    expect(mode).to_have_value("smart")
+    searches = []
+
+    def search(route):
+        params = parse_qs(urlsplit(route.request.url).query)
+        assert params["q"] == ["吉利"]
+        full = params.get("mode") == ["full"]
+        searches.append(full)
+        ids = [1, 2, 3] if full else [1, 2]
+        route.fulfill(json={"items": [{"id": i, "title": f"Story {i}", "search_rank": i * 2,
+                                      "timestamp": i} for i in ids], "total": len(ids)})
+
+    page.route("**/ai/search?*", search)
+    page.locator("#articleSearchInput").fill("吉利")
+    expect(page.locator("#searchStatus")).to_contain_text("已显示 2 / 2")
+    mode.select_option("full")
+    expect(page.locator("#searchStatus")).to_contain_text("已显示 3 / 3")
+    assert searches == [False, True]
+    assert page.locator(".search-header-inner").evaluate("e=>e.scrollWidth<=e.clientWidth")
+    assert page.evaluate("searchArticles('吉利').map(item=>item.id)") == [1, 2, 3]
+    page.context.set_offline(True)
+    mode.select_option("smart")
+    expect(page.locator("#searchStatus")).to_contain_text("缓存结果 · 已显示 2 条")
+    assert page.evaluate("searchItems.map(item=>item.id)") == [1, 2]
+    mode.select_option("full")
+    expect(page.locator("#searchStatus")).to_contain_text("缓存结果 · 已显示 3 条")
+    assert page.evaluate("searchItems.map(item=>item.id)") == [1, 2, 3]
+    assert searches == [False, True]

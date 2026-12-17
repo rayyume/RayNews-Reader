@@ -150,3 +150,109 @@ def test_api_news_filters_by_date_for_lightweight_daily_count(tmp_path):
     result = _api_news({"date": ["2026-06-07"], "page": ["1"], "size": ["1"]})
     assert result["total"] == 2
     assert len(result["items"]) == 1
+
+
+def test_authorized_search_respects_each_visible_field_and_paginates(tmp_path, monkeypatch):
+    import ai_access
+    import models
+    import web_server
+
+    db_path = _setup_news_db(tmp_path)
+    models.close_db()
+    monkeypatch.setattr(models, "DB_FILE", tmp_path / "accounts.db")
+    monkeypatch.setattr(web_server, "NEWS_DB", str(db_path))
+    user_id = models.create_user("reader@example.test", "pw", "reader")["id"]
+    headers = {"Authorization": "Bearer " + web_server.create_token(user_id, "user")}
+    client = web_server.app.test_client()
+    assert web_server._init_ai_results_table()
+    with sqlite3.connect(db_path) as db:
+        db.execute("UPDATE articles SET title='Geely plans to build another factory' WHERE id=1")
+        db.execute("UPDATE articles SET title='吉利汽车', timestamp=300 WHERE id=2")
+        db.execute("""INSERT INTO ai_results(article_id, title_translation, title_summary,
+                   translated_title_summary, summary, translation)
+                   VALUES (1, '吉利准备建造另一个工厂', 'Expansion', '再建新厂',
+                           '吉利新厂预计创造就业机会', '{"html":"译文正文"}')""")
+        db.execute("INSERT INTO ai_results(article_id,title_translation) VALUES(2,'吉利汽车')")
+
+    def search(query, **params):
+        resp = client.get("/ai/search", query_string={"q": query, **params}, headers=headers)
+        assert resp.status_code == 200, resp.data
+        assert resp.headers["Cache-Control"] == "private, no-store"
+        return resp.get_json()
+
+    def enable(**prefs):
+        assert client.put("/settings", headers=headers, json=prefs).status_code == 200
+
+    try:
+        assert client.get("/ai/search?q=Geely").status_code == 401
+        assert client.get("/ai/search?size=201&q=Geely", headers=headers).status_code == 400
+        assert search("GEELY")["total"] == 1
+        assert search("工厂", view_title_translation=1)["total"] == 0
+        ai_access.set_permissions(user_id, dict(translation=True, title_shortening=True, summary=True))
+        assert search("工厂")["total"] == 0
+        enable(view_title_translation=True)
+        assert search("工厂")["total"] == 1
+        assert search("再建")["total"] == search("就业")["total"] == 0
+        enable(view_title_shortening=True, view_summary=True)
+        for word in ("geely", "工厂", "expansion", "再建", "就业"):
+            result = search(word)
+            assert [item["id"] for item in result["items"]] == [1]
+            assert "就业" not in str(result["items"]) and "新厂" not in str(result["items"])
+        assert search("译文正文")["total"] == 0
+        assert search("译文正文", mode="full")["total"] == 0
+        enable(view_translation=True)
+        assert search("译文正文", mode="full")["total"] == 1
+        assert search("译文正文")["total"] == 0
+        assert search("吉利", size=1)["total"] == 2
+        assert [search("吉利", size=1, page=i)["items"][0]["id"] for i in (1, 2)] == [2, 1]
+        assert search("吉利", size=1, page=3)["total"] == 2
+        assert _api_news({"q": ["吉利"]})["total"] == 1
+        assert _api_news({"q": ["就业"]})["total"] == 0
+        ai_access.set_permissions(user_id, {"translation": False})
+        assert search("工厂")["total"] == search("再建")["total"] == 0
+        assert search("Expansion")["total"] == 1
+        enable(view_summary=False)
+        assert search("就业")["total"] == 0
+    finally:
+        models.close_db()
+
+
+def test_ranked_pages_short_circuit_and_only_search_visible_text(tmp_path):
+    from news_search import read_article_page
+
+    db_path = _setup_news_db(tmp_path)
+    _api_news({})
+    with sqlite3.connect(db_path) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("""CREATE TABLE ai_results(article_id INTEGER PRIMARY KEY, title_translation TEXT,
+                      title_summary TEXT, translated_title_summary TEXT, summary TEXT, translation TEXT)""")
+        db.executemany("INSERT INTO articles(id, timestamp) VALUES (?, ?)", [(i, i) for i in range(4, 12)])
+        db.executemany("INSERT INTO ai_results(article_id) VALUES (?)", [(i,) for i in range(1, 12)])
+        for rank, field in enumerate(("translated_title_summary", "title_translation", "title_summary"), 1):
+            db.execute(f"UPDATE ai_results SET {field}='吉利' WHERE article_id=?", (rank,))
+        db.execute("UPDATE articles SET title='吉利' WHERE id=4")
+        db.execute("UPDATE ai_results SET summary='吉利' WHERE article_id IN (1,5)")
+        db.execute("UPDATE articles SET summary='吉利' WHERE id=6")
+        db.execute("UPDATE articles SET origin_source='吉利' WHERE id=7")
+        db.execute("UPDATE articles SET body_html='<p>吉<strong>利</strong></p>' WHERE id=8")
+        db.execute("UPDATE ai_results SET translation=? WHERE article_id=9",
+                   (json.dumps({"html": "<p>吉&#21033;</p>"}),))
+        db.execute("UPDATE ai_results SET translation='<p>吉利</p>' WHERE article_id=10")
+        db.execute("""UPDATE articles SET body_html='<p><a href="吉利">链接</a></p><script>吉利</script>'
+                      WHERE id=11""")
+        db.execute("UPDATE ai_results SET translation=? WHERE article_id=11",
+                   (json.dumps({"title": "吉利", "html": "<p>汽车</p>"}),))
+        db.execute("UPDATE articles SET timestamp=id")
+        access = dict(view_title_translation=True, view_title_shortening=True,
+                      view_summary=True, view_translation=True)
+        smart, total = read_article_page(db, "吉利", 1, 30, access=access)
+        assert total == 7
+        assert [item["id"] for item in smart] == list(range(1, 8))
+        pages = [read_article_page(db, "吉利", page, 3, access=access, full=True) for page in range(1, 5)]
+        assert all(total == 10 for _, total in pages)
+        hits = [item for rows, _ in pages for item in rows]
+        assert [item["id"] for item in hits] == [1, 2, 3, 4, 5, 6, 7, 10, 9, 8]
+        assert all("body_html" not in item and "translation" not in item for item in hits)
+        access["view_translation"] = False
+        assert read_article_page(db, "吉利", 1, 30, access=access, full=True)[1] == 8
+    assert _api_news({"q": ["吉利"], "mode": ["full"]})["total"] == 3

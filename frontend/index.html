@@ -212,6 +212,7 @@ a:hover{text-decoration:underline}
 .search-status{font-size:12px;color:var(--text-3);margin:0 0 10px;min-height:18px}
 .search-results{display:flex;flex-direction:column;gap:1px;background:var(--border);border-radius:var(--radius);overflow:hidden}
 .search-results:empty{background:transparent}
+.search-match{white-space:nowrap;color:var(--accent)}
 .search-empty{text-align:center;padding:56px 20px;color:var(--text-3);font-size:14px}
 .search-empty-icon{font-size:32px;margin-bottom:10px}
 
@@ -1020,6 +1021,24 @@ body::before,.app::before{content:'';position:fixed;inset:0;pointer-events:none;
   border-radius:999px;border:1px solid transparent;background:var(--lens);box-shadow:var(--lens-edge);min-height:36px
 }
 .search-close{padding-inline:12px;min-height:42px}
+.search-scope{position:relative;flex:none;color:var(--text-2)}
+.search-scope select{
+  appearance:none;-webkit-appearance:none;font:inherit;font-size:13px;font-weight:600;color:inherit;
+  background:var(--lens);box-shadow:var(--lens-edge);border:0;border-radius:999px;
+  padding:0 26px 0 12px;height:42px;cursor:pointer
+}
+.search-scope select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.search-scope select option{color:var(--text);background:var(--bg-card)}
+.search-scope::after{
+  content:"";position:absolute;right:12px;top:16px;width:6px;height:6px;
+  border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);pointer-events:none
+}
+.search-scope:has(option[value="full"]:checked){color:var(--accent)}
+@media(max-width:359px){
+  .search-header-inner{gap:5px}
+  .search-box{gap:4px;padding-left:9px}
+  .search-close{padding-inline:9px}
+}
 .page-btn:disabled,.page-btn[aria-disabled="true"]{box-shadow:none}
 .locked-overlay-btn{background:var(--primary)}
 .skeleton-item{background:var(--well)}
@@ -1111,7 +1130,7 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
 @media(prefers-reduced-transparency:reduce){
   body::before,.app::before,.header,.ios-standalone .header{background-image:none}
   .ai-overlay.open,.auth-modal.open .auth-backdrop,.fav-overlay.open,.share-dialog::backdrop,.tts-overlay:not([hidden]){-webkit-backdrop-filter:none;backdrop-filter:none}
-  .article-toolbar,.back-btn,.search-back,.search-box,.search-close,.page-btn,.ai-action-btn,.ai-save-btn.secondary,.source-article-toolbar,#dailySummaryTts:not(.active){background:var(--bg-card)}
+  .article-toolbar,.back-btn,.search-back,.search-box,.search-close,.search-scope select,.page-btn,.ai-action-btn,.ai-save-btn.secondary,.source-article-toolbar,#dailySummaryTts:not(.active){background:var(--bg-card)}
   #list,.search-results,.header-right,.topcat-bar,.ios-standalone .topcat-bar,.scroll-top-btn,.sidebar-toggle{background:var(--bg-card);-webkit-backdrop-filter:none;backdrop-filter:none}
   :is(.user-menu.open .user-menu-inner,.sidebar.open,.auth-modal.open .auth-panel,.ai-overlay.open .ai-panel,.fav-overlay.open .fav-panel,.share-dialog[open],.tts-overlay:not([hidden]) .tts-panel){
     background:var(--bg-card);-webkit-backdrop-filter:none;backdrop-filter:none
@@ -1488,9 +1507,15 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
     <div class="search-header-inner">
       <div class="search-box">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-        <input class="search-input" id="articleSearchInput" type="text" placeholder="搜索标题、来源、摘要" autocomplete="off" enterkeyhint="search" oninput="scheduleSearchRender()">
+        <input class="search-input" id="articleSearchInput" type="text" placeholder="搜索新闻" aria-label="搜索新闻" autocomplete="off" enterkeyhint="search" oninput="scheduleSearchRender()">
         <button class="search-clear" id="articleSearchClear" onclick="clearArticleSearch()" title="清空搜索" aria-label="清空搜索"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-x"></use></svg></button>
       </div>
+      <label class="search-scope">
+        <select id="articleSearchMode" aria-label="搜索范围" onchange="changeSearchMode()">
+          <option value="smart">智能搜索</option>
+          <option value="full">全文搜索</option>
+        </select>
+      </label>
       <button class="search-close" onclick="closeSearch()">关闭</button>
     </div>
   </div>
@@ -2257,7 +2282,6 @@ function logout() {
   userAutoSettings = null;
   userStoredAISettings = {};
   favoriteAIItems=[];
-  resetAITitleResults();
   Object.values(articleBodyControllers).forEach(controller => {
     try { controller.abort(); } catch (e) {}
   });
@@ -4854,6 +4878,10 @@ async function synchronizeAIAccessState(nextSettings) {
   const accessChanged=aiAccessKey(previousSettings)!==aiAccessKey(nextSettings);
   if (accessChanged) resetAITitleResults();
   userAutoSettings = nextSettings || {};
+  if (['view_summary', 'view_title_translation', 'view_title_shortening', 'view_translation']
+      .some(key => !!previousSettings[key] !== !!userAutoSettings[key])) {
+    resetReaderSearch({ rerun: true });
+  }
   window.RayNewsTTS?.accessChanged();
   if (aiAccessKey(previousSettings) !== aiAccessKey(userAutoSettings)) {
     aiAccessGeneration++;
@@ -5622,10 +5650,11 @@ function cancelAIResultReads() {
 }
 
 function clearAccountAIViews() {
+  resetAITitleResults();
+  resetReaderSearch();
   clearAIArticleView();
   const favorites = document.getElementById('favBody');
   if (favorites) favorites.textContent = '';
-  if (document.getElementById('searchOverlay')?.classList.contains('open')) renderSearchResults();
   if (document.getElementById('sourceArticlesOverlay')?.classList.contains('open')) renderSourceArticles(sourceArticlesState.items || []);
 }
 
@@ -8541,23 +8570,73 @@ function filteredNews() {
   return news;
 }
 
-function searchTextOfArticle(item) {
-  return [
-    item.title,
-    feedSourceOf(item),
-    item.source,
-    item.feed_source,
-    item.origin_source,
-    item.summary,
-  ].filter(Boolean).join(' ').toLowerCase();
+// Reuse extracted text while the corresponding article/AI object is still cached.
+const cachedSearchText = new WeakMap();
+function cachedBodyMatches(record, term, translated = false) {
+  if (!record) return false;
+  const raw = translated ? record.translation : record.body_html;
+  if (!raw) return false;
+  const cached = cachedSearchText.get(record);
+  if (cached?.raw === raw) return cached.text.includes(term);
+  let html = raw;
+  if (translated && !raw.trimStart().startsWith('<')) {
+    try { html = JSON.parse(raw)?.html; } catch (_) { return false; }
+    if (typeof html !== 'string') return false;
+  }
+  // Inert template fragments do not fetch images or execute embedded markup.
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  template.content.querySelectorAll('script,style,iframe,object,template').forEach(el => el.remove());
+  template.content.querySelectorAll('p,div,br,li,h1,h2,h3,h4,h5,h6,td,th,blockquote,pre,figure,figcaption')
+    .forEach(el => el.after(' '));
+  const text = template.content.textContent.toLowerCase();
+  cachedSearchText.set(record, { raw, text });
+  return text.includes(term);
 }
 
-function searchArticles(query) {
-  const q = (query || '').trim().toLowerCase();
-  if (!q) return [];
-  return news
-    .filter(item => searchTextOfArticle(item).includes(q))
-    .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+// Same priority as news_search._rank_expression. Unknown fields cannot produce hits.
+function articleSearchRank(item, term, full) {
+  const id = Number(item.id);
+  const ai = authToken && !pendingTitleReads.has(id) && serverTitleResults.get(id);
+  const translated = userAutoSettings?.view_title_translation;
+  const shortened = userAutoSettings?.view_title_shortening;
+  const matches = value => typeof value === 'string' && value.toLowerCase().includes(term);
+  if (translated && shortened && matches(ai?.translated_title_summary)) return 1;
+  if (translated && matches(ai?.title_translation)) return 2;
+  if (shortened && matches(ai?.title_summary)) return 3;
+  if (matches(item.title)) return 4;
+  if (userAutoSettings?.view_summary && matches(ai?.summary)) return 5;
+  if (matches(item.summary)) return 6;
+  if ([feedSourceOf(item), item.source, item.feed_source, item.origin_source].some(matches)) return 7;
+  if (full) {
+    if (cachedBodyMatches(articleBodyCache[id], term)) return 8;
+    if (userAutoSettings?.view_translation && ai && cachedBodyMatches(ai, term, true)) return 8;
+  }
+  return Infinity;
+}
+
+function searchArticles(query, { cached = false } = {}) {
+  const term = (query || '').trim().toLowerCase();
+  if (!term) return [];
+  const full = fullSearchSelected();
+  const matches = new Map();
+  const add = (item, rank) => {
+    const previous = matches.get(item.id);
+    if (Number.isFinite(rank) && (!previous || rank <= previous.rank)) matches.set(item.id, {item, rank});
+  };
+  if (cached) {
+    const key = searchPageKey(query);
+    for (const [storedKey, items] of aiSearchPages) {
+      for (const item of items) {
+        // A match on an unloaded summary/body is valid only for this exact query and mode.
+        const rank = key === storedKey ? item.search_rank : null;
+        add(item, rank ?? articleSearchRank(item, term, full));
+      }
+    }
+  }
+  for (const item of news) add(item, articleSearchRank(item, term, full));
+  return [...matches.values()].sort((a,b) => a.rank - b.rank ||
+    b.item.timestamp - a.item.timestamp || b.item.id - a.item.id).map(({item, rank}) => ({ ...item, search_rank: rank }));
 }
 
 function _setDisplayedTitle(articleId, text) {
@@ -8703,6 +8782,7 @@ async function pollTranslationUpdates() {
 
 function articleItemHtml(n) {
   const text = displayTitle(n);
+  const match = n.search_rank && ({5:'AI 摘要匹配', 6:'摘要匹配', 7:'来源匹配', 8:'正文匹配'})[n.search_rank];
   return `
     <div class="item" data-id="${n.id}" onclick="openArticle(${n.id})">
       ${n.thumb ? `<div class="item-thumb"><img src="${proxyImgSrc(n.thumb)}" alt="" loading="lazy" decoding="async"></div>` : ''}
@@ -8711,6 +8791,7 @@ function articleItemHtml(n) {
         <div class="item-meta"${hasAIContent(n.id) ? ' data-ai-content' : ''}>
           <span class="badge" data-role="source" style="${badgeStyle(displaySourceForArticle(feedSourceOf(n)))}" title="${esc(articleSourceLabel(n))}">${esc(articleSourceLabel(n))}</span>
           <span data-role="time">${formatTime(n.date, n.time)}</span>
+          ${match ? `<span class="search-match">${esc(match)}</span>` : ''}
           ${n.has_full_content ? '<span class="full-tag">全文</span>' : ''}
         </div>
       </div>
@@ -8739,6 +8820,19 @@ function openSearch() {
   }, 80);
 }
 
+function fullSearchSelected() {
+  return document.getElementById('articleSearchMode')?.value === 'full';
+}
+
+function searchPageKey(query) {
+  return (fullSearchSelected() ? 'full:' : 'smart:') + query.toLowerCase();
+}
+
+function changeSearchMode() {
+  document.getElementById('searchBody').scrollTop = 0;
+  scheduleSearchRender();
+}
+
 function closeSearch() {
   const overlay = document.getElementById('searchOverlay');
   const input = document.getElementById('articleSearchInput');
@@ -8751,6 +8845,14 @@ function closeSearch() {
   overlay.classList.remove('open');
   overlay.setAttribute('aria-hidden', 'true');
   unlockBodyScroll();
+}
+
+function resetReaderSearch({ rerun = false } = {}) {
+  if (!rerun) document.getElementById('articleSearchMode').value = 'smart';
+  const input = document.getElementById('articleSearchInput');
+  if (!input || (!input.value && !searchQuery && !searchItems.length && !searchRequestController)) return;
+  if (!rerun || !document.getElementById('searchOverlay').classList.contains('open')) input.value = '';
+  scheduleSearchRender();
 }
 
 function clearArticleSearch() {
@@ -8793,11 +8895,16 @@ function scheduleSearchRender() {
   searchResultsCached = false;
   renderSearchResults();
   if (!query) return;
-  searchDebounceTimer = setTimeout(() => fetchServerSearchResults(query, 1), 260);
+  searchDebounceTimer = setTimeout(() => fetchServerSearchResults(query, 1), fullSearchSelected() ? 450 : 260);
+}
+
+function canSearchAI() {
+  return !!(authToken && (userAutoSettings?.view_title_translation ||
+    userAutoSettings?.view_title_shortening || userAutoSettings?.view_summary));
 }
 
 function renderSearchResults() {
-  if (authToken && (userAutoSettings?.view_title_translation || userAutoSettings?.view_title_shortening)) queueMicrotask(()=>loadVisibleAITitles().catch(()=>{}));
+  if (canSearchAI()) queueMicrotask(()=>loadVisibleAITitles().catch(()=>{}));
   const input = document.getElementById('articleSearchInput');
   const status = document.getElementById('searchStatus');
   const resultsEl = document.getElementById('searchResults');
@@ -8807,8 +8914,11 @@ function renderSearchResults() {
 
   if (!query) {
     status.textContent = '搜索全部历史文章';
+    const hint = fullSearchSelected()
+      ? (userAutoSettings?.view_translation ? '同时搜索原文和已有译文，标题优先' : '同时搜索原文正文，标题优先')
+      : '优先匹配标题，其次是摘要和来源';
     resultsEl.className = '';
-    resultsEl.innerHTML = '<div class="search-empty"><div class="search-empty-icon"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-search"></use></svg></div><p>输入关键词搜索标题、来源或摘要</p></div>';
+    resultsEl.innerHTML = '<div class="search-empty"><div class="search-empty-icon"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-search"></use></svg></div><p>' + hint + '</p></div>';
     return;
   }
 
@@ -8906,6 +9016,16 @@ function retryServerSearch() {
   fetchServerSearchResults(query, 1);
 }
 
+function renderCachedAISearch(query) {
+  searchItems = searchArticles(query, { cached: true });
+  searchQuery = query;
+  searchPage = 1;
+  searchTotal = searchItems.length;
+  searchResultsReady = true;
+  searchResultsCached = true;
+  renderServerSearchItems();
+}
+
 async function fetchServerSearchResults(query, page = 1, { append = false } = {}) {
   const currentInput = document.getElementById('articleSearchInput');
   const status = document.getElementById('searchStatus');
@@ -8913,25 +9033,51 @@ async function fetchServerSearchResults(query, page = 1, { append = false } = {}
   const controller = new AbortController();
   if (searchRequestController) searchRequestController.abort();
   searchRequestController = controller;
-  const timeoutTimer = setTimeout(() => controller.abort(), SEARCH_REQUEST_TIMEOUT_MS);
+  const full = fullSearchSelected();
+  const timeoutTimer = full
+    ? setTimeout(() => controller.abort(), 20000)
+    : setTimeout(() => controller.abort(), SEARCH_REQUEST_TIMEOUT_MS);
   const localMatches = searchArticles(query);
+  const privateSearch = full || canSearchAI();
+  const cacheKey = searchPageKey(query);
   status.textContent = searchResultsCached
     ? '缓存结果 · 正在重新搜索…'
     : append
     ? `正在加载更多结果...`
     : `当前页找到 ${localMatches.length} 条，正在搜索全部文章...`;
   try {
+    if (privateSearch && !append && !navigator.onLine) {
+      renderCachedAISearch(query);
+      return;
+    }
     const params = new URLSearchParams();
     params.set('q', query);
     params.set('page', String(page));
     params.set('size', String(PAGE_SIZE));
-    const resp = await fetch('/api/news?' + params.toString(), { signal: controller.signal, cache: 'no-store' });
+    if (full) params.set('mode', 'full');
+    const endpoint = privateSearch ? '/ai/search?' : '/api/news?';
+    const resp = await fetch(endpoint + params.toString(), {
+      signal: controller.signal, cache: 'no-store',
+      headers: privateSearch ? { Authorization: 'Bearer ' + authToken } : {},
+    });
+    if (privateSearch && [401, 403].includes(resp.status)) {
+      if (requestSeq === searchRequestSeq) {
+        if (full) document.getElementById('articleSearchMode').value = 'smart';
+        await synchronizeAIAccessState({ ...userAutoSettings, ai_active: false });
+        if (requestSeq === searchRequestSeq) scheduleSearchRender();
+      }
+      return;
+    }
     if (!resp.ok) throw new Error('search failed');
     const fromCache = isSwFallbackResponse(resp);
     const data = await resp.json();
     if (data.error) throw new Error(data.error);
     const activeQuery = (currentInput.value || '').trim();
     if (requestSeq !== searchRequestSeq || activeQuery !== query) return;
+    if (privateSearch && data.access && aiAccessKey(data.access) !== aiAccessKey()) {
+      await synchronizeAIAccessState({ ...userAutoSettings, ...normalizeAIAccess(data.access) });
+      if (requestSeq !== searchRequestSeq) return;
+    }
     cancelSearchRetry();
     const items = data.items || [];
     searchQuery = query;
@@ -8942,6 +9088,12 @@ async function fetchServerSearchResults(query, page = 1, { append = false } = {}
     searchItems = append
       ? searchItems.concat(items.filter(item => !searchItems.some(existing => existing.id === item.id)))
       : items;
+    if (privateSearch) {
+      // Bound this per-tab cache to 20 recent queries and three pages per query.
+      aiSearchPages.delete(cacheKey);
+      aiSearchPages.set(cacheKey, searchItems.slice(0, PAGE_SIZE * 3));
+      if (aiSearchPages.size > 20) aiSearchPages.delete(aiSearchPages.keys().next().value);
+    }
     renderServerSearchItems();
   } catch (e) {
     const activeQuery = (currentInput.value || '').trim();
@@ -8954,7 +9106,11 @@ async function fetchServerSearchResults(query, page = 1, { append = false } = {}
         : `当前页找到 ${localMatches.length} 条，正在重试完整搜索（${searchRetryCount}/${SEARCH_MAX_AUTO_RETRIES}）...`;
       return;
     }
-    renderSearchRetryExhausted(query, localMatches, { append });
+    if (privateSearch && !append && aiSearchPages.has(cacheKey)) {
+      renderCachedAISearch(query);
+      return;
+    }
+    renderSearchRetryExhausted(query, searchArticles(query), { append });
   } finally {
     clearTimeout(timeoutTimer);
     if (searchRequestController === controller) searchRequestController = null;
@@ -10651,6 +10807,8 @@ function esc(str) {
 // Public metadata contains original titles. Protected variants are fetched
 // separately and selected according to effective permissions and preferences.
 const serverTitleResults = new Map();
+// Protected query membership is account data too. Never put it in the public SW cache.
+const aiSearchPages = new Map();
 const titleResultRevisions = new Map();
 const pendingTitleReads = new Set();
 const titleReadsInFlight = new Map();
@@ -10659,6 +10817,7 @@ let titleReadSequence=0;
 
 function resetAITitleResults() {
   serverTitleResults.clear();
+  aiSearchPages.clear();
   titleResultRevisions.clear();
   pendingTitleReads.clear();
   titleReadSequence++;
@@ -10672,6 +10831,9 @@ function invalidateAITitleResult(id) {
   // Keep the current title while a newer version is read. Access changes use
   // resetAITitleResults() and never retain a previously authorized variant.
   pendingTitleReads.add(id);
+  for (const [key, items] of aiSearchPages) {
+    if (items.some(item => item.id === id)) aiSearchPages.delete(key);
+  }
 }
 
 function storeAITitleResult(id, result) {
