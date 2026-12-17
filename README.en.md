@@ -1,4 +1,6 @@
-# RayNews 📡 🤖
+# RayNews Reader
+
+A lightweight self-hosted news reader built on Telegram
 
 <p align="center">
   <a href="README.md">🇨🇳 中文</a> | <b>🇺🇸 English</b>
@@ -13,12 +15,12 @@ A self-hosted news reader: it pulls news from a public Telegram channel and serv
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/home.png" alt="Home: categories and article list" width="100%"><br><sub>Home · categories and list</sub></td>
-    <td align="center"><img src="docs/screenshots/article.png" alt="Article view: AI summary and body" width="100%"><br><sub>Article · summary and body</sub></td>
+    <td align="center"><img src="docs/screenshots/home.webp" alt="Home: categories and article list" width="100%"><br><sub>Home · categories and list</sub></td>
+    <td align="center"><img src="docs/screenshots/article.webp" alt="Article view: AI summary and body" width="100%"><br><sub>Article · summary and body</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/tts.png" alt="Text-to-speech player" width="100%"><br><sub>Text-to-speech · plays while generating</sub></td>
-    <td align="center"><img src="docs/screenshots/share.png" alt="Share image: poster with summary and QR code" width="100%"><br><sub>Share image · poster generation</sub></td>
+    <td align="center"><img src="docs/screenshots/tts.webp" alt="Text-to-speech player" width="100%"><br><sub>Text-to-speech · plays while generating</sub></td>
+    <td align="center"><img src="docs/screenshots/share.webp" alt="Share image: poster with summary and QR code" width="100%"><br><sub>Share image · poster generation</sub></td>
   </tr>
 </table>
 

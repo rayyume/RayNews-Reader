@@ -1,4 +1,6 @@
-# RayNews 📡 🤖
+# RayNews Reader
+
+一个基于 TG 的轻量自托管新闻阅读器
 
 <p align="center">
   <b>🇨🇳 中文</b> | <a href="README.en.md">🇺🇸 English</a>
@@ -13,12 +15,12 @@
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/home.png" alt="首页：分类与文章列表" width="100%"><br><sub>首页 · 分类与列表</sub></td>
-    <td align="center"><img src="docs/screenshots/article.png" alt="文章详情页：AI 摘要与正文" width="100%"><br><sub>文章详情 · 摘要与正文</sub></td>
+    <td align="center"><img src="docs/screenshots/home.webp" alt="首页：分类与文章列表" width="100%"><br><sub>首页 · 分类与列表</sub></td>
+    <td align="center"><img src="docs/screenshots/article.webp" alt="文章详情页：AI 摘要与正文" width="100%"><br><sub>文章详情 · 摘要与正文</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/tts.png" alt="语音朗读播放器" width="100%"><br><sub>语音朗读 · 边生成边播放</sub></td>
-    <td align="center"><img src="docs/screenshots/share.png" alt="分享图片：带摘要与二维码的海报" width="100%"><br><sub>分享图片 · 海报生成</sub></td>
+    <td align="center"><img src="docs/screenshots/tts.webp" alt="语音朗读播放器" width="100%"><br><sub>语音朗读 · 边生成边播放</sub></td>
+    <td align="center"><img src="docs/screenshots/share.webp" alt="分享图片：带摘要与二维码的海报" width="100%"><br><sub>分享图片 · 海报生成</sub></td>
   </tr>
 </table>
 
