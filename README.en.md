@@ -1,12 +1,10 @@
 # RayNews Reader
 
-A lightweight self-hosted news reader built on Telegram
+A lightweight self-hosted AI news reader built on Telegram
 
-<p align="center">
-  <a href="README.md">🇨🇳 中文</a> | <b>🇺🇸 English</b>
-</p>
+[🇨🇳 中文](https://github.com/rayyume/RayNews-Reader/blob/main/README.md) | 🇺🇸 English
 
-A self-hosted news reader: it pulls news from a public Telegram channel and serves it as a responsive web app and PWA, with optional AI summaries, translation, daily digests and text-to-speech.
+An AI-powered self-hosted news reader: it pulls news from a public Telegram channel and serves it as a responsive web app and PWA, with an optional AI API for summaries, translation, daily digests and text-to-speech.
 
 > **⚠️ Prerequisite: RayNews only reads a public Telegram channel — it does not push RSS content into one.**
 > First set up a public channel, then use [RSS-to-Telegram-Bot](https://github.com/Rongronggg9/RSS-to-Telegram-Bot), another bot, or manual posts to turn your news sources into channel messages. RayNews reads from that channel.

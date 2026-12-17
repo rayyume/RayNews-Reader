@@ -1,12 +1,10 @@
 # RayNews Reader
 
-一个基于 TG 的轻量自托管新闻阅读器
+一个基于 TG 的轻量自托管新闻AI阅读器
 
-<p align="center">
-  <b>🇨🇳 中文</b> | <a href="README.en.md">🇺🇸 English</a>
-</p>
+🇨🇳 中文 | [🇺🇸 English](https://github.com/rayyume/RayNews-Reader/blob/main/README.en.md)
 
-自托管的新闻聚合阅读器：从 Telegram 公开频道抓取新闻，用浏览器或手机 PWA 阅读，并可选接入 AI 摘要、翻译、每日总结和语音朗读。
+自托管的新闻聚合AI阅读器：从 Telegram 公开频道抓取新闻，用浏览器或手机 PWA 阅读。可选接入AI API，支持AI摘要、AI翻译、AI每日总结和TTS语音朗读。
 
 > **⚠️ 前置条件：RayNews 只读取 Telegram 公开频道，不负责把 RSS 内容推送进频道。**
 > 先准备一个公开频道，并用 [RSS-to-Telegram-Bot](https://github.com/Rongronggg9/RSS-to-Telegram-Bot) 或其他机器人、或手工发消息，把你的新闻源转成频道消息，RayNews 再从该频道抓取。
