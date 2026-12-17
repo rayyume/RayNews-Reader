@@ -2,7 +2,9 @@
 
 A lightweight self-hosted AI news reader built on Telegram
 
-[🇨🇳 中文](https://github.com/rayyume/RayNews-Reader/blob/main/README.md) | 🇺🇸 English
+<p align="center">
+  <a href="README.md">🇨🇳 中文</a> | <b>🇺🇸 English</b>
+</p>
 
 An AI-powered self-hosted news reader: it pulls news from a public Telegram channel and serves it as a responsive web app and PWA, with an optional AI API for summaries, translation, daily digests and text-to-speech.
 

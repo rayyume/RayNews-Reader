@@ -2,7 +2,9 @@
 
 一个基于 TG 的轻量自托管新闻AI阅读器
 
-🇨🇳 中文 | [🇺🇸 English](https://github.com/rayyume/RayNews-Reader/blob/main/README.en.md)
+<p align="center">
+  <b>🇨🇳 中文</b> | <a href="README.en.md">🇺🇸 English</a>
+</p>
 
 自托管的新闻聚合AI阅读器：从 Telegram 公开频道抓取新闻，用浏览器或手机 PWA 阅读。可选接入AI API，支持AI摘要、AI翻译、AI每日总结和TTS语音朗读。
 
