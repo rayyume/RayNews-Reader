@@ -74,6 +74,7 @@ from image_cache import (
     enqueue_article_image_prefetch, unpin_article_images,
     cache_mutation_guard, cache_stats, evict_article_images, evict_unreferenced_images, collect_image_urls, open_cache_connection, _url_hash,
 )
+from news_search import read_article_page
 from news_schema import ensure_article_schema, ensure_article_title_columns, source_article_title
 from public_urls import article_permalink, public_site_origin
 from runtime_memory import runtime_memory_snapshot
@@ -5037,6 +5038,26 @@ def _public_ai_result(article_id, access, *, titles_only=False):
             result["translation"] = json.dumps({"html": html}, ensure_ascii=False)
         result["has_translation"] = bool(html.strip())
     return result
+
+
+@app.route("/ai/search", methods=["GET"])
+@require_role("user", "admin")
+def search_visible_news():
+    """Search public metadata and existing AI fields visible to this reader."""
+    query = request.args.get("q", "").strip()
+    page = request.args.get("page", 1, type=int)
+    size = request.args.get("size", 30, type=int)
+    mode = request.args.get("mode", "smart")
+    if mode not in ("smart", "full") or not query or not 1 <= page <= 2**31 or not 1 <= size <= 200:
+        return jsonify({"error": "invalid search parameters"}), 400
+    access = _viewer_ai_access()
+    conn = _get_news_db()
+    if conn is None or not _init_ai_results_table():
+        return jsonify({"error": "search unavailable"}), 503
+    items, total = read_article_page(conn, query, page, size, access=access, full=mode == "full")
+    response = jsonify(items=items, total=total, page=page, size=size, access=access)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @app.route("/ai/results", methods=["GET"])

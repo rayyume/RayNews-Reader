@@ -32,9 +32,8 @@ from image_cache import (
     get_cached_image,
     open_cached_image,
 )
+from news_search import clean_article_metadata, read_article_page, strip_display_attribution
 from news_schema import (
-    SOURCE_TITLE_SQL,
-    source_article_title,
     enable_wal_mode,
     ensure_article_schema,
     ensure_article_title_columns as _ensure_article_title_columns_shared,
@@ -42,7 +41,6 @@ from news_schema import (
 from source_categories import (
     CATEGORY_NAMES, CATEGORY_ORDER, ensure_article_source_columns,
     maintain_source_categories, source_rows, category_definitions, valid_category,
-    UNCATEGORIZED,
     apply_article_source_labels,
 )
 
@@ -1090,27 +1088,6 @@ def api_meta() -> bytes:
             conn.close()
 
 
-_DISPLAY_ATTRIBUTION_RE = re.compile(
-    r"(?is)(?:"
-    r"\s*<p[^>]*>\s*(?:出处\s*[:：]\s*|via\s*)"
-    r"(?:<a\b[^>]*>.*?</a>|[^<\r\n]{1,80})\s*</p>\s*|"
-    r"(?:^|[\r\n])\s*(?:出处\s*[:：]\s*|via\s*)"
-    r"(?:<a\b[^>]*>.*?</a>|[^\r\n]{1,80})\s*"
-    r")$"
-)
-
-
-def _strip_display_attribution(value: str | None) -> str | None:
-    if not value:
-        return value
-    cleaned = value
-    while True:
-        next_value = _DISPLAY_ATTRIBUTION_RE.sub("", cleaned).rstrip()
-        if next_value == cleaned:
-            return cleaned
-        cleaned = next_value
-
-
 def _sanitize_article_html(value: str | None) -> str | None:
     if not value:
         return value
@@ -1142,12 +1119,9 @@ def _sanitize_article_html(value: str | None) -> str | None:
 
 
 def _clean_article_display_fields(item: dict) -> dict:
-    item["title"] = source_article_title(item)
-    for field in ("summary", "body_html"):
-        if field in item:
-            item[field] = _strip_display_attribution(item.get(field))
+    clean_article_metadata(item)
     if "body_html" in item:
-        item["body_html"] = _sanitize_article_html(item.get("body_html"))
+        item["body_html"] = _sanitize_article_html(strip_display_attribution(item.get("body_html")))
     return item
 
 
@@ -1173,76 +1147,12 @@ def api_news_list(params: dict) -> bytes:
     conn = None
     try:
         conn = get_db()
-        source_expr = "COALESCE(NULLIF(articles.group_source, ''), NULLIF(articles.feed_source, ''), articles.source)"
-        clauses = []
-        args = []
-        if query:
-            pattern = f"%{query.lower()}%"
-            clauses.append(
-                f"(lower({SOURCE_TITLE_SQL}) LIKE ? "
-                f"OR lower({source_expr}) LIKE ? "
-                "OR lower(origin_source) LIKE ? "
-                "OR lower(summary) LIKE ?)"
-            )
-            args.extend((pattern, pattern, pattern, pattern))
-        if article_date:
-            clauses.append("date = ?")
-            args.append(article_date)
-        if sources:
-            placeholders = ",".join("?" for _ in sources)
-            clauses.append(f"{source_expr} IN ({placeholders})")
-            args.extend(sources)
-        if category:
-            if not valid_category(conn, category):
-                return json.dumps({"error": "invalid category"}).encode()
-            if category == UNCATEGORIZED:
-                clauses.append(
-                    f"({source_expr} IN "
-                    "(SELECT source FROM source_categories WHERE category = ?) "
-                    "OR NOT EXISTS (SELECT 1 FROM source_categories sc "
-                    f"WHERE sc.source = {source_expr}))"
-                )
-            else:
-                clauses.append(
-                    f"{source_expr} IN "
-                    "(SELECT source FROM source_categories WHERE category = ?)"
-                )
-            args.append(category)
-        where_sql = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-
-        if since:
-            since_ts = int(since)
-            since_where = f"{where_sql}{' AND' if where_sql else ' WHERE'} timestamp >= ?"
-            since_args = (*args, since_ts)
-            rows = conn.execute(
-                "SELECT id, title, original_title, title_source, COALESCE(NULLIF(group_source, ''), NULLIF(feed_source, ''), source) AS source, "
-                "       feed_source, group_source, publisher_domain, origin_source, "
-                "       time, date, timestamp, thumb, has_full_content, telegraph_url, summary "
-                f"FROM articles{since_where} ORDER BY timestamp DESC, id DESC LIMIT ?",
-                (*since_args, size),
-            ).fetchall()
-            total = conn.execute(
-                f"SELECT COUNT(*) FROM articles{since_where}",
-                since_args,
-            ).fetchone()[0]
-        else:
-            offset = (page - 1) * size
-            base_select = (
-                "SELECT id, title, original_title, title_source, COALESCE(NULLIF(group_source, ''), NULLIF(feed_source, ''), source) AS source, "
-                "       feed_source, group_source, publisher_domain, origin_source, "
-                "       time, date, timestamp, thumb, has_full_content, telegraph_url, summary "
-                "FROM articles"
-            )
-            rows = conn.execute(
-                f"{base_select}{where_sql} ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?",
-                (*args, size, offset),
-            ).fetchall()
-            total = conn.execute(
-                f"SELECT COUNT(*) FROM articles{where_sql}",
-                args,
-            ).fetchone()[0]
-
-        items = apply_article_source_labels(conn, [_clean_article_display_fields(dict(r)) for r in rows])
+        if category and not valid_category(conn, category):
+            return json.dumps({"error": "invalid category"}).encode()
+        items, total = read_article_page(
+            conn, query, page, size, since=since, article_date=article_date,
+            sources=sources, category=category,
+        )
         return json.dumps({
             "items": items,
             "total": total,
