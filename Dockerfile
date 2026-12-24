@@ -2,7 +2,7 @@ FROM python:3.12-slim
 
 # Install nginx, process supervision, and timezone data for log timestamps
 ENV TZ=Asia/Shanghai
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nginx supervisor util-linux tzdata && \
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nginx supervisor util-linux tzdata ffmpeg && \
     rm -rf /var/lib/apt/lists/* && \
     rm -f /etc/nginx/sites-enabled/default /etc/nginx/sites-available/default
 

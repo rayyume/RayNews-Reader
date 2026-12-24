@@ -125,6 +125,7 @@ def test_admin_grouped_menus_and_grant_controls():
                 r.fulfill(json={'ok':True});return
             if path=='/auth/me':data={'user':admin}
             elif path=='/settings':data={'access':{'permissions':dict.fromkeys(SERVICES,True),'services':{key:key!='tts' for key in SERVICES},**dict.fromkeys(PREFERENCES,False)}}
+            elif path=='/admin/ai-generation':data={'auto_summary_enabled':True,'auto_title_summary_enabled':False,'auto_translate_title':False,'auto_translate_content':True}
             elif path=='/auth/users':data={'users':[{**admin,'ai_permissions':dict.fromkeys(SERVICES,True)},{'id':2,'role':'user','email':email,'nickname':'测试读者','created_at':'2026-01-01 00:00:00','last_seen_at':'2026-01-03 03:00:00','ai_permissions':dict.fromkeys(SERVICES,False)}],'total':2}
             elif path=='/auth/pending-invitations':data={'invitations':[{'email':email,'code':'INV-1234','id':9}]}
             elif path=='/api/news':data={'items':[],'total':0}
@@ -252,9 +253,23 @@ def test_admin_grouped_menus_and_grant_controls():
         expect(reader).to_be_visible()
         page.set_viewport_size({'width':1280,'height':800})
         page.get_by_role('button',name='AI 服务',exact=True).click()
-        expect(page.locator('#adminTabAi > .settings-tabs button')).to_have_text(['接口配置','摘要','翻译','标题简写','每日总结','语音阅读'])
+        expect(page.locator('#adminTabAi > .settings-tabs button')).to_have_text(['接口配置','摘要与简写','翻译','每日总结','语音阅读','Podcast'])
         page.set_viewport_size({'width':320,'height':640})
         assert page.locator('#adminTabAi > .settings-tabs').evaluate('el=>el.scrollWidth<=el.clientWidth')
+        page.get_by_role('button',name='摘要与简写',exact=True).click()
+        summary = page.get_by_role('checkbox',name='自动生成文章摘要')
+        title = page.get_by_role('checkbox',name='自动简写过长文章标题')
+        expect(summary).to_be_checked()
+        expect(title).not_to_be_checked()
+        summary.uncheck()
+        title.check()
+        with page.expect_response('**/admin/ai-generation'):
+            page.get_by_role('button',name='保存摘要与简写设置').click()
+        assert writes[-1][:2]==('PUT','/admin/ai-generation')
+        assert json.loads(writes[-1][2])=={
+            'auto_summary_enabled':False, 'auto_title_summary_enabled':True,
+            'auto_translate_title':False, 'auto_translate_content':True,
+        }
         page.get_by_role('button',name='语音阅读',exact=True).click()
         expect(page.locator('#adminTabTts')).to_contain_text('启用语音阅读服务')
         expect(page.locator('#ttsPassword')).to_have_attribute('type','password')

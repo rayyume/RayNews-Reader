@@ -1,0 +1,453 @@
+"""Persistent speech segments and decoded MP3 assembly for podcast episodes."""
+
+from __future__ import annotations
+
+from array import array
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+import random
+import subprocess
+import sys
+import tempfile
+import wave
+
+from podcast_preparation import prepare_spoken, speech_chunks
+from podcast_script import ENGLISH_SIGNOFF
+from tts_service import synthesize, worker_count
+
+
+RATE = 24000
+AUDIO_MIME = "audio/mpeg"
+MUSIC_FORMATS = {".mp3": "mp3", ".wav": "wav"}
+MUSIC_LEAD = 2.4
+MUSIC_TAIL = 2.8
+NEWS_STORY_GAP = 1.5
+NEWS_SECTION_GAP = 3.0
+PODCAST_LOUDNESS_LUFS = -16.0
+PODCAST_MAX_TRUE_PEAK_DBTP = -1.0
+_MASTER_LOUDNESS_RANGE = 11
+_SECTION_GAP = .65
+_INTRO_PHRASE_GAP = .8
+_OUTRO_PHRASE_GAP = .65
+_STORY_PHRASE_GAP = .55
+_STORY_PHRASE_LIMIT = 112
+_QUIET_FRAME_SECONDS = .02
+_QUIET_PEAK = 128
+_CUE_LEAD = .9
+_MUSIC_ATTACK = .22
+_MUSIC_RELEASE = .32
+
+
+class AudioError(RuntimeError):
+    pass
+
+
+def fingerprint(value) -> str:
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def _ffmpeg(*args, timeout=120):
+    try:
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-y", *map(str, args)],
+                       check=True, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        raise AudioError("FFmpeg 无法解码或合成节目音频") from None
+
+
+def storage_probe_audio():
+    with tempfile.TemporaryDirectory(prefix="raynews-r2-probe-") as folder:
+        target = Path(folder) / "probe.mp3"
+        _ffmpeg("-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", "0.5",
+                "-c:a", "libmp3lame", "-b:a", "64k", target, timeout=10)
+        return target.read_bytes()
+
+
+def inspect_audio(path, *, decode=False):
+    try:
+        probe = subprocess.run([
+            "ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_name",
+            "-of", "json", str(path),
+        ], check=True, capture_output=True, timeout=20)
+        parsed = json.loads(probe.stdout)
+        length = path.stat().st_size
+        seconds = float(parsed["format"]["duration"])
+        if not 0 < seconds < 7200 or length < 256 or [s["codec_name"] for s in parsed["streams"]] != ["mp3"]:
+            raise ValueError("invalid MP3 metadata")
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
+        raise AudioError("节目 MP3 无法读取或音频为空") from None
+    if decode:
+        _ffmpeg("-i", path, "-map", "0:a:0", "-f", "null", "-")
+    return {"duration": seconds, "size": length, "mime": AUDIO_MIME}
+
+
+def _loudness_stats(source, peak):
+    filters = f"loudnorm=I={PODCAST_LOUDNESS_LUFS}:TP={peak}:LRA={_MASTER_LOUDNESS_RANGE}"
+    try:
+        probe = subprocess.run([
+            "ffmpeg", "-nostdin", "-hide_banner", "-v", "info", "-xerror",
+            "-i", str(source), "-map", "0:a:0", "-af", filters + ":print_format=json", "-f", "null", "-",
+        ], check=True, capture_output=True, timeout=120)
+        match = re.search(rb'\{\s*"input_i"[^}]+\}', probe.stderr)
+        if match:
+            raw = json.loads(match[0])
+            result = {field: float(raw[field]) for field in
+                      ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")}
+            if all(math.isfinite(value) for value in result.values()):
+                return filters, result
+    except (OSError, subprocess.SubprocessError, KeyError, ValueError):
+        pass
+    raise AudioError("无法测量节目响度，音频可能为空")
+
+
+def master_mp3(source, target):
+    """Master a mixed episode or excerpt, then measure the encoded output."""
+    for peak in (-1.5, -2.0):
+        filters, measure = _loudness_stats(source, peak)
+        filters += (
+            f":measured_I={measure['input_i']}:measured_TP={measure['input_tp']}"
+            f":measured_LRA={measure['input_lra']}:measured_thresh={measure['input_thresh']}"
+            f":offset={measure['target_offset']}:linear=true"
+        )
+        _ffmpeg("-i", source, "-map", "0:a:0", "-af", filters,
+                "-ar", RATE, "-ac", 1, "-c:a", "libmp3lame", "-b:a", "64k", target)
+        _, mastered = _loudness_stats(target, peak)
+        if (abs(mastered["input_i"] - PODCAST_LOUDNESS_LUFS) <= 1
+                and mastered["input_tp"] <= PODCAST_MAX_TRUE_PEAK_DBTP):
+            return {"integrated_lufs": mastered["input_i"], "true_peak_dbtp": mastered["input_tp"]}
+    raise AudioError("节目响度或真峰值超出母带验收范围")
+
+
+def _duration(path):
+    with wave.open(str(path), "rb") as audio:
+        if audio.getframerate() != RATE or audio.getnchannels() != 1 or audio.getsampwidth() != 2:
+            raise AudioError("段落音频格式异常")
+        expected = audio.getnframes()
+        if expected < RATE // 10 or len(audio.readframes(expected)) != 2 * expected:
+            raise AudioError("段落音频缺失或不完整")
+        return expected / RATE
+
+
+def _asset(folder, settings, kind):
+    configured = settings["assets"].get(kind)
+    if not configured:
+        return None
+    path = folder / "assets" / configured
+    if not path.is_file():
+        raise AudioError("找不到配置的节目音乐文件")
+    return path
+
+
+def _music_file(path):
+    return path.suffix.lower() in MUSIC_FORMATS and path.is_file() and not path.is_symlink()
+
+
+def choose_background(root):
+    folder = root / "assets" / "background"
+    if not folder.is_dir():
+        return ""
+    tracks = sorted(path.name for path in folder.iterdir() if not path.name.startswith(".") and _music_file(path))
+    return random.choice(tracks) if tracks else ""
+
+
+def _background(root, name):
+    if not name:
+        return None
+    if Path(name).name != name or name in {".", ".."}:
+        raise AudioError("背景音乐文件名无效")
+    path = root / "assets" / "background" / name
+    if not _music_file(path):
+        raise AudioError("找不到此期已选的背景音乐文件")
+    return path
+
+
+def _music_input(path, *, loop=True):
+    source = ("-protocol_whitelist", "file", "-f", MUSIC_FORMATS[path.suffix.lower()], "-i", path)
+    return ("-stream_loop", "-1", *source) if loop else source
+
+
+def _mean_db(inputs, *, seconds=None, speech_only=False):
+    limit = ("-t", str(seconds)) if seconds is not None else ()
+    filters = "aformat=channel_layouts=mono,"
+    if speech_only:
+        filters += "silenceremove=stop_periods=-1:stop_duration=0.16:stop_threshold=-46dB:stop_silence=0.07,"
+    try:
+        probe = subprocess.run([
+            "ffmpeg", "-nostdin", "-hide_banner", "-v", "info", "-xerror",
+            *map(str, inputs), *limit, "-af", filters + "volumedetect", "-f", "null", "-",
+        ], check=True, capture_output=True, timeout=120)
+        mean = re.search(rb"mean_volume:\s+(-?[0-9.]+) dB", probe.stderr)
+        if mean:
+            return float(mean[1])
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    raise AudioError("无法测量音频响度")
+
+
+def _background_mix(inputs, track, elapsed, volume, speech_ranges):
+    voice = _mean_db(inputs, speech_only=True)
+    music = _mean_db(_music_input(track, loop=False), seconds=45)
+    if music < -80:
+        raise AudioError("背景音乐素材近乎静音")
+    gain = max(-40, min(35, voice - music))
+    total = elapsed + MUSIC_LEAD + MUSIC_TAIL
+    speech_volume = volume / 100
+    # A paragraph is one narration region. Its internal breaths leave the
+    # music down, while a real gap has enough time to reach the full bed level.
+    ducks = [
+        f"clip(min((t-{start - _MUSIC_ATTACK:.3f})/{_MUSIC_ATTACK},"
+        f"({end + _MUSIC_RELEASE:.3f}-t)/{_MUSIC_RELEASE}),0,1)"
+        for start, end in speech_ranges
+    ]
+    envelope = f"1-{1 - speech_volume:.3f}*min(1,{' + '.join(ducks) or '0'})"
+    filters = (
+        f"[0:a]adelay={round(MUSIC_LEAD * 1000)},apad=pad_dur={MUSIC_TAIL}[voice];"
+        f"[1:a]aresample={RATE},aformat=channel_layouts=mono,"
+        f"volume={gain:.2f}dB,volume='{envelope}':eval=frame,"
+        f"afade=t=in:d=0.65,afade=t=out:st={total - 1.8:.3f}:d=1.8[bed];"
+        "[voice][bed]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:latency=1"
+    )
+    return (*_music_input(track), "-filter_complex", filters), {
+        "music_source_dbfs": music, "speech_dbfs": voice, "music_gain_db": round(gain, 2),
+        "music_gap_dbfs": round(music + gain, 2),
+        "music_under_speech_dbfs": round(music + gain + 20 * math.log10(speech_volume), 2),
+        "intro_seconds": MUSIC_LEAD, "outro_seconds": MUSIC_TAIL,
+    }
+
+
+def _edge_silence(path, *, at_start, limit):
+    """Measure the quiet edge of a normalized speech clip in 20 ms frames."""
+    with wave.open(str(path), "rb") as audio:
+        rate = audio.getframerate()
+        count = min(audio.getnframes(), round(rate * limit))
+        if not at_start:
+            audio.setpos(audio.getnframes() - count)
+        samples = array("h", audio.readframes(count))
+    if sys.byteorder == "big":
+        samples.byteswap()
+    if not at_start:
+        samples.reverse()
+    frame = round(rate * _QUIET_FRAME_SECONDS)
+    for i in range(0, len(samples), frame):
+        if any(abs(sample) > _QUIET_PEAK for sample in samples[i:i + frame]):
+            return i / rate
+    return len(samples) / rate
+
+
+def _speech_parts(segment):
+    key, spoken = segment["key"], segment["spoken"]
+    if key == "intro":
+        groups = re.split(r"(?<=。)(?=接下来[，,])", spoken, maxsplit=1)
+    elif key == "outro" and spoken.endswith(ENGLISH_SIGNOFF):
+        groups = [spoken.removesuffix(ENGLISH_SIGNOFF), ENGLISH_SIGNOFF]
+    else:
+        groups = [spoken]
+    limit = _STORY_PHRASE_LIMIT if key.startswith("article-") else 340
+    return [part for group in groups for part in speech_chunks(group, maximum=limit)]
+
+
+def _speech_joins(scratch, parts, target):
+    """Insert only the silence missing from a pause between spoken phrases."""
+    joined, measured, added_frames = [], [], 0
+    for before, after in zip(parts, parts[1:]):
+        joined.append(before)
+        quiet = (_edge_silence(before, at_start=False, limit=target)
+                 + _edge_silence(after, at_start=True, limit=target))
+        frames = max(0, round(RATE * (target - quiet)))
+        if frames:
+            silence = scratch / f"pause-{frames}.wav"
+            if not silence.exists():
+                with wave.open(str(silence), "wb") as output:
+                    output.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
+                    output.writeframes(b"\x00" * (frames * 2))
+            joined.append(silence)
+            added_frames += frames
+        measured.append(round(quiet + frames / RATE, 3))
+    joined.append(parts[-1])
+    return joined, added_frames / RATE, measured
+
+
+class PodcastAudio:
+    def __init__(self, root, settings, tts_config):
+        self.root = root
+        self.settings = settings
+        self.tts_config = tts_config
+        self.voice_key = fingerprint(tts_config)
+
+    def _speech(self, directory, text, lang_code=None):
+        config = self.tts_config
+        cache_parts = [self.voice_key, text]
+        if lang_code and lang_code != config.get("lang_code"):
+            config = {**config, "lang_code": lang_code}
+            cache_parts.append(lang_code)
+        key = fingerprint(cache_parts)
+        path = directory / f"{key}.wav"
+        if path.is_file():
+            try:
+                _duration(path)
+                return path
+            except (AudioError, EOFError, OSError, wave.Error):
+                pass
+        last = None
+        for _ in range(2):
+            try:
+                with tempfile.TemporaryDirectory(dir=directory) as scratch:
+                    raw = Path(scratch) / "speech.mp3"
+                    output = Path(scratch) / "speech.wav"
+                    synthesize(config, text, raw)
+                    _ffmpeg("-i", raw, "-map", "0:a:0", "-ar", RATE, "-ac", 1, "-c:a", "pcm_s16le", output)
+                    _duration(output)
+                    output.replace(path)
+                return path
+            except Exception as exc:
+                last = getattr(exc, "code", str(exc) if isinstance(exc, AudioError) else type(exc).__name__)
+        raise AudioError(f"语音段落合成失败（{last}）")
+
+    def calibrate(self, directory, text):
+        directory.mkdir(parents=True, exist_ok=True)
+        return sum(_duration(self._speech(directory, part)) for part in speech_chunks(prepare_spoken(text)))
+
+    def _brand_wave(self, directory, source):
+        stats = source.stat()
+        key = fingerprint([str(source), stats.st_size, stats.st_mtime_ns])
+        path = directory / f"brand-{key}.wav"
+        if path.is_file():
+            try:
+                _duration(path)
+                return path
+            except (AudioError, EOFError, OSError, wave.Error):
+                pass
+        with tempfile.TemporaryDirectory(dir=directory) as scratch:
+            output = Path(scratch) / "brand.wav"
+            _ffmpeg("-protocol_whitelist", "file", "-f", MUSIC_FORMATS[source.suffix.lower()], "-i", source,
+                    "-map", "0:a:0", "-ar", RATE, "-ac", 1, "-c:a", "pcm_s16le", output)
+            _duration(output)
+            output.replace(path)
+        return path
+
+    def segments(self, directory, segments, on_progress):
+        directory.mkdir(parents=True, exist_ok=True)
+        jobs, rendered = {}, {}
+        brand_asset = _asset(self.root, self.settings, "brand") if any(s["key"] == "brand" for s in segments) else None
+        for segment in segments:
+            if segment["key"] == "brand" and brand_asset:
+                brand = self._brand_wave(directory, brand_asset)
+                rendered["brand"] = [brand]
+                on_progress("brand", [brand.name])
+                continue
+            parts = _speech_parts(segment)
+            if not parts:
+                raise AudioError("节目包含空白口播段落")
+            jobs[segment["key"]] = [
+                (text, "a" if self.tts_config.get("model") == "kokoro" and
+                 (segment["key"] == "brand" or (segment["key"] == "outro" and text == ENGLISH_SIGNOFF)) else None)
+                for text in parts
+            ]
+        paths, errors = {}, []
+        with ThreadPoolExecutor(max_workers=worker_count(), thread_name_prefix="podcast-tts") as pool:
+            # Submit unique text only once, even if multiple transitions use it.
+            tasks = {part: pool.submit(self._speech, directory, *part)
+                     for part in dict.fromkeys(part for parts in jobs.values() for part in parts)}
+            lookup = {task: part for part, task in tasks.items()}
+            remaining = {key: set(parts) for key, parts in jobs.items()}
+            for task in as_completed(lookup):
+                part = lookup[task]
+                try:
+                    paths[part] = task.result()
+                except AudioError as exc:
+                    errors.append(str(exc))
+                    continue
+                for key, wait_for in remaining.items():
+                    if part in wait_for:
+                        wait_for.remove(part)
+                        if not wait_for:
+                            on_progress(key, [paths[p].name for p in jobs[key]])
+        if errors:
+            raise AudioError(errors[0])
+        return {**rendered, **{key: [paths[p] for p in parts] for key, parts in jobs.items()}}
+
+    def assemble(self, directory, target, segments, paths, background=""):
+        chapters, durations, speech_durations, gaps, phrase_gaps = [], {}, {}, {}, {}
+        track = _background(self.root, background)
+        mix, speech_ranges = {}, []
+        with tempfile.TemporaryDirectory(dir=directory) as scratch:
+            scratch = Path(scratch)
+            staged, elapsed = [], 0.0
+            for index, segment in enumerate(segments):
+                key = segment["key"]
+                if segment.get("chapter"):
+                    chapters.append({"title": segment["chapter"],
+                                     "start_seconds": round(elapsed + (MUSIC_LEAD if track else 0), 2)})
+                asset = _asset(self.root, self.settings, segment.get("asset"))
+                next_key = segments[index + 1]["key"] if index + 1 < len(segments) else ""
+                speech = paths[key]
+                seconds = sum(_duration(path) for path in speech)
+                if len(speech) > 1:
+                    target_gap = {"intro": _INTRO_PHRASE_GAP, "outro": _OUTRO_PHRASE_GAP}.get(key, _STORY_PHRASE_GAP)
+                    speech, extra, phrase_gaps[key] = _speech_joins(scratch, speech, target_gap)
+                    seconds += extra
+                tail = _edge_silence(speech[-1], at_start=False, limit=NEWS_SECTION_GAP)
+                pause = _SECTION_GAP if key.startswith("section-") else .35
+                if key.startswith("article-") and next_key:
+                    goal = NEWS_SECTION_GAP if next_key.startswith("section-") else NEWS_STORY_GAP
+                    head = _edge_silence(paths[next_key][0], at_start=True, limit=goal)
+                    pause = round(max(0, goal - tail - head), 3)
+                    gaps[key] = {"next": next_key, "target_seconds": goal,
+                                 "speech_gap_seconds": round(pause + tail + head, 3)}
+                if track:
+                    head = _edge_silence(speech[0], at_start=True, limit=NEWS_SECTION_GAP)
+                    start = elapsed + MUSIC_LEAD + (_CUE_LEAD if asset else 0)
+                    if seconds > head + tail:
+                        speech_ranges.append((start + head, start + seconds - tail))
+                speech_durations[key] = seconds
+                output = scratch / f"{index:03d}.wav"
+                self._render_segment(scratch, speech, output, seconds, pause, asset)
+                duration = _duration(output)
+                durations[key] = round(duration, 2)
+                elapsed += duration
+                staged.append(output)
+            playlist = scratch / "episode.txt"
+            playlist.write_text("".join(f"file '{path.name}'\n" for path in staged))
+            temp = scratch / "episode.mp3"
+            inputs = ("-f", "concat", "-safe", 1, "-i", playlist)
+            if track:
+                backing, mix = _background_mix(
+                    inputs, track, elapsed, self.settings["background_volume"], speech_ranges,
+                )
+                inputs += backing
+            mix_file = scratch / "episode-mix.flac"
+            _ffmpeg(*inputs, "-ar", RATE, "-ac", 1, "-c:a", "flac", mix_file)
+            loudness = master_mp3(mix_file, temp)
+            metadata = inspect_audio(temp)
+            temp.replace(target)
+        return {**metadata, "chapters": chapters, "segments": durations,
+                "speech_seconds": speech_durations, "speech_gaps": gaps, "phrase_gaps": phrase_gaps, "mix": mix,
+                "loudness": loudness}
+
+    @staticmethod
+    def _render_segment(scratch, speech, output, seconds, pause, asset):
+        # Segment paths are generated from hex fingerprints. The concat file
+        # contains relative paths only, including deployments with spaces.
+        playlist = scratch / "segment.txt"
+        # Explicit absolute paths keep the staging layout independent of the working directory.
+        # Use generated symlinks so user-controlled directory names never enter a concat directive.
+        for path in speech:
+            link = scratch / path.name
+            if not link.exists():
+                link.symlink_to(path.resolve())
+        playlist.write_text("".join(f"file '{path.name}'\n" for path in speech))
+        if not asset:
+            _ffmpeg("-f", "concat", "-safe", 1, "-i", playlist,
+                    "-af", f"apad=pad_dur={pause}", "-ar", RATE, "-ac", 1, output)
+            return
+        total = seconds + 1.9 + pause
+        filters = (
+            f"[0:a]adelay={round(_CUE_LEAD * 1000)},apad,atrim=duration={total}[speech];"
+            f"[1:a]volume=0.16,afade=t=in:d=0.4,afade=t=out:st={total - .6}:d=0.6[bed];"
+            "[speech][bed]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95"
+        )
+        _ffmpeg("-f", "concat", "-safe", 1, "-i", playlist, *_music_input(asset),
+                "-filter_complex", filters, "-ar", RATE, "-ac", 1, output)

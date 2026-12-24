@@ -575,6 +575,12 @@ body.body-scroll-lock{overflow:hidden!important}
 .ai-select{width:100%;padding:9px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font-size:13px;font-family:var(--font);outline:none;cursor:pointer;transition:border-color 0.15s;box-sizing:border-box;-webkit-appearance:none;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 5l3 3 3-3' stroke='%238b8b9e' stroke-width='1.5' fill='none'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center}
 .ai-select:focus{border-color:var(--accent)}
 .ai-hint{font-size:11px;color:var(--text-3);margin-top:4px}
+#adminTabPodcast [hidden]{display:none}
+.podcast-fields{border:0;margin:0;min-width:0;padding:0}
+#adminTabPodcast .podcast-config-section{margin-top:16px;padding-top:14px;border-top:1px solid var(--border)}
+#adminTabPodcast .podcast-config-section h3{margin:0;font-size:14px}
+#adminTabPodcast [role=status]:empty{display:none}
+#podcastTtsTestAudio{width:100%;margin-top:8px}
 .ai-toggle{display:flex;align-items:center;gap:10px;margin-top:14px;padding:12px 16px;background:var(--bg);border-radius:10px;cursor:pointer}
 .ai-toggle input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);cursor:pointer}
 
@@ -1577,7 +1583,7 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
 <div class="admin-loading">加载中...</div>
 </div>
 </div>
-  <div id="adminTabAi" style="display:none"><div class="settings-tabs"><button class="settings-tab" data-ai-admin-tab="systemapi" onclick="switchAdminAiTab('systemapi')">接口配置</button><button class="settings-tab" data-ai-admin-tab="summary" onclick="switchAdminAiTab('summary')">摘要</button><button class="settings-tab" data-ai-admin-tab="translate" onclick="switchAdminAiTab('translate')">翻译</button><button class="settings-tab" data-ai-admin-tab="title" onclick="switchAdminAiTab('title')">标题简写</button><button class="settings-tab" data-ai-admin-tab="digest" onclick="switchAdminAiTab('digest')">每日总结</button><button class="settings-tab" data-ai-admin-tab="tts" onclick="switchAdminAiTab('tts')">语音阅读</button></div><div id="adminTabSystemapi" style="display:none">
+  <div id="adminTabAi" style="display:none"><div class="settings-tabs"><button class="settings-tab" data-ai-admin-tab="systemapi" onclick="switchAdminAiTab('systemapi')">接口配置</button><button class="settings-tab" data-ai-admin-tab="summary" onclick="switchAdminAiTab('summary')">摘要与简写</button><button class="settings-tab" data-ai-admin-tab="translate" onclick="switchAdminAiTab('translate')">翻译</button><button class="settings-tab" data-ai-admin-tab="digest" onclick="switchAdminAiTab('digest')">每日总结</button><button class="settings-tab" data-ai-admin-tab="tts" onclick="switchAdminAiTab('tts')">语音阅读</button><button class="settings-tab" data-ai-admin-tab="podcast" onclick="switchAdminAiTab('podcast')">Podcast</button></div><div id="adminTabSystemapi" style="display:none">
 <label class="ai-label">API 格式</label>
 <select class="ai-select" id="sysAiProviderType">
 <option value="openai">OpenAI 兼容格式</option>
@@ -1601,14 +1607,17 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
 <button class="ai-save-btn secondary" onclick="testSystemAiConnection()" style="margin-top:10px"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-plug"></use></svg> 测试 API 连接</button>
 <p class="ai-hint" style="margin-top:8px">此 Key 仅在服务端使用，供摘要、翻译、标题简写、每日总结和来源分类使用，不会发送给普通用户。</p>
 </div><div id="adminTabSummary" style="display:none">
-<div class="ai-toggle" onclick="document.getElementById('autoSummaryEnabled').click()">
-<input id="autoSummaryEnabled" onclick="event.stopPropagation()" type="checkbox"/>
-<span><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-file-text"></use></svg> 自动生成文章摘要</span>
-</div>
-<p class="ai-hint" style="margin-top:8px">开启后，系统会用“接口配置”配置的系统 Key，在后台小批量为新文章生成摘要，结果供已授权的用户查看。</p>
-
-
-<button class="ai-save-btn" onclick="saveSummarySettings()" style="margin-top:16px">保存摘要设置</button>
+  <label class="ai-toggle">
+    <input id="autoSummaryEnabled" type="checkbox">
+    <span><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-file-text"></use></svg> 自动生成文章摘要</span>
+  </label>
+  <p class="ai-hint" style="margin-top:8px">开启后，系统会用“接口配置”配置的系统 Key，在后台小批量为新文章生成摘要，结果供已授权的用户查看。</p>
+  <label class="ai-toggle">
+    <input id="autoTitleSummaryEnabled" type="checkbox">
+    <span>自动简写过长文章标题</span>
+  </label>
+  <p class="ai-hint" style="margin-top:8px">开启后，抓取到当天标题超过 30 个中文字符的文章时，会在后台用系统 API 简写标题，结果供已授权的用户查看。</p>
+  <button class="ai-save-btn" type="button" onclick="saveGenerationSettings()">保存摘要与简写设置</button>
 </div><div id="adminTabTranslate" style="display:none">
 <div class="ai-toggle" onclick="document.getElementById('autoTranslateTitle').click()">
 <input id="autoTranslateTitle" onclick="event.stopPropagation()" type="checkbox"/>
@@ -1620,10 +1629,7 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
 </div>
 <p class="ai-hint" style="margin-top:8px">开启后，系统会用系统 API 在后台小批量翻译英文标题或正文，结果供已授权的用户查看。</p>
 <button class="ai-save-btn" onclick="saveGeneralSettings()" style="margin-top:16px">保存翻译设置</button>
-</div><div id="adminTabTitle" style="display:none"><div class="ai-toggle" onclick="document.getElementById('autoTitleSummaryEnabled').click()" style="margin-top:12px">
-<input id="autoTitleSummaryEnabled" onclick="event.stopPropagation()" type="checkbox"/>
-<span> 自动简写过长文章标题</span>
-</div><p class="ai-hint" style="margin-top:8px">开启后，抓取到当天标题超过 30 个中文字符的文章时，会在后台用系统 API 简写标题，结果供已授权的用户查看。</p><button class="ai-save-btn" onclick="saveSummarySettings()">保存标题简写设置</button></div>
+</div>
 <div id="adminTabDigest" style="display:none">
 <fieldset id="adminDigestFields" disabled style="border:0;padding:0;margin:0;min-width:0">
 <label class="ai-toggle" style="margin-top:12px"><input id="adminDigestEnabled" type="checkbox"><span>启用服务器每日总结</span></label>
@@ -1638,9 +1644,88 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
 <button class="ai-save-btn" id="adminDigestSave" type="button" onclick="saveDailySummaryConfig()" style="margin-top:16px">保存每日总结设置</button>
 </fieldset>
 <p class="ai-hint" id="adminDigestStatus" role="status" aria-live="polite" style="margin-top:10px"></p>
+<p class="ai-hint" id="adminDigestReview"></p>
 <p class="ai-hint" style="margin-top:8px">设置保存后自动生效，无需重启。失败会自动重试；管理员可在首页每日总结面板查看失败状态并重试。</p>
 </div>
-<div id="adminTabTts" style="display:none"></div></div>
+<div id="adminTabTts" style="display:none"></div>
+<div id="adminTabPodcast" style="display:none">
+  <form id="podcastScheduleForm">
+    <fieldset id="podcastScheduleFields" class="podcast-fields" disabled>
+      <label class="ai-toggle" style="margin-top:12px"><input id="podcastEnabled" type="checkbox"><span>启用 Podcast</span></label>
+      <p class="ai-hint" style="margin-top:8px">开启后，服务器到点使用上一日的每日总结生成节目。</p>
+      <label class="ai-label" for="podcastGenerateAt">每日生成时间</label>
+      <input class="ai-input" id="podcastGenerateAt" type="time" step="60" required aria-describedby="podcastScheduleHint">
+      <p class="ai-hint" id="podcastScheduleHint" style="margin-top:8px">执行时区：<strong id="podcastTimezone">读取中…</strong>（跟随服务器 TZ 配置）</p>
+      <button class="ai-save-btn" type="submit">保存定时设置</button>
+    </fieldset>
+    <p class="tts-config-status" id="podcastScheduleStatus" role="status"></p>
+  </form>
+  <form id="podcastTtsForm" class="podcast-config-section" aria-labelledby="podcastTtsHeading">
+    <h3 id="podcastTtsHeading">Podcast 语音设置</h3>
+    <p class="ai-hint">修改语音参数后，请先保存再测试。</p>
+    <fieldset id="podcastTtsFields" class="podcast-fields" disabled>
+      <div id="podcastTtsInputs"></div>
+      <div class="tts-config-actions">
+        <button class="ai-save-btn" type="submit">保存语音设置</button>
+        <button class="ai-save-btn" id="podcastTtsTest" type="button">测试</button>
+      </div>
+    </fieldset>
+    <p class="tts-config-status" id="podcastTtsStatus" role="status"></p>
+    <audio controls id="podcastTtsTestAudio" hidden></audio>
+  </form>
+  <form id="podcastDistributionForm" class="podcast-config-section" aria-labelledby="podcastDistributionHeading">
+    <h3 id="podcastDistributionHeading">Spotify 发布设置</h3>
+    <p class="ai-hint">设置齐全后，定时生成的节目会自动上传 R2 并发布到 RSS。将 RSS 地址提交到 Spotify for Creators 认领。</p>
+    <fieldset id="podcastDistributionFields" class="podcast-fields" disabled>
+      <div class="tts-config-grid">
+        <div class="tts-config-wide">
+          <label for="podcastFeedUrl">节目 RSS 地址</label>
+          <input class="ai-input" id="podcastFeedUrl" type="url" readonly aria-describedby="podcastFeedHint">
+          <p class="tts-config-note" id="podcastFeedHint">保存 R2 公开域名后，RSS 地址会自动更新。</p>
+        </div>
+        <div class="tts-config-wide">
+          <label for="podcastCoverUrl">公开封面地址</label>
+          <input class="ai-input" id="podcastCoverUrl" type="url" maxlength="1000" placeholder="https://">
+        </div>
+        <div class="tts-config-wide">
+          <label for="podcastOwnerEmail">RSS 认领邮箱</label>
+          <input class="ai-input" id="podcastOwnerEmail" type="email" maxlength="254">
+          <p class="tts-config-note">用于接收 Spotify 验证码，邮箱会公开在 RSS 中。</p>
+          <label class="tts-option"><input id="podcastUseAdminEmail" type="checkbox">使用 RAYNEWS_ADMIN_EMAIL</label>
+          <p class="tts-config-note" id="podcastEffectiveEmail"></p>
+        </div>
+        <div class="tts-config-wide">
+          <label for="podcastR2Endpoint">R2 S3 API 地址</label>
+          <input class="ai-input" id="podcastR2Endpoint" type="url" maxlength="512" placeholder="https://&lt;Account ID&gt;.r2.cloudflarestorage.com">
+        </div>
+        <div>
+          <label for="podcastR2Bucket">R2 存储桶</label>
+          <input class="ai-input" id="podcastR2Bucket" maxlength="63">
+        </div>
+        <div>
+          <label for="podcastR2PublicOrigin">R2 公开域名</label>
+          <input class="ai-input" id="podcastR2PublicOrigin" type="url" maxlength="512" placeholder="https://audio.example.com">
+        </div>
+        <div>
+          <label for="podcastR2AccessKey">Access Key ID</label>
+          <input class="ai-input" id="podcastR2AccessKey" type="password" maxlength="512" autocomplete="new-password">
+        </div>
+        <div>
+          <label for="podcastR2SecretKey">Secret Access Key</label>
+          <input class="ai-input" id="podcastR2SecretKey" type="password" maxlength="512" autocomplete="new-password">
+        </div>
+        <label class="tts-option tts-config-wide"><input id="podcastR2ClearCredentials" type="checkbox">清除已保存的 R2 密钥</label>
+      </div>
+      <div class="tts-config-actions">
+        <button class="ai-save-btn" type="submit">保存发布设置</button>
+        <button class="ai-save-btn" id="podcastR2Test" type="button">测试 R2</button>
+      </div>
+      <p class="ai-hint">测试使用已保存的 R2 设置，成功后清理测试文件。</p>
+    </fieldset>
+    <p class="tts-config-status" id="podcastDistributionStatus" role="status"></p>
+    <p class="tts-config-note" id="podcastDistributionLatest"></p>
+  </form>
+</div></div>
   <div id="adminTabSources" style="display:none">
 <div class="source-step">
 <div class="source-step-title">1. 识别文章来源标签</div>
@@ -3479,6 +3564,7 @@ function openAdminSettings() {
 }
 
 function closeAdminSettings() {
+  window.RayNewsTTS?.stopPodcastTest();
   hidePanelStatus(document.getElementById('adminSettingsStatus'));
   document.getElementById('adminSettingsOverlay').classList.remove('open');
   document.getElementById('adminBody').replaceChildren();
@@ -3496,6 +3582,7 @@ function switchAdminTab(tab) {
   });
   if (tab === 'users') loadAdminUsers();
   if (tab === 'ai') { loadGenerationSettings(); switchAdminAiTab('systemapi'); }
+  else window.RayNewsTTS?.stopPodcastTest();
   if (tab === 'sources') loadSourcesTab();
   if (tab === 'notify') loadNotifyPublish();
   if (tab === 'server') startServerStatsPolling(); else stopServerStatsPolling();
@@ -3503,11 +3590,16 @@ function switchAdminTab(tab) {
 
 function switchAdminAiTab(tab) {
   document.querySelectorAll('[data-ai-admin-tab]').forEach(t => t.classList.toggle('active', t.dataset.aiAdminTab === tab));
-  ['systemapi','summary','translate','title','digest','tts'].forEach(t => {
+  ['systemapi','summary','translate','digest','tts','podcast'].forEach(t => {
     document.getElementById('adminTab'+t.charAt(0).toUpperCase()+t.slice(1)).style.display = t === tab ? '' : 'none';
   });
   if (tab === 'systemapi') loadSystemAiConfig();
-  if (tab === 'digest') loadDailySummaryConfig();
+  if (tab === 'digest') { loadDailySummaryConfig(); loadDailyDigestReview(); }
+  if (tab === 'podcast') {
+    loadPodcastSchedule();
+    window.RayNewsTTS?.loadPodcastConfig();
+    loadPodcastDistribution();
+  } else window.RayNewsTTS?.stopPodcastTest();
   if (tab === 'tts') window.RayNewsTTS?.loadConfig();
 }
 
@@ -4705,11 +4797,156 @@ async function saveDailySummaryConfig() {
   }
 }
 
+async function loadDailyDigestReview() {
+  const status = document.getElementById('adminDigestReview');
+  status.textContent = '';
+  const token = authToken;
+  try {
+    const data = await apiFetch('/admin/daily-digest/events?include_events=0', {cache:'no-store'});
+    if (token !== authToken || !data?.stats?.semantic_review) return;
+    const review = data.stats.semantic_review;
+    const labels = {complete:'复核完成', partial:'部分复核', rules_only:'规则分组'};
+    status.textContent = `${data.date} 去重：${labels[review.state]}（${review.reviewed_pairs}/${review.candidate_pairs} 对）`;
+  } catch {
+    if (token === authToken) status.textContent = '暂时无法读取日报复核状态。';
+  }
+}
+
+const podcastScheduleFields = document.getElementById('podcastScheduleFields');
+const podcastEnabled = document.getElementById('podcastEnabled');
+const podcastGenerateAt = document.getElementById('podcastGenerateAt');
+const podcastScheduleStatus = document.getElementById('podcastScheduleStatus');
+let podcastScheduleRequest = 0;
+
+function podcastTabVisible() {
+  return document.getElementById('adminSettingsOverlay').classList.contains('open')
+    && document.querySelector('[data-admin-tab="ai"]').classList.contains('active')
+    && document.querySelector('[data-ai-admin-tab="podcast"]').classList.contains('active');
+}
+
+async function loadPodcastSchedule(updates) {
+  const request = ++podcastScheduleRequest, token = authToken;
+  const current = () => request === podcastScheduleRequest && token === authToken && podcastTabVisible();
+  podcastScheduleFields.disabled = true;
+  podcastScheduleStatus.textContent = updates ? '正在保存…' : '正在读取定时设置…';
+  try {
+    const options = updates ? {method:'PATCH', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(updates)} : {cache:'no-store'};
+    const data = await apiFetch('/admin/podcast/settings', options);
+    if (!current()) return;
+    if (!data?.settings) throw new Error(data?.error || '无法读取 Podcast 定时设置');
+    podcastEnabled.checked = data.settings.enabled;
+    podcastGenerateAt.value = data.generate_at;
+    document.getElementById('podcastTimezone').textContent = data.timezone;
+    podcastScheduleStatus.textContent = updates ? '定时设置已保存。' : '';
+    podcastScheduleFields.disabled = false;
+  } catch (error) {
+    if (current()) {
+      podcastScheduleStatus.textContent = error.message;
+      podcastScheduleFields.disabled = !updates;
+    }
+  }
+}
+
+document.getElementById('podcastScheduleForm').addEventListener('submit', event => {
+  event.preventDefault();
+  void loadPodcastSchedule({enabled:podcastEnabled.checked, generate_at:podcastGenerateAt.value});
+});
+
+const podcastDistributionInputs = {
+  cover_url:'podcastCoverUrl', owner_email:'podcastOwnerEmail', endpoint:'podcastR2Endpoint',
+  bucket:'podcastR2Bucket', public_origin:'podcastR2PublicOrigin',
+  access_key_id:'podcastR2AccessKey', secret_access_key:'podcastR2SecretKey',
+};
+let podcastDistributionRequest = 0;
+const podcastUseAdminEmail = document.getElementById('podcastUseAdminEmail');
+const podcastOwnerEmail = document.getElementById('podcastOwnerEmail');
+
+podcastUseAdminEmail.addEventListener('change', () => {
+  podcastOwnerEmail.disabled = podcastUseAdminEmail.checked;
+  document.getElementById('podcastEffectiveEmail').textContent = podcastUseAdminEmail.checked
+    ? '保存后使用服务器环境变量中的管理员邮箱。' : '';
+});
+
+async function loadPodcastDistribution(updates) {
+  const request = ++podcastDistributionRequest, token = authToken;
+  const current = () => request === podcastDistributionRequest && token === authToken && podcastTabVisible();
+  const fields = document.getElementById('podcastDistributionFields');
+  const status = document.getElementById('podcastDistributionStatus');
+  fields.disabled = true;
+  status.textContent = updates ? '正在保存…' : '正在读取发布设置…';
+  try {
+    const options = updates ? {method:'PUT', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(updates)} : {cache:'no-store'};
+    const data = await apiFetch('/admin/podcast/distribution', options);
+    if (!current()) return;
+    if (!data?.settings) throw new Error(data?.error || '无法读取 Podcast 发布设置');
+    for (const [key, id] of Object.entries(podcastDistributionInputs)) {
+      const input = document.getElementById(id);
+      input.value = data.settings[key] || '';
+      if (input.type === 'password') input.placeholder = data.has_credentials ? '已配置，留空保持' : '尚未配置';
+    }
+    podcastUseAdminEmail.checked = !!data.settings.use_admin_email;
+    podcastOwnerEmail.disabled = podcastUseAdminEmail.checked;
+    document.getElementById('podcastEffectiveEmail').textContent = podcastUseAdminEmail.checked
+      ? (data.effective_owner_email ? `公开邮箱 ${data.effective_owner_email}` : '请在部署环境中填写有效的 RAYNEWS_ADMIN_EMAIL。')
+      : '';
+    document.getElementById('podcastR2ClearCredentials').checked = false;
+    document.getElementById('podcastFeedUrl').value = data.feed_url;
+    const latest = data.latest;
+    const labels = {queued:'已排队', waiting:'等待日报', running:'生成中', retry:'等待重试',
+      failed:'生成失败', needs_review:'待检查', ready:'待发布', published:'已发布到 RSS'};
+    const episodeStatus = latest
+      ? [latest.digest_date, labels[latest.state], latest.error].filter(Boolean).join(' · ') : '';
+    const sync = data.feed_sync;
+    const feedStatus = sync?.state === 'synced' ? 'R2 RSS 上次同步已通过公开读取验证。'
+      : sync?.error || (sync ? 'R2 RSS 等待首集发布或同步。' : '');
+    document.getElementById('podcastDistributionLatest').textContent =
+      [episodeStatus, feedStatus].filter(Boolean).join(' ');
+    status.textContent = (updates ? '发布设置已保存。' : '')
+      + (data.ready ? '新节目会自动发布到 RSS。'
+        : data.feed_url ? '请填写节目封面、认领邮箱及 R2 配置。' : '请先设置 RAYNEWS_PUBLIC_URL。');
+    fields.disabled = false;
+  } catch (error) {
+    if (current()) {
+      status.textContent = error.message;
+      fields.disabled = !updates;
+    }
+  }
+}
+
+document.getElementById('podcastDistributionForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const updates = Object.fromEntries(Object.entries(podcastDistributionInputs)
+    .map(([key, id]) => [key, document.getElementById(id).value]));
+  updates.use_admin_email = podcastUseAdminEmail.checked;
+  if (updates.use_admin_email) delete updates.owner_email;
+  updates.clear_credentials = document.getElementById('podcastR2ClearCredentials').checked;
+  void loadPodcastDistribution(updates);
+});
+
+document.getElementById('podcastR2Test').addEventListener('click', async () => {
+  const request = ++podcastDistributionRequest, token = authToken;
+  const current = () => request === podcastDistributionRequest && token === authToken && podcastTabVisible();
+  const fields = document.getElementById('podcastDistributionFields');
+  const status = document.getElementById('podcastDistributionStatus');
+  fields.disabled = true;
+  status.textContent = '正在用已保存的设置测试 R2…';
+  try {
+    const data = await apiFetch('/admin/podcast/distribution/test', {method:'POST'});
+    if (!current()) return;
+    if (!data?.ok) throw new Error(data?.error || 'R2 测试失败');
+    status.textContent = data.public_verified
+      ? 'R2 上传、读取和公开域名验证通过，测试文件已清理。'
+      : 'R2 上传和读取通过，测试文件已清理。绑定公开域名后可再测一次。';
+  } catch (error) {
+    if (current()) status.textContent = error.message;
+  } finally {
+    if (current()) fields.disabled = false;
+  }
+});
+
 // ─── Notification Config ─────────────────────────────────
-
-async function loadSummarySettings() { await loadGenerationSettings(); }
-
-async function saveSummarySettings() { await saveGenerationSettings(); }
 
 async function loadNotifyConfig() {
   try {
@@ -11901,9 +12138,7 @@ if (window.matchMedia) {
   // Admin configuration stays in the existing AI settings tab.
   let testAudio=null,testUrl=null,adminSequence=0;
   function clearTestAudio(){if(testAudio){testAudio.pause();testAudio.removeAttribute('src');testAudio.load();testAudio=null;}if(testUrl){URL.revokeObjectURL(testUrl);testUrl=null;}}
-  $('adminTabTts').innerHTML=`
-    <label class="ai-toggle" style="margin-top:12px"><input id="ttsEnabled" type="checkbox"><span>启用语音阅读服务</span></label>
-    <p class="ai-hint">由服务器调用 Kokoro，凭据不会发送给普通用户。修改后请先保存，再测试语音。</p>
+  const commonTtsFields = `
     <div class="tts-config-grid">
       <div class="tts-config-wide"><label for="ttsEndpoint">Base URL</label><input class="ai-input" id="ttsEndpoint" type="url" placeholder="https://example.com/v1"></div>
       <div><label for="ttsModel">模型</label><input class="ai-input" id="ttsModel" value="kokoro" readonly></div>
@@ -11934,53 +12169,180 @@ if (window.matchMedia) {
       <div class="tts-basic"><label for="ttsUsername">用户名</label><input class="ai-input" id="ttsUsername" autocomplete="off"></div>
       <div class="tts-basic"><label for="ttsPassword">密码</label><input class="ai-input" id="ttsPassword" type="password" autocomplete="new-password"><label class="tts-secret-clear"><input type="checkbox" id="ttsClearPassword">清除已保存密码</label></div>
       <div id="ttsCustomAuth" class="tts-config-wide" hidden><label for="ttsAuthorization">Authorization 请求头完整值</label><input class="ai-input" id="ttsAuthorization" type="password" autocomplete="new-password"><label class="tts-secret-clear"><input type="checkbox" id="ttsClearAuthorization">清除已保存请求头</label></div>
-    </div><div class="tts-config-actions"><button class="ai-save-btn" id="ttsSaveConfig" type="button">保存语音配置</button><button class="ai-save-btn" id="ttsTestConfig" type="button">测试语音</button></div>
+    </div>`;
+  $('adminTabTts').innerHTML=`
+    <label class="ai-toggle" style="margin-top:12px"><input id="ttsEnabled" type="checkbox"><span>启用语音阅读服务</span></label>
+    <p class="ai-hint">由服务器调用 Kokoro，凭据不会发送给普通用户。修改后请先保存，再测试语音。</p>
+    ${commonTtsFields}<div class="tts-config-actions"><button class="ai-save-btn" id="ttsSaveConfig" type="button">保存语音配置</button><button class="ai-save-btn" id="ttsTestConfig" type="button">测试语音</button></div>
     <p id="ttsConfigStatus" class="tts-config-status" role="status" aria-live="polite"></p>
     <p class="ai-hint" style="margin-top:12px">音频仅临时保留 1 小时，容量上限 256 MB，每 10 分钟自动清理，不写入持久化数据目录。用户需获得 TTS 权限，并在 AI 功能中开启语音阅读。</p>`;
-  function authFields(){const basic=$('ttsAuthType').value==='basic';document.querySelectorAll('.tts-basic').forEach(el=>el.hidden=!basic);$('ttsCustomAuth').hidden=basic;}
-  $('ttsAuthType').addEventListener('change',authFields);
-  const normalizationFields={ttsNormalize:'normalize',ttsUnitNormalization:'unit_normalization',ttsUrlNormalization:'url_normalization',
-    ttsEmailNormalization:'email_normalization',ttsPluralNormalization:'optional_pluralization_normalization',
-    ttsPhoneNormalization:'phone_normalization',ttsRemainingSymbols:'replace_remaining_symbols'};
-  const normalizationDefaults={normalize:true,unit_normalization:false,url_normalization:true,email_normalization:true,
-    optional_pluralization_normalization:true,phone_normalization:true,replace_remaining_symbols:true};
-  function normalizationFieldsVisible(){$('ttsNormalizationOptions').hidden=$('ttsNormalizationDefault').checked;}
-  $('ttsNormalizationDefault').addEventListener('change',normalizationFieldsVisible);
-  function downloadFields(){ $('ttsDownloadFormat').disabled=!$('ttsReturnDownloadLink').checked; }
-  $('ttsReturnDownloadLink').addEventListener('change',downloadFields);
+  function bindTtsFields(container, prefix) {
+    const field = name => container.querySelector('#' + prefix + name);
+    const strings = {Endpoint:'endpoint', Model:'model', Voice:'voice', Lang:'lang_code',
+      AuthType:'auth_type', Username:'username'};
+    const normalization = {
+      Normalize:'normalize', UnitNormalization:'unit_normalization', UrlNormalization:'url_normalization',
+      EmailNormalization:'email_normalization', PluralNormalization:'optional_pluralization_normalization',
+      PhoneNormalization:'phone_normalization', RemainingSymbols:'replace_remaining_symbols',
+    };
+    const defaults = {normalize:true, unit_normalization:false, url_normalization:true, email_normalization:true,
+      optional_pluralization_normalization:true, phone_normalization:true, replace_remaining_symbols:true};
+
+    function showAuth() {
+      const basic = field('AuthType').value === 'basic';
+      for (const element of container.querySelectorAll('.tts-basic')) element.hidden = !basic;
+      field('CustomAuth').hidden = basic;
+    }
+    function showNormalization() {
+      field('NormalizationOptions').hidden = field('NormalizationDefault').checked;
+    }
+    function showDownloadFormat() {
+      field('DownloadFormat').disabled = !field('ReturnDownloadLink').checked;
+    }
+    field('AuthType').addEventListener('change', showAuth);
+    field('NormalizationDefault').addEventListener('change', showNormalization);
+    field('ReturnDownloadLink').addEventListener('change', showDownloadFormat);
+
+    function show(data) {
+      for (const [name, key] of Object.entries(strings)) field(name).value = data[key] ?? (name === 'Model' ? 'kokoro' : '');
+      field('SynthesisSpeed').value = data.speed ?? '';
+      field('VolumeMultiplier').value = data.volume_multiplier ?? '';
+      field('Stream').checked = !!data.stream;
+      field('ReturnDownloadLink').checked = !!data.return_download_link;
+      field('NormalizationDefault').checked = data.normalization_options == null;
+      for (const [name, key] of Object.entries(normalization)) {
+        field(name).checked = data.normalization_options?.[key] ?? defaults[key];
+      }
+      for (const name of ['Password','Authorization']) {
+        const present = data['has_' + name.toLowerCase()];
+        field(name).value = '';
+        field(name).placeholder = present ? '已配置，留空保持不变' : '尚未配置';
+        field('Clear' + name).checked = false;
+      }
+      showAuth();
+      showNormalization();
+      showDownloadFormat();
+    }
+
+    function values() {
+      const download = field('ReturnDownloadLink').checked;
+      return {
+        endpoint:field('Endpoint').value, model:field('Model').value,
+        lang_code:field('Lang').value || null, voice:field('Voice').value,
+        speed:Number(field('SynthesisSpeed').value), response_format:'mp3',
+        stream:field('Stream').checked,
+        volume_multiplier:field('VolumeMultiplier').value === '' ? null : Number(field('VolumeMultiplier').value),
+        return_download_link:download, download_format:download ? 'mp3' : null,
+        normalization_options:field('NormalizationDefault').checked ? null
+          : Object.fromEntries(Object.entries(normalization).map(([name, key]) => [key, field(name).checked])),
+        auth_type:field('AuthType').value, username:field('Username').value,
+        password:field('Password').value, authorization:field('Authorization').value,
+        clear_password:field('ClearPassword').checked, clear_authorization:field('ClearAuthorization').checked,
+      };
+    }
+    return {show, values};
+  }
+
+  const readingTtsFields = bindTtsFields($('adminTabTts'), 'tts');
+  $('podcastTtsInputs').innerHTML = commonTtsFields
+    .replace(/\b(id|for)="tts/g, '$1="podcastTts')
+    .replace('<input class="ai-input" id="podcastTtsModel" value="kokoro" readonly>',
+      '<select class="ai-select" id="podcastTtsModel"><option value="kokoro">Kokoro</option><option value="tts-1">tts-1</option><option value="tts-1-hd">tts-1-hd</option></select>')
+    .replace('流式生成并播放（缓冲约 3～5 秒音频后起播）', '向上游请求流式合成')
+    .replace('需上游支持 stream；浏览器不支持 MP3 流式播放时等待完整音频。已有配置若关闭此项，请勾选后保存。', '节目完成合成与混音后即可播放。')
+    .replace('RayNews 会先移除文章中的裸链接，因此网址规范化对已移除的链接不起作用。', '控制语音接口对文字、数字和符号的规范化。')
+    .replace('step="0.05" value="1.3"', 'step="any" required value="1.3"')
+    .replace('step="0.1" placeholder="留空使用接口默认 1.0"', 'step="any" placeholder="留空使用接口默认 1.0"');
+  const podcastTtsFields = bindTtsFields($('podcastTtsInputs'), 'podcastTts');
+  let podcastTtsRequest = 0;
+  let podcastTestRequest = null, podcastTestUrl = '';
+  async function loadPodcastConfig(updates) {
+    const request = ++podcastTtsRequest, token = authToken;
+    const current = () => request === podcastTtsRequest && token === authToken && podcastTabVisible();
+    const status = $('podcastTtsStatus'), fields = $('podcastTtsFields');
+    fields.disabled = true;
+    status.textContent = updates ? '正在保存…' : '正在读取 Podcast 语音设置…';
+    try {
+      const options = updates ? {method:'PUT', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(updates)} : {};
+      const data = await requestData('/admin/podcast/tts-config', options);
+      if (!current()) return;
+      podcastTtsFields.show(data);
+      status.textContent = (updates ? 'Podcast 语音设置已保存。' : '')
+        + (data.available ? '' : '请填写语音服务地址、音色和鉴权信息。');
+      fields.disabled = false;
+    } catch (error) {
+      if (current()) {
+        status.textContent = error.message;
+        fields.disabled = !updates;
+      }
+    }
+  }
+  $('podcastTtsForm').addEventListener('submit', event => {
+    event.preventDefault();
+    stopPodcastTest();
+    void loadPodcastConfig(podcastTtsFields.values());
+  });
+
+  function stopPodcastTest() {
+    podcastTestRequest?.abort();
+    podcastTestRequest = null;
+    const audio = $('podcastTtsTestAudio');
+    audio.hidden = true;
+    if (podcastTestUrl) {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+      URL.revokeObjectURL(podcastTestUrl);
+      podcastTestUrl = '';
+    }
+    $('podcastTtsTest').disabled = false;
+    $('podcastTtsStatus').textContent = '';
+  }
+  $('podcastTtsTest').addEventListener('click', async () => {
+    stopPodcastTest();
+    clearTestAudio();
+    audio.pause();
+    const controller = new AbortController(), token = authToken;
+    podcastTestRequest = controller;
+    const button = $('podcastTtsTest'), status = $('podcastTtsStatus');
+    const current = () => controller === podcastTestRequest && token === authToken && podcastTabVisible();
+    button.disabled = true;
+    status.textContent = '正在用已保存的 Podcast 语音设置生成测试音频…';
+    try {
+      const blob = await requestData('/admin/podcast/test', {method:'POST'}, controller.signal, true);
+      if (!current()) return;
+      podcastTestUrl = URL.createObjectURL(blob);
+      const player = $('podcastTtsTestAudio');
+      player.src = podcastTestUrl;
+      player.hidden = false;
+      void player.play().catch(() => {});
+      status.textContent = '测试成功。';
+    } catch (error) {
+      if (current()) status.textContent = error.message;
+    } finally {
+      if (current()) {
+        podcastTestRequest = null;
+        button.disabled = false;
+      }
+    }
+  });
+
   async function loadConfig() {
     const sequence=++adminSequence, token=authToken;
     try {
       const data=await requestData('/admin/tts-config');
       if(sequence!==adminSequence || token!==authToken)return;
-      const fields={ttsEndpoint:'endpoint',ttsVoice:'voice',ttsLang:'lang_code',ttsSynthesisSpeed:'speed',ttsAuthType:'auth_type',ttsUsername:'username'};
-      for(const [id,key] of Object.entries(fields))$(id).value=data[key] ?? '';
-      $('ttsVolumeMultiplier').value=data.volume_multiplier ?? '';
-      $('ttsStream').checked=!!data.stream;
-      $('ttsReturnDownloadLink').checked=!!data.return_download_link;
-      $('ttsNormalizationDefault').checked=data.normalization_options == null;
-      for(const [id,key] of Object.entries(normalizationFields))$(id).checked=data.normalization_options?.[key] ?? normalizationDefaults[key];
-      normalizationFieldsVisible();downloadFields();
+      readingTtsFields.show({...data, model:'kokoro'});
       $('ttsEnabled').checked=!!data.enabled;
-      for(const [id,key] of [['ttsPassword','has_password'],['ttsAuthorization','has_authorization']]){$(id).value='';$(id).placeholder=data[key]?'已配置，留空保持不变':'尚未配置';}
-      $('ttsClearPassword').checked=false;$('ttsClearAuthorization').checked=false;
       $('ttsConfigStatus').textContent=data.available?'语音服务已启用。':'服务尚未启用或鉴权信息未填写完整。';
-      authFields();
     }catch(error){if(sequence===adminSequence)$('ttsConfigStatus').textContent=error.message;}
   }
   $('ttsSaveConfig').addEventListener('click',async()=>{
     const button=$('ttsSaveConfig');button.disabled=true;
     const token=authToken;
     $('ttsConfigStatus').textContent='正在保存…';
-    const data={enabled:$('ttsEnabled').checked,endpoint:$('ttsEndpoint').value,model:'kokoro',voice:$('ttsVoice').value,
-      lang_code:$('ttsLang').value || null,speed:Number($('ttsSynthesisSpeed').value),
-      response_format:'mp3',stream:$('ttsStream').checked,
-      volume_multiplier:$('ttsVolumeMultiplier').value===''?null:Number($('ttsVolumeMultiplier').value),
-      return_download_link:$('ttsReturnDownloadLink').checked,
-      download_format:$('ttsReturnDownloadLink').checked?'mp3':null,
-      normalization_options:$('ttsNormalizationDefault').checked?null:Object.fromEntries(Object.entries(normalizationFields).map(([id,key])=>[key,$(id).checked])),
-      auth_type:$('ttsAuthType').value,username:$('ttsUsername').value,
-      password:$('ttsPassword').value,authorization:$('ttsAuthorization').value,clear_password:$('ttsClearPassword').checked,clear_authorization:$('ttsClearAuthorization').checked};
+    const data={...readingTtsFields.values(), model:'kokoro', enabled:$('ttsEnabled').checked};
     try{await requestData('/admin/tts-config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
       if(token!==authToken)return;await loadConfig();await loadUserSettings();$('ttsConfigStatus').textContent='语音配置已保存。';
     }catch(error){if(token===authToken)$('ttsConfigStatus').textContent=error.message;}finally{button.disabled=false;}
@@ -11998,7 +12360,7 @@ if (window.matchMedia) {
   });
 
   window.ttsButtonHtml=id=>`<button type="button" class="article-ai-btn tts-speaker${Number(state.article?.id)===Number(id)?' active':''}" data-article-id="${Number(id)}" onclick="RayNewsTTS.start(${Number(id)})" aria-label="语音阅读" title="语音阅读">${icon('speaker')}</button>`;
-  window.RayNewsTTS={start,stop,open,collapse,loadConfig,accessChanged,contentChanged,sourcesChanged:article=>{
+  window.RayNewsTTS={start,stop,open,collapse,loadConfig,loadPodcastConfig,stopPodcastTest,accessChanged,contentChanged,sourcesChanged:article=>{
     if (article && Number(article.id || article.article_id) === Number(state.article?.id)
         && (!state.article.display_source || (Number(article.source_labels_read_at) || 0) >= (Number(state.article.source_labels_read_at) || 0))) {
       for (const key of ['display_source', 'display_source_key', 'source_curated', 'source_labels_read_at']) state.article[key] = article[key];

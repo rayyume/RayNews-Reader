@@ -6,10 +6,19 @@ and impact estimates, but a missing signal never removes an article from the run
 
 from __future__ import annotations
 
+import math
 import re
+import unicodedata
+from urllib.parse import urlsplit
 from difflib import SequenceMatcher
 
 
+from digest_facts import atoms, collect_facts, compatible, render_fact_text
+from public_urls import safe_absolute_http_url
+from source_categories import local_short_source_name, lookup_source_by_domain
+
+
+SNAPSHOT_VERSION = 1
 SIGNAL_VERSION = 1
 MIN_EVENT_SCORE = 55
 MAX_DIGEST_EVENTS = 60
@@ -89,15 +98,21 @@ def _same_article_event(left: dict, right: dict) -> bool:
     return SequenceMatcher(None, left_event, right_event).ratio() >= 0.7
 
 
+def _rule_match(left: dict, right: dict) -> bool:
+    original = left.get("canonical_url")
+    if original and original == right.get("canonical_url"):
+        return True
+    return (same_event(left["digest_signals"], right["digest_signals"])
+            or _same_article_event(left, right))
+
+
 def group_events(articles: list[dict]) -> list[dict]:
     groups: list[dict] = []
     for article in articles:
         signal = article["digest_signals"]
-        group = next((item for item in groups if any(
-            same_event(existing["digest_signals"], signal)
-            or _same_article_event(existing, article)
-            for existing in item["articles"]
-        )), None)
+        group = next((item for item in groups
+                      if all(_rule_match(existing, article) and compatible(existing, article)
+                             for existing in item["articles"])), None)
         if group is None:
             group = {"signal": signal, "articles": []}
             groups.append(group)
@@ -106,14 +121,82 @@ def group_events(articles: list[dict]) -> list[dict]:
     return groups
 
 
-def _select_representative(group: dict) -> None:
-    representative = max(group["articles"], key=lambda article: (
+def representative_key(article: dict) -> tuple:
+    return (
         article["digest_signals"]["evidence"],
         bool(article.get("summary")),
         int(article.get("ingested_at") or 0),
-    ))
+        -article["id"],
+    )
+
+
+def _select_representative(group: dict) -> None:
+    representative = max(group["articles"], key=representative_key)
     group["representative"] = representative
     group["signal"] = representative["digest_signals"]
+    first = min(group["articles"], key=lambda a: (int(a.get("ingested_at") or 0), a["id"]))
+    group["anchor_id"] = first["id"]
+    group["event_id"] = f"article-{first['id']}"
+
+
+def merge_reviewed_group(group: dict, other: dict) -> None:
+    group["articles"].extend(other["articles"])
+    _select_representative(group)
+
+
+def _source_name(value: str) -> str:
+    return _key(unicodedata.normalize("NFKC", local_short_source_name(value)))
+
+
+def _article_link(article: dict) -> str:
+    url = article.get("url") or ""
+    return url if safe_absolute_http_url(url) or re.fullmatch(r"/#/article/[0-9-]+", url) else ""
+
+
+def source_records(articles: list[dict]) -> tuple[list[dict], int]:
+    """One display link per publisher, with connected syndication evidence counted once."""
+    rows, names, domains, publishers = [], {}, {}, {}
+
+    def root(parents, key):
+        while parents[key] != key:
+            key = parents[key]
+        return key
+
+    for article in sorted(articles, key=representative_key, reverse=True):
+        domain = str(article.get("publisher_domain") or "").strip().lower()
+        name = _plain(article.get("source"), 100)
+        known = lookup_source_by_domain([domain]) if domain else None
+        if known:
+            name = known[0]
+        if not name:
+            continue
+        index, name_key = len(rows), _source_name(name) or name.casefold()
+        publishers[index] = index
+        for known_sources, alias in ((names, name_key), (domains, domain)):
+            if alias:
+                existing = root(publishers, known_sources.setdefault(alias, index))
+                current = root(publishers, index)
+                publishers[max(current, existing)] = min(current, existing)
+        rows.append((article, name))
+
+    display, originals, independent = {}, {}, {}
+    for index, (article, name) in enumerate(rows):
+        publisher = root(publishers, index)
+        url = _article_link(article)
+        if publisher not in display or (url and not display[publisher]["url"]):
+            display[publisher] = {"media": name, "article_id": article["id"], "url": url,
+                                  "original_url": article.get("original_url") or ""}
+        independent.setdefault(publisher, publisher)
+        original = article.get("canonical_url")
+        if original:
+            other = originals.setdefault(original, publisher)
+            independent[root(independent, publisher)] = root(independent, other)
+        if wire := article.get("wire_source"):
+            wire_name = _source_name(wire)
+            key = root(publishers, names[wire_name]) if wire_name in names else wire_name
+            independent.setdefault(key, key)
+            independent[root(independent, publisher)] = root(independent, key)
+    return list(display.values()), len({root(independent, key) for key in display})
 
 
 def merge_event_groups(groups: list[dict], clusters: list[list[int]]) -> list[dict]:
@@ -140,76 +223,128 @@ def rank_events(groups: list[dict], previous: list[dict], *, cutoff: int,
             article["digest_signals"]["material_update"] for article in group["articles"]
         )
         group["signal"] = signal
-        publishers = {
-            _plain(article.get("source"), 100)
-            for article in group["articles"] if article.get("source")
-        }
+        sources, independent = source_records(group["articles"])
         first_seen = min(int(item.get("ingested_at") or cutoff) for item in group["articles"])
         age_hours = max(0, (cutoff - first_seen) / 3600)
         freshness = 5 if age_hours <= 6 else 3 if age_hours <= 24 else 0
-        group["score"] = (
-            signal["impact"] * 10
-            + min(3, max(0, len(publishers) - 1)) * 6
-            + signal["novelty"] * 5
-            + signal["evidence"] * 4
-            + freshness
-        )
-        group["publisher_count"] = len(publishers)
+        base = signal["impact"] * 10 + signal["novelty"] * 5 + signal["evidence"] * 4 + freshness
+        bonus = min(18, round(6 * math.log2(max(1, independent)), 3))
+        group.update(score=base + bonus, base_score=base, source_bonus=bonus, sources=sources,
+                     independent_sources=independent, publisher_count=len(sources))
         group["reason"] = ""
         if candidate_ids is not None and group["representative"]["id"] not in candidate_ids:
             group["reason"] = "outside semantic review"
+        elif group.get("prior_coverage"):
+            group["reason"] = "already covered"
         elif any(same_event(signal, old) for old in previous) and not signal["material_update"]:
             group["reason"] = "already covered"
         elif group["score"] < min_score and not (
             signal["impact"] >= 4 and signal["evidence"] >= 2
         ):
             group["reason"] = "below importance threshold"
-    eligible = sorted(
-        (group for group in groups if not group["reason"]),
-        key=lambda group: (
-            -group["score"], -group["publisher_count"],
-            -int(group["representative"].get("ingested_at") or 0),
-        ),
-    )
+    def rank_key(group):
+        return (-group["score"], -group["independent_sources"],
+                -int(group["representative"].get("ingested_at") or 0), group["anchor_id"])
+
+    eligible = sorted((group for group in groups if not group["reason"]), key=rank_key)
     selected = eligible[:max_events]
     for group in eligible[max_events:]:
         group["reason"] = "daily limit"
-    # Absolute scores identify standout events, but every day's digest should
-    # still contain the strongest distinct events up to the requested count.
-    # Yesterday's unchanged events remain ineligible.
     if len(selected) < min(min_events, max_events):
-        relative = sorted(
-            (group for group in groups
-             if group["reason"] == "below importance threshold"),
-            key=lambda group: (
-                -group["score"], -group["publisher_count"],
-                -int(group["representative"].get("ingested_at") or 0),
-            ),
-        )
+        relative = sorted((group for group in groups if group["reason"] == "below importance threshold"),
+                          key=rank_key)
         for group in relative[:min(min_events, max_events) - len(selected)]:
             group["reason"] = ""
             group["selection_basis"] = "relative ranking"
             selected.append(group)
-    return sorted(selected, key=lambda group: (
-        -group["score"], -group["publisher_count"],
-        -int(group["representative"].get("ingested_at") or 0),
-    ))
+    return sorted(selected, key=rank_key)
+
+
+def prepare_digest_copy(events: list[dict], definitions: list[dict]) -> None:
+    enabled = {item["category"]: item["label"] for item in definitions if item["category"] != "Uncategorized"}
+    for group in events:
+        category = group["representative"].get("category")
+        candidates = sorted({a.get("category") for a in group["articles"]
+                             if a.get("category") in enabled})
+        group["category_candidates"] = candidates
+        group["enabled_categories"] = enabled
+        fallback = category if category in enabled else "Uncategorized"
+        group["primary_category"] = candidates[0] if len(candidates) == 1 else fallback
+        group["category_source"] = "representative" if len(candidates) != 1 else "inherited"
+        group["facts"], group["fact_conflicts"] = collect_facts(group["articles"])
+
+
+def finish_digest_copy(events: list[dict], written: dict[int, dict]) -> None:
+    for group in events:
+        article = group["representative"]
+        item = written.get(article["id"], {})
+        facts = group["facts"]
+        category = item.get("primary_category")
+        if len(group["category_candidates"]) > 1:
+            if isinstance(category, str) and category in group["enabled_categories"]:
+                group.update(primary_category=category, category_source="ai")
+            else:
+                group["category_fallback"] = "invalid category" if category else "writing result missing category"
+        safe_title = render_fact_text(_plain(article.get("title"), 80), facts)
+        safe_summary = render_fact_text(_plain(article.get("summary"), 240), facts)
+        title = render_fact_text(item.get("headline"), facts)
+        summary = render_fact_text(item.get("sentence"), facts)
+        group["headline"] = _plain(title or safe_title or "事件报道", 80)
+        group["summary"] = _plain(summary or safe_summary or safe_title or "具体信息以各媒体报道为准。", 240)
+
+
+def event_record(group: dict) -> dict:
+    article = group["representative"]
+    keys = ("event_id", "headline", "summary", "primary_category", "score", "base_score",
+            "source_bonus", "sources", "independent_sources", "publisher_count", "facts",
+            "fact_conflicts", "prior_coverage", "category_candidates", "category_source",
+            "category_fallback", "review", "position")
+    facts = group.get("facts", [])
+    # A headline or summary can contain unrelated dates. Only use an explicit
+    # date in the cached event/action, or leave occurrence time unknown.
+    event_dates = {value for kind, value, _, _, state in atoms(
+        group["signal"].get("event", "") + "。 " + group["signal"].get("action", "")
+    ) if kind == "date" and state == "reported"}
+    dates = {f["value"] for f in facts if f["kind"] == "date" and f["status"] == "reported"
+             and not f["disputed"] and f["value"] in event_dates}
+    reported_date = next(iter(dates)) if len(dates) == 1 else None
+    return {**group["signal"], **{key: group[key] for key in keys if key in group},
+            "article_ids": sorted(a["id"] for a in group["articles"]),
+            "representative_article_id": article["id"],
+            "title": group.get("headline") or article.get("title"),
+            "original_title": article.get("original_title"), "ingested_at": article.get("ingested_at"),
+            "canonical_url": article.get("canonical_url"),
+            "event_time": reported_date, "time_precision": (
+                {1: "year", 2: "month-day", 3: "day"}[len(reported_date.split("-"))]
+                if reported_date else None
+            ),
+            "progress": [f["value"] for f in facts if f["kind"] == "stage" and not f["disputed"]],
+            "selection_basis": group.get("selection_basis", "threshold")}
+
+
+def _markdown_text(text: str) -> str:
+    return re.sub(r"([\\*\[\]`<>])", r"\\\1", text)
 
 
 def render_digest(events: list[dict], definitions: list[dict], written: dict[int, dict]) -> str:
     sections: dict[str, list[str]] = {}
     for event in events:
         article = event["representative"]
-        category = article.get("category") or "Uncategorized"
-        title = _plain(written.get(article["id"], {}).get("headline") or article.get("title"), 55)
-        sentence = _plain(
-            written.get(article["id"], {}).get("sentence")
-            or article.get("summary") or article.get("title"), 125
+        category = event.get("primary_category") or article.get("category") or "Uncategorized"
+        title = event.get("headline") or _plain(written.get(article["id"], {}).get("headline") or article.get("title"), 55)
+        sentence = event.get("summary") or _plain(
+            written.get(article["id"], {}).get("sentence") or article.get("summary") or article.get("title"), 125
         )
-        title = re.sub(r"([\\*\[\]`])", r"\\\1", title)
-        sentence = re.sub(r"([\\*\[\]`])", r"\\\1", sentence)
-        link = article.get("url") or ""
-        sections.setdefault(category, []).append(f"**{title}：** {sentence} [🔗]({link})")
+        links = " · ".join(
+            f"[{_markdown_text(source['media'])}]({source['url']})"
+            for source in event.get("sources", []) if source["url"]
+        )
+        if not links and (url := _article_link(article)):
+            links = f"[原文]({url})"
+        entry = f"**{_markdown_text(title)}：** {_markdown_text(sentence)}"
+        if links:
+            entry += f"　来源：{links}"
+        sections.setdefault(category, []).append(entry)
     lines = []
     rendered_categories = set()
     for definition in definitions:

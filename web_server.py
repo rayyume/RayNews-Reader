@@ -19,7 +19,7 @@ import requests
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 from zoneinfo import ZoneInfo
 
 from ai_result_updates import ensure_result_versions, read_updates, track_generation, result_state
@@ -65,8 +65,9 @@ from auth_validation import is_valid_email
 from image_validation import detect_image_content_type
 from ai_service import AIService, _redact_api_error, validate_ai_endpoint_base_url
 from digest_engine import (MAX_DIGEST_EVENTS, SEMANTIC_CANDIDATE_LIMIT, SIGNAL_VERSION,
-                           merge_event_groups, normalize_signals, group_events,
-                           rank_events, render_digest)
+                           SNAPSHOT_VERSION, normalize_signals, group_events, rank_events,
+                           render_digest, prepare_digest_copy, finish_digest_copy, event_record)
+from digest_review import review_events
 from daily_summary_config import (DEFAULT_HOUR as DAILY_SUMMARY_HOUR, DEFAULT_MINUTE as DAILY_SUMMARY_MINUTE,
                                   get_config as get_daily_summary_config, save_config as save_daily_summary_config)
 from network_safety import UnsafeUrlError, assert_ai_endpoint_url, assert_public_http_url
@@ -2093,18 +2094,63 @@ def _previous_digest_signals(date_str: str) -> list[dict]:
     if not os.path.exists(NEWS_DB):
         return []
     _init_daily_summary_global_table()
-    previous = (_dt.date.fromisoformat(date_str) - _dt.timedelta(days=1)).isoformat()
     with _news_db_conn() as conn:
-        rows = conn.execute(
-            "SELECT event_json FROM daily_digest_events WHERE date = ? AND selected = 1", (previous,)
-        ).fetchall()
+        rows = conn.execute("""
+            SELECT e.date, e.representative_article_id, e.event_json
+            FROM daily_digest_events e
+            JOIN (SELECT date FROM daily_summary_global WHERE date < ? ORDER BY date DESC LIMIT 7) d
+            ON d.date = e.date WHERE e.selected = 1
+            ORDER BY e.date DESC, e.representative_article_id
+        """, (date_str,)).fetchall()
     result = []
-    for row in rows:
+    for day, article_id, encoded in rows:
         try:
-            result.append(json.loads(row[0]))
+            event = json.loads(encoded)
         except (TypeError, json.JSONDecodeError):
             continue
+        if isinstance(event, dict) and event.get("event"):
+            result.append({**event, "digest_date": day, "representative_article_id": article_id,
+                           "event_id": event.get("event_id") or f"article-{article_id}"})
     return result
+
+
+def _load_finalized_digest(date_str: str) -> dict | None:
+    """Read one complete immutable generation from the same SQLite snapshot."""
+    if not os.path.exists(NEWS_DB):
+        return None
+    with _news_db_conn() as conn:
+        conn.execute("BEGIN")
+        try:
+            row = conn.execute("SELECT stats FROM daily_summary_global WHERE date = ?", (date_str,)).fetchone()
+            stats = json.loads(row[0]) if row else {}
+            snapshot = stats.get("snapshot")
+            if not snapshot or snapshot.get("state") != "finalized":
+                return None
+            events = [json.loads(row[0]) for row in conn.execute(
+                "SELECT event_json FROM daily_digest_events WHERE date = ? AND selected = 1", (date_str,)
+            )]
+            by_id = {event["event_id"]: event for event in events}
+            if set(by_id) != set(snapshot["event_ids"]) or len(events) != len(snapshot["event_ids"]):
+                return None
+            return {**snapshot, "digest_date": date_str, "events": [by_id[key] for key in snapshot["event_ids"]]}
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return None
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc):
+                return None
+            raise
+
+
+def _digest_ai_service(job: str, config: dict):
+    return _SystemAIService(job, api_key=config["api_key"], endpoint=config["endpoint"],
+                            model=config["model"], provider_type=config.get("provider_type", "openai"))
+
+
+def _review_digest_pairs(config: dict, pairs: list[dict], timeout: int):
+    service = _digest_ai_service("日报去重", config)
+    service.connect_timeout = min(5, timeout)
+    service.request_timeout = timeout
+    return service.compare_digest_pairs(pairs)
 
 
 @app.route("/admin/daily-digest/events", methods=["GET"])
@@ -2118,6 +2164,9 @@ def admin_daily_digest_events():
         return jsonify({"error": "invalid date"}), 400
     if not os.path.exists(NEWS_DB):
         return jsonify({"date": date_str, "events": []})
+    if request.args.get("include_events") == "0":
+        saved = _get_daily_summary_global_cache(date_str) or {}
+        return jsonify({"date": date_str, "stats": saved.get("stats", {})})
     _init_daily_summary_global_table()
     with _news_db_conn() as conn:
         conn.row_factory = sqlite3.Row
@@ -2126,7 +2175,8 @@ def admin_daily_digest_events():
             "FROM daily_digest_events WHERE date = ? "
             "ORDER BY selected DESC, score DESC, representative_article_id", (date_str,)
         ).fetchall()
-    return jsonify({"date": date_str, "events": [
+    saved = _get_daily_summary_global_cache(date_str) or {}
+    return jsonify({"date": date_str, "stats": saved.get("stats", {}), "events": [
         {**dict(row), "event": json.loads(row["event_json"])} for row in rows
     ]})
 
@@ -2210,11 +2260,7 @@ def _save_daily_summary_global_cache(date_str: str, summary: str,
                     "(date, representative_article_id, event_json, score, reason, selected) "
                     "VALUES (?, ?, ?, ?, ?, ?)",
                     [(date_str, group["representative"]["id"],
-                      json.dumps({**group["signal"],
-                                  "article_ids": [a["id"] for a in group["articles"]],
-                                  "publisher_count": group["publisher_count"],
-                                  "selection_basis": group.get("selection_basis", "threshold")},
-                                 ensure_ascii=False), group["score"],
+                      json.dumps(event_record(group), ensure_ascii=False), group["score"],
                       group["reason"], int(not group["reason"])) for group in events],
                 )
             conn.commit()
@@ -2263,13 +2309,8 @@ def _generate_daily_summary_global(date_str: str) -> dict | None:
         return None
 
     try:
-        svc = _SystemAIService(
-            "每日总结",
-            api_key=sys_config["api_key"],
-            endpoint=sys_config["endpoint"],
-            model=sys_config["model"],
-            provider_type=sys_config.get("provider_type", "openai"),
-        )
+        generation_started = time.monotonic()
+        svc = _digest_ai_service("每日总结", sys_config)
         start, cutoff = _digest_window(date_str)
         definitions = _digest_category_definitions()
         missing = [article for article in articles if not article.get("digest_signals")]
@@ -2308,27 +2349,16 @@ def _generate_daily_summary_global(date_str: str) -> dict | None:
         if signal_failures == len(articles):
             raise RuntimeError("AI event signal generation failed")
         groups = group_events(articles)
-        previous = _previous_digest_signals(date_str)
-        candidates = rank_events(
-            groups, previous, cutoff=cutoff,
-            max_events=SEMANTIC_CANDIDATE_LIMIT, min_events=SEMANTIC_CANDIDATE_LIMIT,
+        candidates = rank_events(groups, [], cutoff=cutoff,
+                                 max_events=SEMANTIC_CANDIDATE_LIMIT, min_events=SEMANTIC_CANDIDATE_LIMIT)
+        groups, review = review_events(
+            groups, candidates, _previous_digest_signals(date_str),
+            lambda pairs, timeout: _review_digest_pairs(sys_config, pairs, timeout),
         )
-        reviewed_ids = None
-        semantic_merges = 0
-        semantic_fallback = False
-        if len(candidates) > 1:
-            try:
-                clusters = svc.cluster_digest_events(candidates)
-                groups = merge_event_groups(groups, clusters)
-                reviewed_ids = {group["representative"]["id"] for group in candidates}
-                semantic_merges = sum(len(cluster) - 1 for cluster in clusters)
-            except Exception as exc:
-                semantic_fallback = True
-                app.logger.warning("Daily digest deduplication failed: %s", _redact_api_error(str(exc)))
-        selected = rank_events(
-            groups, previous, cutoff=cutoff,
-            min_events=MAX_DIGEST_EVENTS, candidate_ids=reviewed_ids,
-        )
+        selected = rank_events(groups, [], cutoff=cutoff, min_events=MAX_DIGEST_EVENTS)
+        prepare_digest_copy(selected, definitions)
+        for position, group in enumerate(selected, 1):
+            group["position"] = position
         written = {}
         writing_failures = 0
         for offset in range(0, len(selected), 10):
@@ -2337,14 +2367,30 @@ def _generate_daily_summary_global(date_str: str) -> dict | None:
             except Exception as exc:
                 writing_failures += 1
                 app.logger.warning("Daily digest writing batch failed: %s", _redact_api_error(str(exc)))
+        finish_digest_copy(selected, written)
         summary = render_digest(selected, definitions, written)
+        snapshot = {
+            "version": SNAPSHOT_VERSION, "generation_id": uuid.uuid4().hex,
+            "generated_at": _dt.datetime.now(_dt.timezone.utc).isoformat(), "state": "finalized",
+            "timezone": get_daily_summary_config()["timezone"], "window_start": start, "window_end": cutoff,
+            "event_ids": [group["event_id"] for group in selected],
+            "categories": {item["category"]: item["label"] for item in definitions},
+        }
         stats = {"total_articles": len(articles), "events": len(groups),
-                 "articles_after_dedup": len(groups),
-                 "selected_events": len(selected), "missing_signals": len(missing),
-                 "signal_fallbacks": signal_failures, "writing_fallback_batches": writing_failures,
-                 "semantic_merges": semantic_merges, "semantic_dedup_fallback": semantic_fallback,
+                 "articles_after_dedup": len(groups), "selected_events": len(selected),
+                 "missing_signals": len(missing), "signal_fallbacks": signal_failures,
+                 "writing_fallback_batches": writing_failures,
+                 "semantic_merges": review["same_day_merges"],
+                 "semantic_dedup_fallback": review["state"] == "rules_only",
                  "semantic_review_candidates": len(candidates) if len(candidates) > 1 else 0,
-                 "event_selection_scope": "semantic_review" if reviewed_ids is not None else "all_rule_grouped_events",
+                 "event_selection_scope": "all_rule_grouped_events",
+                 "semantic_review": review,
+                 "rule_merges": len(articles) - len(groups) - review["same_day_merges"],
+                 "cross_category_events": sum(len(g["category_candidates"]) > 1 for g in selected),
+                 "ai_primary_categories": sum(g["category_source"] == "ai" for g in selected),
+                 "primary_category_fallbacks": sum(bool(g.get("category_fallback")) for g in selected),
+                 "elapsed_ms": round(1000 * (time.monotonic() - generation_started)),
+                 "snapshot": snapshot,
                  "selected_articles_with_summary": sum(
                      bool(group["representative"].get("summary")) for group in selected
                  ),
@@ -4348,6 +4394,34 @@ def _dedup_articles(articles: list[dict]) -> list[dict]:
     return untitled + list(best_by_title.values())
 
 
+def _attach_digest_source_evidence(article):
+    from fetcher import bottom_source_links
+    from source_categories import lookup_source_by_domain
+
+    domain = article.get("publisher_domain")
+    origin = article.get("origin_source") or ""
+    for link in bottom_source_links(article.get("body_html")):
+        if link["via"] and link["group"] in {"路透社", "美联社", "法新社"}:
+            article["wire_source"] = link["group"]
+        if (link["domain"] and link["domain"] == domain and not link["via"]
+                and not article.get("original_url")):
+            parsed = urlsplit(link["url"])
+            if parsed.path.strip("/"):
+                article["original_url"] = link["url"]
+                query = [(key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+                         if not key.lower().startswith("utm_") and key.lower() not in {"fbclid", "gclid"}]
+                article["canonical_url"] = urlunsplit((
+                    "https", parsed.hostname.removeprefix("www."), parsed.path.rstrip("/"),
+                    urlencode(sorted(query)), "",
+                ))
+    attribution = lookup_source_by_domain([origin])
+    if attribution and attribution[0] in {"路透社", "美联社", "法新社"}:
+        article["wire_source"] = attribution[0]
+    elif re.fullmatch(r"路透社|美联社|法新社|Reuters|Associated Press|AFP", origin.strip(), re.I):
+        article["wire_source"] = {"reuters": "路透社", "associated press": "美联社",
+                                  "afp": "法新社"}.get(origin.strip().lower(), origin.strip())
+
+
 def _fetch_articles_by_date(date_str: str, include_ai_summary: bool = True) -> list[dict]:
     """Fetch all arrivals in the digest cutoff window with cached event signals."""
     import sqlite3
@@ -4359,7 +4433,7 @@ def _fetch_articles_by_date(date_str: str, include_ai_summary: bool = True) -> l
         start, cutoff = _digest_window(date_str)
         with _news_db_conn() as conn:
             conn.row_factory = sqlite3.Row
-            ensure_article_source_columns(conn)
+            ensure_article_schema(conn)
             init_source_categories(conn)
             summary_expr = (
                 "COALESCE(NULLIF(r.summary, ''), a.summary)"
@@ -4367,7 +4441,10 @@ def _fetch_articles_by_date(date_str: str, include_ai_summary: bool = True) -> l
             )
             rows = conn.execute(
                 "SELECT a.id, a.title, COALESCE(NULLIF(a.group_source, ''), a.source) AS source, "
-                "a.origin_source, a.date, a.time, a.body_html, a.ingested_at, "
+                "a.origin_source, a.publisher_domain, a.date, a.time, a.body_html, a.ingested_at, "
+                "a.original_title, a.title_source, "
+                "COALESCE(NULLIF(r.translated_title_summary, ''), NULLIF(r.title_translation, ''), "
+                "NULLIF(r.title_summary, '')) AS standard_title, "
                 f"{summary_expr} AS summary, "
                 "a.telegraph_url, r.digest_signals_json, r.digest_signals_version, "
                 "COALESCE(d.category, ?) AS category "
@@ -4387,6 +4464,8 @@ def _fetch_articles_by_date(date_str: str, include_ai_summary: bool = True) -> l
                     if article["digest_signals_version"] == SIGNAL_VERSION else None)
             except (TypeError, json.JSONDecodeError):
                 article["digest_signals"] = None
+            article["original_title"] = source_article_title(article)
+            _attach_digest_source_evidence(article)
             article["url"] = article_permalink(article.get("date") or "", article["id"], article_origin)
             result.append(article)
         return result
@@ -6852,6 +6931,43 @@ register_tts_routes(app, _tts_article, _tts_result, lambda: os.path.abspath(NEWS
 
 # ─── Main ─────────────────────────────────────────────────────
 
+from podcast_jobs import PodcastJobs
+from podcast_routes import register_podcast_routes
+from tts_service import configured as tts_configured, get_podcast_config
+
+
+def _podcast_text_service(model):
+    config = get_system_ai_config() or {}
+    if not (config.get("enabled") and config.get("api_key")):
+        raise RuntimeError("系统 AI 未配置或未启用")
+    return _digest_ai_service("Podcast", {**config, "model": model or config["model"]})
+
+
+def _podcast_voice_config():
+    from podcast_jobs import PodcastError
+    config = get_podcast_config()
+    if not tts_configured(config):
+        raise PodcastError("请先配置 Podcast 语音服务")
+    return config
+
+
+def _podcast_jobs():
+    return PodcastJobs(Path(DATA_DIR) / "podcast", lambda: get_daily_summary_config()["timezone"],
+                       lambda day: _load_finalized_digest(day), _podcast_text_service, _podcast_voice_config)
+
+
+def _podcast_loop():
+    while True:
+        try:
+            _podcast_jobs().tick(public_origin=public_site_origin())
+        except Exception:
+            app.logger.exception("Podcast scheduler failed")
+        time.sleep(15)
+
+
+register_podcast_routes(app, _podcast_jobs)
+
+
 if __name__ == "__main__":
     get_db()  # Complete account migration before starting any jobs.
     from tts_cache import cache as tts_cache
@@ -6863,6 +6979,7 @@ if __name__ == "__main__":
     _init_daily_summary_failures_table()
     import threading as _th
     _th.Thread(target=_daily_summary_loop, daemon=True).start()
+    _th.Thread(target=_podcast_loop, daemon=True).start()
     _th.Thread(target=_auto_summary_loop, daemon=True).start()
     _th.Thread(target=_auto_translation_loop, daemon=True).start()
     _th.Thread(target=_auto_title_process_loop, daemon=True).start()
