@@ -6,7 +6,7 @@ A lightweight self-hosted AI news reader built on Telegram
   <a href="README.md">🇨🇳 中文</a> | <b>🇺🇸 English</b>
 </p>
 
-An AI-powered self-hosted news reader: it pulls news from a public Telegram channel and serves it as a responsive web app and PWA, with an optional AI API for summaries, translation, daily digests and text-to-speech.
+An AI-powered self-hosted news reader: it pulls news from a public Telegram channel and serves it as a responsive web app and PWA, with an optional AI API for summaries, translation, daily digests, text-to-speech and podcast generation.
 
 > **⚠️ Prerequisite: RayNews only reads a public Telegram channel — it does not push RSS content into one.**
 > First set up a public channel, then use [RSS-to-Telegram-Bot](https://github.com/Rongronggg9/RSS-to-Telegram-Bot), another bot, or manual posts to turn your news sources into channel messages. RayNews reads from that channel.
@@ -47,6 +47,7 @@ The server-side API is configured once by the administrator and granted per user
 - **Translation**: English titles and bodies translated into Chinese, original and translation shown independently
 - **Daily digest**: a daily roundup of the previous day's news, delivered in-app, by email, or both
 - **Text-to-speech**: reads the title, summary and body aloud, with segmented streaming, playback speed, previous/next article and background playback
+- **Daily podcast**: turns the previous day's digest into an episode — AI script, synthesized speech (your own TTS service required), optional background music and chapters; preview it, then publish to Cloudflare R2 with an RSS feed ready for Spotify and other podcast apps
 
 ## Quick Start
 
@@ -111,6 +112,7 @@ Other common tasks:
 - **Digest settings**: change the generation time and delivery channel under **AI service → Daily digest**; saved settings apply immediately without a restart
 - **Resources and cleanup**: check resource usage and temporary audio size under **System maintenance**, and delete historical articles by date
 - **Invites**: generate invite codes for new users; the first account to register becomes the administrator
+- **Podcast**: configure voice synthesis, background music, the daily generation time and Spotify publishing (Cloudflare R2 bucket and public domain) under **AI service → Podcast**; once the first episode is published, submit the RSS URL to Spotify for Creators
 
 ### Regular user
 
@@ -183,7 +185,7 @@ See [architecture and migration notes](docs/architecture.md) for details.
 
 - [ ] Bundled [RSStT](https://github.com/Rongronggg9/RSS-to-Telegram-Bot) integration, no separate deployment
 - [ ] Keyword filtering
-- [ ] News podcast generation
+- [x] News podcast generation
 - [ ] Native iOS client
 
 ## License
