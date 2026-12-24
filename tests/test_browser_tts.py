@@ -351,7 +351,7 @@ def test_admin_config_defaults_and_secret_fields(browser):
         page.locator('#ttsReturnDownloadLink').check()
         expect(page.locator('#ttsDownloadFormat')).to_have_value('MP3')
         expect(page.locator('#ttsDownloadFormat')).to_have_attribute('readonly','')
-        page.locator('.tts-normalization summary').click()
+        page.locator('#adminTabTts .tts-normalization summary').click()
         page.locator('#ttsNormalizationDefault').uncheck()
         page.locator('#ttsUnitNormalization').check()
         page.locator('#ttsUrlNormalization').uncheck()

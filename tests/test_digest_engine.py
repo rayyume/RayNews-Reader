@@ -295,7 +295,7 @@ def test_generation_persists_selected_and_rejected_events(tmp_path, monkeypatch,
         (1, "甲报", "A公司公布重大决定"),
         (2, "乙报", "A公司公布重大决定"),
         (3, "丙报", "普通消息"),
-        (4, "丁报", "StarCo Board approves its biggest decision"),
+        (4, "丁报", "重大决定获董事会批准"),
     ]:
         conn.execute("INSERT INTO articles "
                      "(id, title, source, group_source, date, timestamp, ingested_at, summary) "
@@ -321,13 +321,13 @@ def test_generation_persists_selected_and_rejected_events(tmp_path, monkeypatch,
                 "headline": "重大决定", "sentence": "A公司公布重大决定。"
             } for g in events}
 
-        def cluster_digest_events(self, events):
-            assert len(events) == 3
+        def compare_digest_pairs(self, pairs):
             if fallback:
                 raise ValueError("invalid deduplication result")
-            original = next(group["representative"]["id"] for group in events
-                            if len(group["articles"]) == 2)
-            return [[original, 4]]
+            return [{"id": pair["id"], "verdict": "same_progress"
+                     if {pair["left"]["title"], pair["right"]["title"]}
+                     == {"A公司公布重大决定", "重大决定获董事会批准"} else "different_progress"}
+                    for pair in pairs]
 
     monkeypatch.setattr(web_server, "AIService", FakeService)
     monkeypatch.setattr(web_server, "get_system_ai_config", lambda: {
@@ -342,9 +342,10 @@ def test_generation_persists_selected_and_rejected_events(tmp_path, monkeypatch,
     assert result["stats"]["semantic_review_candidates"] == 3
     assert result["stats"]["semantic_merges"] == (0 if fallback else 1)
     assert result["stats"]["semantic_dedup_fallback"] is fallback
-    assert result["stats"]["event_selection_scope"] == (
-        "all_rule_grouped_events" if fallback else "semantic_review"
-    )
+    assert result["stats"]["event_selection_scope"] == "all_rule_grouped_events"
+    snapshot = web_server._load_finalized_digest("2026-09-23")
+    assert snapshot["state"] == "finalized" and len(snapshot["events"]) == expected_count
+    assert [event["position"] for event in snapshot["events"]] == list(range(1, expected_count + 1))
     assert "重大决定" in result["summary"]
     with sqlite3.connect(db_path) as check:
         audit = check.execute("SELECT selected, reason FROM daily_digest_events ORDER BY selected DESC").fetchall()

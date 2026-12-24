@@ -60,6 +60,42 @@ def enable(client, admin, user):
     models.set_user_settings(user, view_tts=1)
 
 
+def test_podcast_voice_is_independent_and_test_never_creates_an_episode(app, monkeypatch, tmp_path):
+    import podcast_routes
+    client, admin, reader, user, _ = app
+    monkeypatch.setattr(web_server, 'DATA_DIR', str(tmp_path))
+    enable(client, admin, user)
+    route = '/admin/podcast/tts-config'
+    test = '/admin/podcast/test'
+    assert client.get(route, headers=reader).status_code == 403
+    assert client.post(test, headers=reader).status_code == 403
+    assert not client.get(route, headers=admin).json['available']
+    assert client.post(test, headers=admin).status_code == 409
+
+    saved = client.put(route, headers=admin, json={
+        'endpoint':'https://podcast-tts.example.test/v1', 'auth_type':'authorization',
+        'authorization':'Bearer podcast-test', 'voice':'zf_001(0.7)+zf_022(0.3)', 'speed':1.25,
+    })
+    assert saved.status_code == 200 and saved.json['available'] and saved.json['has_authorization']
+    assert {'authorization', 'password', 'revision'}.isdisjoint(saved.json)
+    assert tts_service.get_config()['endpoint'] == 'https://tts.example.test/v1'
+    assert tts_service.get_config()['password'] == 'secret'
+    assert web_server._podcast_voice_config()['speed'] == 1.25
+    assert web_server._podcast_voice_config()['authorization'] == 'Bearer podcast-test'
+
+    def sample(config, text, target, **_kwargs):
+        assert config['endpoint'] == 'https://podcast-tts.example.test/v1'
+        assert config['authorization'] == 'Bearer podcast-test'
+        assert config['speed'] == 1.25 and '测试' in text
+        target.write_bytes(MP3)
+
+    monkeypatch.setattr(podcast_routes, 'synthesize', sample)
+    response = client.post(test, headers=admin)
+    assert response.data == MP3 and response.mimetype == 'audio/mpeg'
+    assert response.headers['Cache-Control'] == 'private, no-store'
+    assert client.get('/admin/podcast/episodes', headers=admin).json == {'episodes': []}
+
+
 def ready(cache, job_id):
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline:

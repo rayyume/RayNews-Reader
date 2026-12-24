@@ -34,6 +34,7 @@ DEFAULT_CONFIG = {
     "revision": "initial",
 }
 CONFIG_KEY = "system_tts_config"
+PODCAST_CONFIG_KEY = "podcast_tts_config"
 
 
 class TTSError(Exception):
@@ -42,10 +43,10 @@ class TTSError(Exception):
         self.code, self.status, self.admin_detail = code, status, admin_detail
 
 
-def get_config():
+def get_config(*, config_key=CONFIG_KEY):
     from models import get_app_state
     try:
-        stored = json.loads(get_app_state(CONFIG_KEY, "{}"))
+        stored = json.loads(get_app_state(config_key, "{}"))
     except (ValueError, TypeError):
         stored = {}
     config = {**DEFAULT_CONFIG, **(stored if isinstance(stored, dict) else {})}
@@ -54,6 +55,14 @@ def get_config():
     if config["download_format"] is not None:
         config["download_format"] = "mp3"
     return config
+
+
+def worker_count():
+    try:
+        count = int(os.environ.get("TTS_WORKERS", "2"))
+    except (TypeError, ValueError):
+        return 2
+    return count if 1 <= count <= 8 else 2
 
 
 def configured(config=None):
@@ -70,7 +79,7 @@ def public_config(config):
             "has_authorization": bool(config.get("authorization")), "available": configured(config)}
 
 
-def save_config(data):
+def save_config(data, *, config_key=CONFIG_KEY):
     from models import get_db
     allowed = set(DEFAULT_CONFIG) - {"revision"}
     clears = {"clear_password", "clear_authorization"}
@@ -102,7 +111,7 @@ def save_config(data):
     db = get_db()
     db.execute("BEGIN IMMEDIATE")
     try:
-        config = get_config()
+        config = get_config(config_key=config_key)
         for key, value in data.items():
             if key in allowed and (key not in {"password", "authorization"} or value):
                 config[key] = value.strip() if isinstance(value, str) and key != "password" else value
@@ -135,12 +144,25 @@ def save_config(data):
         config["revision"] = uuid.uuid4().hex
         db.execute("INSERT INTO app_state(key,value,updated_at) VALUES(?,?,datetime('now')) "
                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
-                   (CONFIG_KEY, json.dumps(config, ensure_ascii=False)))
+                   (config_key, json.dumps(config, ensure_ascii=False)))
         db.commit()
         return config
     except Exception:
         db.rollback()
         raise
+
+
+def get_podcast_config():
+    return {**get_config(config_key=PODCAST_CONFIG_KEY), "enabled": True}
+
+
+def save_podcast_config(data):
+    if not isinstance(data, dict) or "enabled" in data:
+        raise ValueError("Podcast 语音设置格式无效")
+    # Activation belongs to the scheduling settings. Save incomplete profiles
+    # so credentials can be staged or cleared independently.
+    config = save_config({**data, "enabled": False}, config_key=PODCAST_CONFIG_KEY)
+    return {**config, "enabled": True}
 
 
 _ACTION = re.compile(r"^(?:点击(?:这里|此处)?(?:查看|阅读|下载|打开)?(?:原文|全文|更多)?|查看原文|阅读原文|阅读全文|返回顶部|分享(?:到.*)?|订阅|关注我们|read more|click here|share|subscribe)[\s。.!！›»→]*$", re.I)
@@ -227,6 +249,7 @@ def _spoken_paragraphs(lines):
 def digest_listening_text(date, content):
     # Markdown supplies paragraph, heading and list boundaries before the
     # same content cleanup used for articles. Link icons are discarded there.
+    content = re.sub(r"(?m)　来源：\[[^\n]*$", "", content)
     lines = listening_lines(markdown(content))
     if not lines:
         raise TTSError("TTS_EMPTY_CONTENT", "这份每日总结暂无可供语音阅读的内容", 422)

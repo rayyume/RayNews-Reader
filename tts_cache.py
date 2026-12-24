@@ -16,7 +16,7 @@ from pathlib import Path
 
 from tts_audio import MP3Stream
 from tts_preparation import WAIT_SECONDS, speech_preparation, speech_segments
-from tts_service import TTSError, synthesize
+from tts_service import TTSError, synthesize, worker_count
 
 
 def _env_limit(name, default, minimum, maximum):
@@ -34,7 +34,7 @@ class TTSCache:
         if max_bytes is None:
             max_bytes = _env_limit("TTS_CACHE_MAX_MB", 256, 64, 2048) * 1024 * 1024
         if workers is None:
-            workers = _env_limit("TTS_WORKERS", 2, 1, 8)
+            workers = worker_count()
         self.ttl, self.max_bytes = ttl, max_bytes
         self.lock = threading.RLock()
         self.changed = threading.Condition(self.lock)

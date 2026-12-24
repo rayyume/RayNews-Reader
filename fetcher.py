@@ -978,7 +978,7 @@ def bottom_source_links(content: str) -> list[dict]:
             match = lookup_source_by_domain([domain]) if domain else None
             items.append({"group": match[0] if match else (domain or label),
                           "label": label, "domain": domain, "via": via and not plain_via,
-                          "telegram": telegram})
+                          "telegram": telegram, "url": href})
             # Only the first valid link after "via" is an attribution.
             via = False
     return items
