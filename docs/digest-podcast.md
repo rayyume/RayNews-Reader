@@ -8,6 +8,8 @@
 2. 设置每日生成时间并开启 Podcast。到点后按服务端 `TZ` 读取上一日的已定稿结构化日报，单集标题和开场日期也使用同一时区。同一日报日期共用一条节目记录。`.env` 的 `PODCAST_GENERATE_AT=07:00` 提供首次配置的默认时间。
 3. 单集标题按播出日期使用 `YYMMDD-RayNews全球每日新闻总结`。AI 在同一次请求中生成口播稿和单集简介。简介按实际栏目各写一段，服务端沿用日报的重要性排序，为每条新闻保留一则最多 10 个字符的短语。模型未给出有效短语时，十字以内的原标题可直接使用，其余提示读者查看当日日报。服务端加上日报日期和栏目名称，发布时写入 RSS。
 
+容器从固定版本的 FFmpeg 源码构建音频子集，保留 MP3、常用 PCM/ADPCM WAV、内部 FLAC、混音和响度校验。最终镜像携带 `ffmpeg`、`ffprobe` 和 MP3 编码库 `libmp3lame0`，编译工具只在构建阶段使用。源码版本、SHA-256 与编译参数记录在 `Dockerfile`。 [FFmpeg 7.1.6 源码](https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz) · [FFmpeg 许可证](https://ffmpeg.org/legal.html)
+
 ## 音乐与持久化
 
 将背景音乐放在 `DATA_DIR/podcast/assets/background/`。默认 Compose 项目中的宿主机路径是 `./data/podcast/assets/background/`。目录直接放 MP3 或 WAV，进程需要读取权限。节目开启随机背景音乐时，每期首次生成随机选择一首，保存在该期任务记录中。重试和修订沿用已选曲目。目录为空时生成纯口播节目。背景音乐的平均电平与旁白对齐。说话时按 `background_volume` 压低，默认 12%。短音乐循环至节目结束，并在开头和结尾淡入淡出。
