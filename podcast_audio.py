@@ -6,6 +6,7 @@ from array import array
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
+import logging
 import math
 from pathlib import Path
 import re
@@ -15,8 +16,8 @@ import sys
 import tempfile
 import wave
 
-from podcast_preparation import prepare_spoken, speech_chunks
-from podcast_script import ENGLISH_SIGNOFF
+from podcast_preparation import prepare_spoken, speech_chunks, speech_phrases
+from podcast_script import speech_units
 from tts_service import synthesize, worker_count
 
 
@@ -25,16 +26,15 @@ AUDIO_MIME = "audio/mpeg"
 MUSIC_FORMATS = {".mp3": "mp3", ".wav": "wav"}
 MUSIC_LEAD = 2.4
 MUSIC_TAIL = 2.8
-NEWS_STORY_GAP = 1.5
-NEWS_SECTION_GAP = 3.0
+NEWS_STORY_GAP = .95
+NEWS_SECTION_GAP = 1.15
 PODCAST_LOUDNESS_LUFS = -16.0
 PODCAST_MAX_TRUE_PEAK_DBTP = -1.0
 _MASTER_LOUDNESS_RANGE = 11
-_SECTION_GAP = .65
-_INTRO_PHRASE_GAP = .8
-_OUTRO_PHRASE_GAP = .65
-_STORY_PHRASE_GAP = .55
-_STORY_PHRASE_LIMIT = 112
+_SECTION_GAP = .72
+_INTRO_PHRASE_GAP = .55
+_PHRASE_GAPS = {"sentence": .51, "clause": .22, "semicolon": .30, "forced": .12}
+_STORY_PHRASE_LIMIT = 60
 _QUIET_FRAME_SECONDS = .02
 _QUIET_PEAK = 128
 _CUE_LEAD = .9
@@ -44,6 +44,12 @@ _MUSIC_RELEASE = .32
 
 class AudioError(RuntimeError):
     pass
+
+
+class SegmentError(AudioError):
+    def __init__(self, message, keys):
+        super().__init__(message)
+        self.keys = set(keys)
 
 
 def fingerprint(value) -> str:
@@ -187,7 +193,7 @@ def _mean_db(inputs, *, seconds=None, speech_only=False):
     raise AudioError("无法测量音频响度")
 
 
-def _background_mix(inputs, track, elapsed, volume, speech_ranges):
+def _background_mix(inputs, track, elapsed, volume, speech_ranges, transitions):
     voice = _mean_db(inputs, speech_only=True)
     music = _mean_db(_music_input(track, loop=False), seconds=45)
     if music < -80:
@@ -202,7 +208,16 @@ def _background_mix(inputs, track, elapsed, volume, speech_ranges):
         f"({end + _MUSIC_RELEASE:.3f}-t)/{_MUSIC_RELEASE}),0,1)"
         for start, end in speech_ranges
     ]
-    envelope = f"1-{1 - speech_volume:.3f}*min(1,{' + '.join(ducks) or '0'})"
+    # Keep the music bed below speech between news stories. Restore the
+    # original level at the opening and closing, with a gentler chapter cue.
+    story_gap = max(speech_volume, 10 ** (-8 / 20))
+    section_gap = max(story_gap, 10 ** (-4 / 20))
+    body_start = max(0, speech_ranges[0][0] - _MUSIC_ATTACK) if speech_ranges else MUSIC_LEAD
+    body_end = speech_ranges[-1][1] + _MUSIC_RELEASE if speech_ranges else total - MUSIC_TAIL
+    body = f"clip(min((t-{body_start:.3f})/.25,({body_end:.3f}-t)/.25),0,1)"
+    cues = [f"clip(min((t-{start:.3f})/.2,({end:.3f}-t)/.2),0,1)" for start, end in transitions]
+    ceiling = f"1-({1-story_gap:.4f}-{section_gap-story_gap:.4f}*min(1,{' + '.join(cues) or '0'}))*{body}"
+    envelope = f"{speech_volume:.3f}+(({ceiling})-{speech_volume:.3f})*(1-min(1,{' + '.join(ducks) or '0'}))"
     filters = (
         f"[0:a]adelay={round(MUSIC_LEAD * 1000)},apad=pad_dur={MUSIC_TAIL}[voice];"
         f"[1:a]aresample={RATE},aformat=channel_layouts=mono,"
@@ -212,7 +227,8 @@ def _background_mix(inputs, track, elapsed, volume, speech_ranges):
     )
     return (*_music_input(track), "-filter_complex", filters), {
         "music_source_dbfs": music, "speech_dbfs": voice, "music_gain_db": round(gain, 2),
-        "music_gap_dbfs": round(music + gain, 2),
+        "music_gap_dbfs": round(music + gain + 20 * math.log10(story_gap), 2),
+        "music_section_gap_dbfs": round(music + gain + 20 * math.log10(section_gap), 2),
         "music_under_speech_dbfs": round(music + gain + 20 * math.log10(speech_volume), 2),
         "intro_seconds": MUSIC_LEAD, "outro_seconds": MUSIC_TAIL,
     }
@@ -237,22 +253,78 @@ def _edge_silence(path, *, at_start, limit):
     return len(samples) / rate
 
 
-def _speech_parts(segment):
+def _phrases(segment):
     key, spoken = segment["key"], segment["spoken"]
     if key == "intro":
-        groups = re.split(r"(?<=。)(?=接下来[，,])", spoken, maxsplit=1)
-    elif key == "outro" and spoken.endswith(ENGLISH_SIGNOFF):
-        groups = [spoken.removesuffix(ENGLISH_SIGNOFF), ENGLISH_SIGNOFF]
+        groups = re.split(r"(?<=。)(?=接下来)", spoken, maxsplit=1)
     else:
         groups = [spoken]
     limit = _STORY_PHRASE_LIMIT if key.startswith("article-") else 340
-    return [part for group in groups for part in speech_chunks(group, maximum=limit)]
+    return [part for group in groups for part in speech_phrases(group, maximum=limit)]
 
 
-def _speech_joins(scratch, parts, target):
+def _speech_parts(segment):
+    return [part.text for part in _phrases(segment)]
+
+
+def _phrase_gaps(segment):
+    return [(_INTRO_PHRASE_GAP if segment["key"] == "intro" else _PHRASE_GAPS[part.boundary])
+            for part in _phrases(segment)[:-1]]
+
+
+def _pause_after(key, next_key):
+    if not next_key:
+        return 0
+    if key == "brand":
+        return .85
+    if key == "intro":
+        return .90
+    if next_key == "outro":
+        return 1.05
+    if key.startswith("article-"):
+        return NEWS_SECTION_GAP if next_key.startswith("section-") else NEWS_STORY_GAP
+    return _SECTION_GAP if key.startswith("section-") else .35
+
+
+def estimate_speech_seconds(segment, rate):
+    return speech_units(segment["spoken"]) / rate + sum(_phrase_gaps(segment))
+
+
+def estimate_episode_seconds(segments, rate, background):
+    """Use calibrated speech rate only for spoken words, never for fixed pauses or music."""
+    seconds = MUSIC_LEAD + MUSIC_TAIL if background else 0
+    for index, segment in enumerate(segments):
+        key = segment["key"]
+        next_key = segments[index + 1]["key"] if index + 1 < len(segments) else ""
+        seconds += estimate_speech_seconds(segment, rate) + _pause_after(key, next_key)
+    return round(seconds)
+
+
+def _trim_edges(path, scratch):
+    """Shorten only quiet outer frames. Keep 60 ms on each side and never edit cached clips."""
+    if path.name.startswith("brand-"):
+        return path
+    lead, tail = (_edge_silence(path, at_start=start, limit=2.0) for start in (True, False))
+    left, right = (max(0, round((quiet - .06) * RATE)) for quiet in (lead, tail))
+    if not (left or right):
+        return path
+    with wave.open(str(path), "rb") as src:
+        remaining = src.getnframes() - left - right
+        if remaining < RATE // 10:
+            return path
+        dest = scratch / ("trim-" + path.name)
+        if not dest.exists():
+            src.setpos(left)
+            with wave.open(str(dest), "wb") as out:
+                out.setparams(src.getparams())
+                out.writeframes(src.readframes(remaining))
+        return dest
+
+
+def _speech_joins(scratch, parts, targets):
     """Insert only the silence missing from a pause between spoken phrases."""
     joined, measured, added_frames = [], [], 0
-    for before, after in zip(parts, parts[1:]):
+    for before, after, target in zip(parts[:-1], parts[1:], targets, strict=True):
         joined.append(before)
         quiet = (_edge_silence(before, at_start=False, limit=target)
                  + _edge_silence(after, at_start=True, limit=target))
@@ -275,7 +347,9 @@ class PodcastAudio:
         self.root = root
         self.settings = settings
         self.tts_config = tts_config
-        self.voice_key = fingerprint(tts_config)
+        number_mode = settings.get("number_mode", "expand")
+        self.voice_key = fingerprint([tts_config, number_mode, "phrase-timing-v2"])
+        self.check_workflow = lambda: None
 
     def _speech(self, directory, text, lang_code=None):
         config = self.tts_config
@@ -283,6 +357,9 @@ class PodcastAudio:
         if lang_code and lang_code != config.get("lang_code"):
             config = {**config, "lang_code": lang_code}
             cache_parts.append(lang_code)
+        if lang_code == "a" and self.tts_config.get("lang_code") == "z":
+            config = {**config, "voice": "af_maple"}
+            cache_parts.append("af_maple")
         key = fingerprint(cache_parts)
         path = directory / f"{key}.wav"
         if path.is_file():
@@ -293,11 +370,19 @@ class PodcastAudio:
                 pass
         last = None
         for _ in range(2):
+            self.check_workflow()
             try:
                 with tempfile.TemporaryDirectory(dir=directory) as scratch:
                     raw = Path(scratch) / "speech.mp3"
                     output = Path(scratch) / "speech.wav"
-                    synthesize(config, text, raw)
+                    try:
+                        synthesize(config, text, raw)
+                    except Exception:
+                        if not self.tts_config.get("voice") or config.get("voice") != "af_maple" or self.tts_config["voice"] == "af_maple":
+                            raise
+                        self.check_workflow()
+                        logging.getLogger(__name__).warning("English brand voice unavailable, using configured voice")
+                        synthesize({**config, "voice": self.tts_config["voice"]}, text, raw)
                     _ffmpeg("-i", raw, "-map", "0:a:0", "-ar", RATE, "-ac", 1, "-c:a", "pcm_s16le", output)
                     _duration(output)
                     output.replace(path)
@@ -341,11 +426,8 @@ class PodcastAudio:
             parts = _speech_parts(segment)
             if not parts:
                 raise AudioError("节目包含空白口播段落")
-            jobs[segment["key"]] = [
-                (text, "a" if self.tts_config.get("model") == "kokoro" and
-                 (segment["key"] == "brand" or (segment["key"] == "outro" and text == ENGLISH_SIGNOFF)) else None)
-                for text in parts
-            ]
+            language = "a" if segment["key"] == "brand" and self.tts_config.get("model") == "kokoro" else None
+            jobs[segment["key"]] = [(text, language) for text in parts]
         paths, errors = {}, []
         with ThreadPoolExecutor(max_workers=worker_count(), thread_name_prefix="podcast-tts") as pool:
             # Submit unique text only once, even if multiple transitions use it.
@@ -366,35 +448,38 @@ class PodcastAudio:
                         if not wait_for:
                             on_progress(key, [paths[p].name for p in jobs[key]])
         if errors:
-            raise AudioError(errors[0])
+            raise SegmentError(errors[0], (key for key, pending in remaining.items() if pending))
         return {**rendered, **{key: [paths[p] for p in parts] for key, parts in jobs.items()}}
 
     def assemble(self, directory, target, segments, paths, background=""):
         chapters, durations, speech_durations, gaps, phrase_gaps = [], {}, {}, {}, {}
         track = _background(self.root, background)
-        mix, speech_ranges = {}, []
+        mix, speech_ranges, transitions = {}, [], []
         with tempfile.TemporaryDirectory(dir=directory) as scratch:
             scratch = Path(scratch)
             staged, elapsed = [], 0.0
             for index, segment in enumerate(segments):
+                self.check_workflow()
                 key = segment["key"]
                 if segment.get("chapter"):
                     chapters.append({"title": segment["chapter"],
                                      "start_seconds": round(elapsed + (MUSIC_LEAD if track else 0), 2)})
                 asset = _asset(self.root, self.settings, segment.get("asset"))
                 next_key = segments[index + 1]["key"] if index + 1 < len(segments) else ""
-                speech = paths[key]
+                speech = [_trim_edges(path, scratch) for path in paths[key]]
                 seconds = sum(_duration(path) for path in speech)
                 if len(speech) > 1:
-                    target_gap = {"intro": _INTRO_PHRASE_GAP, "outro": _OUTRO_PHRASE_GAP}.get(key, _STORY_PHRASE_GAP)
-                    speech, extra, phrase_gaps[key] = _speech_joins(scratch, speech, target_gap)
+                    speech, extra, phrase_gaps[key] = _speech_joins(scratch, speech, _phrase_gaps(segment))
                     seconds += extra
                 tail = _edge_silence(speech[-1], at_start=False, limit=NEWS_SECTION_GAP)
-                pause = _SECTION_GAP if key.startswith("section-") else .35
-                if key.startswith("article-") and next_key:
-                    goal = NEWS_SECTION_GAP if next_key.startswith("section-") else NEWS_STORY_GAP
-                    head = _edge_silence(paths[next_key][0], at_start=True, limit=goal)
+                pause = _pause_after(key, next_key)
+                if next_key:
+                    goal = pause
+                    head = _edge_silence(_trim_edges(paths[next_key][0], scratch), at_start=True, limit=goal)
                     pause = round(max(0, goal - tail - head), 3)
+                    if next_key.startswith("section-"):
+                        boundary = elapsed + MUSIC_LEAD + seconds + (_CUE_LEAD if asset else 0)
+                        transitions.append((boundary - tail, boundary + pause + head))
                     gaps[key] = {"next": next_key, "target_seconds": goal,
                                  "speech_gap_seconds": round(pause + tail + head, 3)}
                 if track:
@@ -402,7 +487,8 @@ class PodcastAudio:
                     start = elapsed + MUSIC_LEAD + (_CUE_LEAD if asset else 0)
                     if seconds > head + tail:
                         speech_ranges.append((start + head, start + seconds - tail))
-                speech_durations[key] = seconds
+                # Learn speed from speech alone; estimates add the fixed joins separately.
+                speech_durations[key] = seconds - sum(phrase_gaps.get(key, ()))
                 output = scratch / f"{index:03d}.wav"
                 self._render_segment(scratch, speech, output, seconds, pause, asset)
                 duration = _duration(output)
@@ -415,7 +501,7 @@ class PodcastAudio:
             inputs = ("-f", "concat", "-safe", 1, "-i", playlist)
             if track:
                 backing, mix = _background_mix(
-                    inputs, track, elapsed, self.settings["background_volume"], speech_ranges,
+                    inputs, track, elapsed, self.settings["background_volume"], speech_ranges, transitions,
                 )
                 inputs += backing
             mix_file = scratch / "episode-mix.flac"
@@ -436,7 +522,7 @@ class PodcastAudio:
         # Use generated symlinks so user-controlled directory names never enter a concat directive.
         for path in speech:
             link = scratch / path.name
-            if not link.exists():
+            if path != link and not link.exists():
                 link.symlink_to(path.resolve())
         playlist.write_text("".join(f"file '{path.name}'\n" for path in speech))
         if not asset:

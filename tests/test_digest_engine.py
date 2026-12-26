@@ -437,3 +437,63 @@ def test_empty_batch_signal_response_is_an_ai_failure(monkeypatch):
     monkeypatch.setattr(service, "chat", lambda *_args, **_kwargs: '{"items":[]}')
     with pytest.raises(ValueError, match="no usable digest signals"):
         service.batch_digest_signals([{"id": 1, "title": "消息"}])
+
+
+def test_editorial_merge_rewrites_only_changed_and_refilled_events(tmp_path, monkeypatch):
+    day = "2026-09-23"
+    rows = [
+        article(1, "甲报", "总统拟签署芯片出口限制法案", 5),
+        article(2, "乙报", "总统不会否决新出口管制立法", 4, entity="白宫"),
+        article(3, "丙报", "航运工人与雇主达成新协议", 3, entity="航运"),
+        article(4, "丁报", "储能项目公布用地安排", 2, entity="储能项目"),
+    ]
+    reviewed, written, saved = [], [], {}
+
+    class Service:
+        def __init__(self, **kwargs):
+            pass
+
+        def compare_digest_pairs(self, pairs):
+            return [{"id": pair["id"], "verdict": "insufficient_evidence"} for pair in pairs]
+
+        def write_digest_events(self, groups):
+            output = {}
+            for group in groups:
+                members = tuple(sorted(row["id"] for row in group["articles"]))
+                written.append(members)
+                row = group["representative"]
+                output[row["id"]] = {"headline": row["title"], "sentence": row["summary"]}
+            return output
+
+        def review_digest_selection(self, events):
+            reviewed.append({row["id"] for row in events})
+            return [{"ids": [1, 2], "relation": "duplicate"}] if len(reviewed) == 1 else []
+
+    def store(_day, _summary, _, stats, groups):
+        saved.update({group["event_id"]: engine.event_record(group) for group in groups})
+        assert stats["snapshot"]["event_ids"] == ["article-1", "article-3", "article-4"]
+        return True
+
+    monkeypatch.setattr(web_server, "AIService", Service)
+    monkeypatch.setattr(web_server, "NEWS_DB", str(tmp_path / "absent.db"))
+    monkeypatch.setattr(web_server, "_note_system_ai_success", lambda: None)
+    monkeypatch.setattr(web_server, "_fetch_articles_by_date", lambda *_, **_kw: rows)
+    monkeypatch.setattr(web_server, "_previous_digest_signals", lambda _: [])
+    monkeypatch.setattr(web_server, "_save_daily_summary_global_cache", store)
+    monkeypatch.setattr(web_server, "_digest_category_definitions", lambda: [{"category": "News", "label": "政经"}])
+    monkeypatch.setattr(web_server, "get_system_ai_config", lambda: {
+        "enabled": True, "api_key": "test", "endpoint": "https://example.test", "model": "test",
+    })
+    rank_events = web_server.rank_events
+
+    def edition(segments, before, **kwargs):
+        if "max_events" not in kwargs:
+            kwargs.update(max_events=3, min_events=3)
+        return rank_events(segments, before, **kwargs)
+
+    monkeypatch.setattr(web_server, "rank_events", edition)
+    result = web_server._generate_daily_summary_global(day)
+    assert result["stats"]["editorial_review"][0]["merges"] == 1
+    assert reviewed == [{1, 2, 3}, {1, 3, 4}]
+    assert written == [(1,), (2,), (3,), (1, 2), (4,)]
+    assert saved["article-1"]["article_ids"] == [1, 2]

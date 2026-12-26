@@ -67,9 +67,12 @@ from ai_service import AIService, _redact_api_error, validate_ai_endpoint_base_u
 from digest_engine import (MAX_DIGEST_EVENTS, SEMANTIC_CANDIDATE_LIMIT, SIGNAL_VERSION,
                            SNAPSHOT_VERSION, normalize_signals, group_events, rank_events,
                            render_digest, prepare_digest_copy, finish_digest_copy, event_record)
-from digest_review import review_events
-from daily_summary_config import (DEFAULT_HOUR as DAILY_SUMMARY_HOUR, DEFAULT_MINUTE as DAILY_SUMMARY_MINUTE,
-                                  get_config as get_daily_summary_config, save_config as save_daily_summary_config)
+from digest_review import review_digest_selection, review_events
+from daily_summary_config import (
+    DAILY_SUMMARY_MAX_RETRIES, DAILY_SUMMARY_RETRY_INTERVAL_SECONDS, scheduled_ai_retry_delay,
+    DEFAULT_HOUR as DAILY_SUMMARY_HOUR, DEFAULT_MINUTE as DAILY_SUMMARY_MINUTE,
+    get_config as get_daily_summary_config, save_config as save_daily_summary_config,
+)
 from network_safety import UnsafeUrlError, assert_ai_endpoint_url, assert_public_http_url
 from image_cache import (
     enqueue_article_image_prefetch, unpin_article_images,
@@ -147,11 +150,6 @@ AUTO_SOURCE_CLASSIFY_INTERVAL_SECONDS = int(os.environ.get("AUTO_SOURCE_CLASSIFY
 TELEGRAM_EMBED_TIMEOUT_SECONDS = int(os.environ.get("TELEGRAM_EMBED_TIMEOUT_SECONDS", "12"))
 # Server digest settings live in app_state; legacy environment values seed the time.
 DAILY_SUMMARY_WINDOW_MINUTES = int(os.environ.get("DAILY_SUMMARY_WINDOW_MINUTES", "10"))
-# A failed generation is retried on a fixed cadence outside the send window; after
-# DAILY_SUMMARY_MAX_RETRIES further failures the scheduler stops trying for the day
-# and alerts every admin (email + in-app) with the reason.
-DAILY_SUMMARY_RETRY_INTERVAL_SECONDS = int(os.environ.get("DAILY_SUMMARY_RETRY_INTERVAL_SECONDS", "600"))
-DAILY_SUMMARY_MAX_RETRIES = int(os.environ.get("DAILY_SUMMARY_MAX_RETRIES", "3"))
 TITLE_SUMMARY_MAX_CHARS = int(os.environ.get("TITLE_SUMMARY_MAX_CHARS", "30"))
 TITLE_SUMMARY_MAX_WEIGHT = TITLE_SUMMARY_MAX_CHARS * 2
 # The list UI already CSS-clamps titles to 2 lines with an ellipsis
@@ -1421,8 +1419,8 @@ SYSTEM_AI_ALERT_COOLDOWN_SECONDS = max(
 SYSTEM_AI_RECOVERY_STABILITY_SECONDS = max(
     0.0, float(os.environ.get("SYSTEM_AI_RECOVERY_STABILITY_SECONDS", "3600"))
 )
-SYSTEM_AI_FAILURE_TITLE = "服务端 AI 调用连续失败"
-SYSTEM_AI_RECOVERED_TITLE = "服务端 AI 已恢复"
+SYSTEM_AI_FAILURE_TITLE = "服务端 AI 调用连续失败，播客工作流已暂停"
+SYSTEM_AI_RECOVERED_TITLE = "服务端 AI 已恢复，播客工作流恢复运行"
 
 _system_ai_health = {
     "failures": 0,
@@ -1515,7 +1513,8 @@ def _system_ai_incident_is_active() -> bool:
         return get_app_state(SYSTEM_AI_ALERTED_STATE_KEY) in {"1", "2"}
     except Exception as exc:
         print(f"[system-ai] incident state read failed: {exc}")
-        return False
+        # A failed health-state read is not proof of recovery for a paused release.
+        return True
 
 
 def _system_ai_incident_is_notified() -> bool:
@@ -1740,6 +1739,8 @@ def _note_system_ai_failure(job: str, error) -> None:
     body = (
         f"服务端 AI 已连续 {failures} 次调用失败，受影响的后台任务："
         f"{'、'.join(jobs)}。\n\n"
+        "播客工作流已暂停。暂停期间不再启动写稿、语音合成、上传或发布。"
+        "已发布节目仍可收听。服务稳定恢复后，系统将自动重新生成受影响的未发布节目。\n\n"
         f"最近一次失败原因：{reason or '未知原因'}\n\n"
         "请到 管理员设置 → 服务端 API 检查 Endpoint、API Key、模型和余额，"
         "可用「测试连接」验证。恢复后系统会再发一条通知。"
@@ -1808,7 +1809,9 @@ def _maybe_recover_stale_system_ai_incident() -> bool:
         _notify_admins(
             "system_ai_recovered",
             SYSTEM_AI_RECOVERED_TITLE,
-            "服务端 AI 调用已恢复正常，自动摘要、翻译、标题精简和每日总结等后台任务会继续运行。",
+            "服务端 AI 调用已恢复正常，自动摘要、翻译、标题精简和每日总结等后台任务会继续运行。\n\n"
+            "播客工作流已恢复。调度器将按原日期重新生成因本次故障暂停的节目，"
+            "定时节目按原设置发布。已发布的节目不会重复发布。",
         )
     return True
 
@@ -2153,6 +2156,13 @@ def _review_digest_pairs(config: dict, pairs: list[dict], timeout: int):
     return service.compare_digest_pairs(pairs)
 
 
+def _review_digest_edition(config: dict, events: list[dict], timeout: int):
+    service = _digest_ai_service("日报成稿复核", config)
+    service.connect_timeout = min(5, timeout)
+    service.request_timeout = timeout
+    return service.review_digest_selection(events)
+
+
 @app.route("/admin/daily-digest/events", methods=["GET"])
 @require_role("admin")
 def admin_daily_digest_events():
@@ -2355,25 +2365,51 @@ def _generate_daily_summary_global(date_str: str) -> dict | None:
             groups, candidates, _previous_digest_signals(date_str),
             lambda pairs, timeout: _review_digest_pairs(sys_config, pairs, timeout),
         )
-        selected = rank_events(groups, [], cutoff=cutoff, min_events=MAX_DIGEST_EVENTS)
-        prepare_digest_copy(selected, definitions)
-        for position, group in enumerate(selected, 1):
-            group["position"] = position
         written = {}
         writing_failures = 0
-        for offset in range(0, len(selected), 10):
-            try:
-                written.update(svc.write_digest_events(selected[offset:offset + 10]))
-            except Exception as exc:
-                writing_failures += 1
-                app.logger.warning("Daily digest writing batch failed: %s", _redact_api_error(str(exc)))
-        finish_digest_copy(selected, written)
+        written_members = {}
+        editorial = []
+
+        def write_selection(selected):
+            nonlocal writing_failures
+            pending = []
+            for position, group in enumerate(selected, 1):
+                group["position"] = position
+                key = group["representative"]["id"]
+                members = {article["id"] for article in group["articles"]}
+                if written_members.get(key) != members:
+                    written_members[key] = members
+                    written.pop(key, None)
+                    pending.append(group)
+            prepare_digest_copy(pending, definitions)
+            for offset in range(0, len(pending), 10):
+                try:
+                    written.update(svc.write_digest_events(pending[offset:offset + 10]))
+                except Exception as exc:
+                    writing_failures += 1
+                    app.logger.warning("Daily digest writing batch failed: %s", _redact_api_error(str(exc)))
+            finish_digest_copy(pending, written)
+
+        selected = rank_events(groups, [], cutoff=cutoff, min_events=MAX_DIGEST_EVENTS)
+        write_selection(selected)
+        for _ in range(2):
+            groups, outcome = review_digest_selection(
+                groups, selected, lambda events, timeout: _review_digest_edition(sys_config, events, timeout),
+            )
+            editorial.append(outcome)
+            if not outcome["merges"]:
+                break
+            for group in selected:
+                group.pop("position", None)
+            selected = rank_events(groups, [], cutoff=cutoff, min_events=MAX_DIGEST_EVENTS)
+            write_selection(selected)
         summary = render_digest(selected, definitions, written)
         snapshot = {
             "version": SNAPSHOT_VERSION, "generation_id": uuid.uuid4().hex,
             "generated_at": _dt.datetime.now(_dt.timezone.utc).isoformat(), "state": "finalized",
             "timezone": get_daily_summary_config()["timezone"], "window_start": start, "window_end": cutoff,
             "event_ids": [group["event_id"] for group in selected],
+            "visible_event_ids": [group["event_id"] for group in selected if not group.get("no_chinese_copy")],
             "categories": {item["category"]: item["label"] for item in definitions},
         }
         stats = {"total_articles": len(articles), "events": len(groups),
@@ -2385,7 +2421,9 @@ def _generate_daily_summary_global(date_str: str) -> dict | None:
                  "semantic_review_candidates": len(candidates) if len(candidates) > 1 else 0,
                  "event_selection_scope": "all_rule_grouped_events",
                  "semantic_review": review,
-                 "rule_merges": len(articles) - len(groups) - review["same_day_merges"],
+                 "editorial_review": editorial,
+                 "rule_merges": len(articles) - len(groups) - review["same_day_merges"]
+                 - sum(stage["merges"] for stage in editorial),
                  "cross_category_events": sum(len(g["category_candidates"]) > 1 for g in selected),
                  "ai_primary_categories": sum(g["category_source"] == "ai" for g in selected),
                  "primary_category_fallbacks": sum(bool(g.get("category_fallback")) for g in selected),
@@ -2560,8 +2598,9 @@ def _record_daily_summary_failure(date_str: str, reason: str) -> dict:
             ).fetchone()
             attempts = int(row["attempts"]) + 1 if row else 1
             alerted = int(row["alerted"]) if row else 0
-            given_up = 1 if attempts >= 1 + DAILY_SUMMARY_MAX_RETRIES else 0
-            next_retry_at = None if given_up else now + DAILY_SUMMARY_RETRY_INTERVAL_SECONDS
+            delay = scheduled_ai_retry_delay(attempts)
+            given_up = int(delay is None)
+            next_retry_at = None if delay is None else now + delay
             conn.execute(
                 "INSERT INTO daily_summary_failures "
                 "(date, attempts, last_error, last_attempt_at, next_retry_at, given_up, alerted) "
@@ -6936,6 +6975,11 @@ from podcast_routes import register_podcast_routes
 from tts_service import configured as tts_configured, get_podcast_config
 
 
+def _podcast_ai_configured():
+    config = get_system_ai_config() or {}
+    return bool(config.get("enabled") and config.get("api_key"))
+
+
 def _podcast_text_service(model):
     config = get_system_ai_config() or {}
     if not (config.get("enabled") and config.get("api_key")):
@@ -6951,9 +6995,49 @@ def _podcast_voice_config():
     return config
 
 
+def _check_idle_ai_recovery():
+    """A paused queue cannot supply the real success needed to close an idle incident."""
+    last_failure = float(get_app_state(SYSTEM_AI_LAST_FAILURE_STATE_KEY) or 0)
+    last_success = float(get_app_state(SYSTEM_AI_LAST_SUCCESS_STATE_KEY) or 0)
+    if (not last_failure or last_success > last_failure
+            or time.time() - last_failure < DAILY_SUMMARY_RETRY_INTERVAL_SECONDS):
+        return
+    config = get_system_ai_config() or {}
+    if not config.get("enabled") or not config.get("api_key"):
+        return
+    # Reuse the admin connectivity test, never a draft request. The existing
+    # stability check remains the only authority for closing the incident.
+    result, status = _run_ai_connection_test(config)
+    if status == 200:
+        _note_system_ai_success()
+    else:
+        _note_system_ai_failure("服务端 API 连接测试", result.get("error", "连接失败"))
+
+
+def _recover_podcast_digest(day):
+    """Retry only an exhausted digest needed by a paused scheduled episode, without rebroadcasting."""
+    if not get_daily_summary_config()["enabled"] or not _daily_summary_generation_lock.acquire(blocking=False):
+        return None
+    try:
+        if not (_get_daily_summary_failure(day) or {}).get("given_up"):
+            return None
+        if _system_ai_incident_is_active():
+            return None
+        if not _generate_daily_summary_global(day):
+            raise RuntimeError("日报恢复失败")
+        snapshot = _load_finalized_digest(day)
+        if snapshot:
+            _clear_daily_summary_failure(day)
+        return snapshot
+    finally:
+        _daily_summary_generation_lock.release()
+
+
 def _podcast_jobs():
     return PodcastJobs(Path(DATA_DIR) / "podcast", lambda: get_daily_summary_config()["timezone"],
-                       lambda day: _load_finalized_digest(day), _podcast_text_service, _podcast_voice_config)
+                       lambda day: _load_finalized_digest(day), _podcast_text_service, _podcast_voice_config,
+                       ai_unavailable=_system_ai_incident_is_active, check_recovery=_check_idle_ai_recovery,
+                       recover_digest=_recover_podcast_digest, ai_configured=_podcast_ai_configured)
 
 
 def _podcast_loop():

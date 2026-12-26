@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from difflib import SequenceMatcher
 
 
-from digest_facts import atoms, collect_facts, compatible, render_fact_text
+from digest_facts import atoms, collect_facts, compatible, has_chinese, render_fact_text
 from public_urls import safe_absolute_http_url
 from source_categories import local_short_source_name, lookup_source_by_domain
 
@@ -49,6 +49,9 @@ def normalize_signals(article: dict, raw: dict | None) -> dict:
         "event": _plain(raw.get("event") or article.get("title"), 100),
         "entities": [_plain(item, 40) for item in entities[:5] if _plain(item, 40)],
         "action": _plain(raw.get("action"), 55),
+        "object": _plain(raw.get("object"), 70),
+        "location": _plain(raw.get("location"), 45),
+        "stage": _plain(raw.get("stage"), 35),
         "topics": [_plain(item, 30) for item in topics[:3] if _plain(item, 30)],
         "impact": _bounded(raw.get("impact"), 5, 2),
         "novelty": _bounded(raw.get("novelty"), 3, 1),
@@ -285,12 +288,19 @@ def finish_digest_copy(events: list[dict], written: dict[int, dict]) -> None:
                 group.update(primary_category=category, category_source="ai")
             else:
                 group["category_fallback"] = "invalid category" if category else "writing result missing category"
-        safe_title = render_fact_text(_plain(article.get("title"), 80), facts)
-        safe_summary = render_fact_text(_plain(article.get("summary"), 240), facts)
-        title = render_fact_text(item.get("headline"), facts)
-        summary = render_fact_text(item.get("sentence"), facts)
-        group["headline"] = _plain(title or safe_title or "事件报道", 80)
-        group["summary"] = _plain(summary or safe_summary or safe_title or "具体信息以各媒体报道为准。", 240)
+        def chinese_copy(values, limit):
+            for value in values:
+                candidate = render_fact_text(_plain(value, 1600), facts)
+                if candidate and len(candidate) <= limit and has_chinese(candidate):
+                    return candidate
+            return ""
+
+        safe_title = chinese_copy((item.get("headline"), article.get("standard_title"),
+                                   article.get("title")), 80)
+        safe_summary = chinese_copy((item.get("sentence"), article.get("summary")), 240)
+        group["headline"] = safe_title or (safe_summary if len(safe_summary) <= 80 else "")
+        group["summary"] = safe_summary or safe_title
+        group["no_chinese_copy"] = not (safe_title or safe_summary)
 
 
 def event_record(group: dict) -> dict:
@@ -298,7 +308,7 @@ def event_record(group: dict) -> dict:
     keys = ("event_id", "headline", "summary", "primary_category", "score", "base_score",
             "source_bonus", "sources", "independent_sources", "publisher_count", "facts",
             "fact_conflicts", "prior_coverage", "category_candidates", "category_source",
-            "category_fallback", "review", "position")
+            "category_fallback", "review", "position", "no_chinese_copy")
     facts = group.get("facts", [])
     # A headline or summary can contain unrelated dates. Only use an explicit
     # date in the cached event/action, or leave occurrence time unknown.
@@ -312,6 +322,7 @@ def event_record(group: dict) -> dict:
             "article_ids": sorted(a["id"] for a in group["articles"]),
             "representative_article_id": article["id"],
             "title": group.get("headline") or article.get("title"),
+            "standard_title": article.get("standard_title"),
             "original_title": article.get("original_title"), "ingested_at": article.get("ingested_at"),
             "canonical_url": article.get("canonical_url"),
             "event_time": reported_date, "time_precision": (
@@ -331,6 +342,8 @@ def render_digest(events: list[dict], definitions: list[dict], written: dict[int
     for event in events:
         article = event["representative"]
         category = event.get("primary_category") or article.get("category") or "Uncategorized"
+        if event.get("no_chinese_copy"):
+            continue
         title = event.get("headline") or _plain(written.get(article["id"], {}).get("headline") or article.get("title"), 55)
         sentence = event.get("summary") or _plain(
             written.get(article["id"], {}).get("sentence") or article.get("summary") or article.get("title"), 125

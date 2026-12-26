@@ -20,6 +20,8 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
     voice_writes, test_requests, episodes = [], [], []
     release = {"endpoint": "", "bucket": "", "public_origin": "", "cover_url": "", "owner_email": "",
                "use_admin_email": True}
+    today = []
+    playback = []
     release_writes = []
     release_tests = []
     wave_bytes = BytesIO()
@@ -35,7 +37,18 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
                 assert set(request.post_data_json) == {"enabled", "generate_at"}
                 schedule.update(request.post_data_json)
             handler.fulfill(json={"settings": schedule, "timezone": "Asia/Shanghai",
+                                  "latest_digest_day": "2026-12-22",
                                   "generate_at": schedule["generate_at"]})
+        elif request.url.endswith("/today"):
+            if request.method == "POST":
+                assert request.post_data_json == {"digest_date": "2026-12-22"}
+                today.append(request.url)
+            handler.fulfill(json={"digest_date": "2026-12-22", "today": {
+                "state": "queued" if len(today) < 3 else "ai_paused", "revision": len(today),
+                "can_preview": len(today) == 3}})
+        elif request.url.endswith("/episodes/2026-12-22/audio"):
+            playback.append(request.url)
+            handler.fulfill(body=wave_bytes.getvalue(), content_type="audio/wav")
         elif request.url.endswith("/tts-config"):
             if request.method == "PUT":
                 voice_writes.append(request.post_data_json)
@@ -100,7 +113,8 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
         page.locator("#podcastTtsAuthorization").fill("Bearer test-token")
         page.locator("#podcastTtsVoice").fill("zf_001(0.7)+zf_022(0.3)")
         page.locator("#podcastTtsLang").fill("a")
-        page.locator("#podcastTtsSynthesisSpeed").fill("1.25")
+        page.locator("#podcastTtsSynthesisSpeed").fill("1.23")
+        assert page.locator("#podcastTtsSynthesisSpeed").evaluate("el => el.checkValidity()")
         page.locator("#podcastTtsVolumeMultiplier").fill("0.8")
         page.locator("#podcastTtsStream").uncheck()
         page.locator("#podcastTtsReturnDownloadLink").check()
@@ -112,7 +126,7 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
         expect(page.locator("#podcastTtsAuthorization")).to_have_value("")
         assert voice_writes[0]["voice"] == "zf_001(0.7)+zf_022(0.3)"
         assert voice_writes[0]["model"] == "kokoro" and voice_writes[0]["lang_code"] == "a"
-        assert voice_writes[0]["speed"] == 1.25 and voice_writes[0]["volume_multiplier"] == 0.8
+        assert voice_writes[0]["speed"] == 1.23 and voice_writes[0]["volume_multiplier"] == 0.8
         assert voice_writes[0]["return_download_link"] and voice_writes[0]["download_format"] == "mp3"
         assert voice_writes[0]["normalization_options"]["unit_normalization"] is True
         assert not voice_writes[0]["stream"] and "enabled" not in voice_writes[0]
@@ -168,6 +182,21 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
         expect(page.get_by_label("使用 RAYNEWS_ADMIN_EMAIL")).to_be_checked()
         expect(page.get_by_label("Secret Access Key", exact=True)).to_have_attribute("placeholder", "已配置，留空保持")
         expect(page.get_by_label("Secret Access Key", exact=True)).to_have_value("")
+        page.get_by_role("button", name="生成今日节目", exact=True).click()
+        expect(page.locator("#podcastTodayStatus")).to_contain_text("第 1 版 · 已排队")
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        page.get_by_role("button", name="重新生成今日节目").click()
+        assert len(today) == 1
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("button", name="重新生成今日节目").click()
+        expect(page.locator("#podcastTodayStatus")).to_contain_text("第 2 版 · 已排队")
+        assert len(today) == 2
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("button", name="重新生成今日节目").click()
+        expect(page.locator("#podcastGenerateToday")).to_be_disabled()
+        page.get_by_role("button", name="试听本期").click()
+        expect(page.locator("#podcastTodayAudio")).to_be_visible()
+        assert len(playback) == 1
         assert not episodes and not errors and not logs
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     finally:
