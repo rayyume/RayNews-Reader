@@ -16,7 +16,8 @@ import sys
 import tempfile
 import wave
 
-from podcast_preparation import prepare_spoken, speech_chunks, speech_phrases
+from podcast_preparation import (broadcast_phrases, cadence_variant, contiguous, prepare_spoken,
+                                 speech_chunks, speech_phrases)
 from podcast_script import speech_units
 from tts_service import synthesize, worker_count
 
@@ -259,8 +260,10 @@ def _phrases(segment):
         groups = re.split(r"(?<=。)(?=接下来)", spoken, maxsplit=1)
     else:
         groups = [spoken]
-    limit = _STORY_PHRASE_LIMIT if key.startswith("article-") else 340
-    return [part for group in groups for part in speech_phrases(group, maximum=limit)]
+    if key.startswith("article-"):
+        split = speech_phrases if segment.get("plain_split") else broadcast_phrases
+        return split(spoken, _STORY_PHRASE_LIMIT)
+    return [part for group in groups for part in speech_phrases(group)]
 
 
 def _speech_parts(segment):
@@ -298,6 +301,57 @@ def estimate_episode_seconds(segments, rate, background):
         next_key = segments[index + 1]["key"] if index + 1 < len(segments) else ""
         seconds += estimate_speech_seconds(segment, rate) + _pause_after(key, next_key)
     return round(seconds)
+
+
+def _quiet_intervals(path, speed):
+    """Measure only sustained, low-peak interior quiet. Ignore attack and release."""
+    frame = RATE // 100
+    with wave.open(str(path), "rb") as wav:
+        if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (RATE, 1, 2):
+            return []
+        if wav.getnframes() > RATE * 60:
+            return []
+        samples = array("h", wav.readframes(wav.getnframes()))
+    if sys.byteorder == "big":
+        samples.byteswap()
+    peak = max(map(abs, samples), default=0)
+    threshold = min(_QUIET_PEAK, peak // 100)
+    minimum = int(max(.18, min(.28, .24 / speed)) * RATE)
+    gaps, start = [], None
+    for pos in range(0, len(samples), frame):
+        if max(map(abs, samples[pos:pos + frame])) <= threshold:
+            if start is None:
+                start = pos
+        elif start is not None:
+            if start >= RATE // 10 and pos - start >= minimum and len(samples) - pos >= RATE // 10:
+                gaps.append((start, pos))
+            start = None
+    return gaps
+
+
+def _tighten_unit(path, scratch, gaps, speed):
+    """Only for a single protected unit. Preserve both phoneme edges and the cached WAV."""
+    keep = round(RATE * max(.08, min(.14, .12 / speed)) / 2)
+    with wave.open(str(path), "rb") as src:
+        pcm = bytearray(src.readframes(src.getnframes()))
+        params = src.getparams()
+    for left, right in reversed(gaps):
+        # Both endpoints lie well inside quiet frames. Crossfade 4 ms of
+        # near-silence without interpreting the native host's sample order.
+        a, b = left + keep, right - keep
+        overlap = RATE * 4 // 1000
+        for offset in range(overlap):
+            i, j = 2 * (a + offset), 2 * (b + offset)
+            x = int.from_bytes(pcm[i:i+2], "little", signed=True)
+            y = int.from_bytes(pcm[j:j+2], "little", signed=True)
+            mixed = x + (y - x) * offset // overlap
+            pcm[i:i+2] = mixed.to_bytes(2, "little", signed=True)
+        del pcm[2 * (a + overlap):2 * (b + overlap)]
+    dest = scratch / ("timed-" + path.name)
+    with wave.open(str(dest), "wb") as out:
+        out.setparams(params)
+        out.writeframes(pcm)
+    return dest
 
 
 def _trim_edges(path, scratch):
@@ -350,8 +404,9 @@ class PodcastAudio:
         number_mode = settings.get("number_mode", "expand")
         self.voice_key = fingerprint([tts_config, number_mode, "phrase-timing-v2"])
         self.check_workflow = lambda: None
+        self.timing_variants = {}
 
-    def _speech(self, directory, text, lang_code=None):
+    def _speech(self, directory, text, lang_code=None, *, attempts=2):
         config = self.tts_config
         cache_parts = [self.voice_key, text]
         if lang_code and lang_code != config.get("lang_code"):
@@ -369,7 +424,7 @@ class PodcastAudio:
             except (AudioError, EOFError, OSError, wave.Error):
                 pass
         last = None
-        for _ in range(2):
+        for _ in range(attempts):
             self.check_workflow()
             try:
                 with tempfile.TemporaryDirectory(dir=directory) as scratch:
@@ -448,11 +503,72 @@ class PodcastAudio:
                         if not wait_for:
                             on_progress(key, [paths[p].name for p in jobs[key]])
         if errors:
-            raise SegmentError(errors[0], (key for key, pending in remaining.items() if pending))
-        return {**rendered, **{key: [paths[p] for p in parts] for key, parts in jobs.items()}}
+            # Some endpoints reject isolated units. Retry just those stories
+            # with the original grouping before counting them as unavailable.
+            failed = {key for key, pending in remaining.items() if pending}
+            retry = []
+            for segment in segments:
+                if segment["key"] not in failed or not segment["key"].startswith("article-"):
+                    continue
+                plain = {**segment, "plain_split": True}
+                if _speech_parts(plain) != _speech_parts(segment):
+                    segment["plain_split"] = True
+                    retry.append(segment)
+            if retry:
+                self.check_workflow()
+                try:
+                    rendered.update(self.segments(directory, retry, on_progress))
+                except SegmentError as exc:
+                    raise SegmentError(errors[0], (failed - {s["key"] for s in retry}) | exc.keys) from exc
+                failed.difference_update(rendered)
+            if failed:
+                raise SegmentError(errors[0], failed)
+        return {**rendered, **{key: [paths[p] for p in parts] for key, parts in jobs.items() if key not in rendered}}
+
+    def _review_timing(self, directory, scratch, text, path, stats):
+        """Optional correction. Never cut the middle of unaligned narration."""
+        if self.tts_config.get("model") != "kokoro" or self.tts_config.get("lang_code") != "z":
+            return path
+        alternative = cadence_variant(text)
+        if not alternative and not contiguous(text):
+            return path
+        speed = float(self.tts_config.get("speed", 1.23))
+        try:
+            gaps = _quiet_intervals(path, speed)
+            if not gaps:
+                return path
+            stats["candidates"] += 1
+            if contiguous(text):
+                corrected = _tighten_unit(path, scratch, gaps, speed)
+                stats["shortened"] += len(gaps)
+                return corrected
+            # At most one extra synthesis per text and five per job. Prefer
+            # moving an unmarked pause to a grammatical boundary over cutting.
+            if len(gaps) <= len(re.findall(r"[，。！？；]", text.rstrip("。！？"))):
+                return path
+            if alternative not in self.timing_variants:
+                if len(self.timing_variants) >= 5:
+                    return path
+                self.check_workflow()
+                self.timing_variants[alternative] = None
+                self.timing_variants[alternative] = self._speech(directory, alternative, attempts=1)
+            other = self.timing_variants[alternative]
+            if not other:
+                return path
+            revised = _quiet_intervals(other, speed)
+            if (len(revised) <= len(gaps) and max((b - a for a, b in revised), default=0) < .7 * RATE
+                    and .85 <= _duration(other) / _duration(path) <= 1.15):
+                stats["rephrased"] += 1
+                return other
+        except (AudioError, EOFError, OSError, wave.Error):
+            stats["fallbacks"] += 1
+        return path
 
     def assemble(self, directory, target, segments, paths, background=""):
         chapters, durations, speech_durations, gaps, phrase_gaps = [], {}, {}, {}, {}
+        timing = dict(candidates=0, shortened=0, rephrased=0, fallbacks=0, version=1,
+                      split_fallbacks=sum(bool(s.get("plain_split")) for s in segments),
+                      clips=sum(len(files) for files in paths.values()))
         track = _background(self.root, background)
         mix, speech_ranges, transitions = {}, [], []
         with tempfile.TemporaryDirectory(dir=directory) as scratch:
@@ -466,7 +582,11 @@ class PodcastAudio:
                                      "start_seconds": round(elapsed + (MUSIC_LEAD if track else 0), 2)})
                 asset = _asset(self.root, self.settings, segment.get("asset"))
                 next_key = segments[index + 1]["key"] if index + 1 < len(segments) else ""
-                speech = [_trim_edges(path, scratch) for path in paths[key]]
+                clips = paths[key]
+                if key == "intro" or key.startswith("article-"):
+                    clips = [self._review_timing(directory, scratch, text, path, timing)
+                             for text, path in zip(_speech_parts(segment), clips, strict=True)]
+                speech = [_trim_edges(path, scratch) for path in clips]
                 seconds = sum(_duration(path) for path in speech)
                 if len(speech) > 1:
                     speech, extra, phrase_gaps[key] = _speech_joins(scratch, speech, _phrase_gaps(segment))
@@ -511,7 +631,7 @@ class PodcastAudio:
             temp.replace(target)
         return {**metadata, "chapters": chapters, "segments": durations,
                 "speech_seconds": speech_durations, "speech_gaps": gaps, "phrase_gaps": phrase_gaps, "mix": mix,
-                "loudness": loudness}
+                "loudness": loudness, "timing": timing}
 
     @staticmethod
     def _render_segment(scratch, speech, output, seconds, pause, asset):

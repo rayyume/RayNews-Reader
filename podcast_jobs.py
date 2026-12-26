@@ -24,6 +24,7 @@ from podcast_audio import (
     estimate_speech_seconds, inspect_audio,
 )
 from podcast_feed import rss_feed, rss_owner_email, uses_admin_email
+from podcast_review import review_snapshot
 from podcast_script import (
     MAX_SECONDS, MIN_SECONDS, TARGET_SECONDS, _CALIBRATION, compose, digest_headlines_by_section, queues,
     episode_summary, episode_title, request_script, selection, speech_units, story_copy,
@@ -574,7 +575,12 @@ class PodcastJobs:
             return
         episode["attempts"] += 1
         draft.pop("recover_digest", None)
-        draft.setdefault("snapshot", snapshot)
+        if "podcast_review" not in draft and not draft.get("script"):
+            self._require_ai()
+            snapshot, review = review_snapshot(snapshot, lambda: self.ai_service(settings["model"]))
+            self._require_ai()
+            draft["podcast_review"] = review
+        draft["snapshot"] = snapshot
         if episode["deadline"] is not None and auto_r2 and not draft.get("replace_release"):
             draft["r2_auto_publish"] = True
         publication_at = episode["scheduled_at"] if episode["deadline"] is not None else now
@@ -634,6 +640,10 @@ class PodcastJobs:
                 draft["script"] = validated
                 draft.pop("script_error", None)
             draft["description"] = episode_summary(episode["digest_date"], digest_sections, summaries)
+            draft["description_review"] = {
+                "headlines": sum(len(s["headlines"]) for s in digest_sections.values()),
+                "valid_ai_items": len(summaries),
+            }
         section_leads = {section["events"][0]["event_id"] for key, section in ordered.items() if count[key]}
         planned_stories = sum(count.values())
         planned_ids = {row["event_id"] for key, section in ordered.items() for row in section["events"][:count[key]]}
@@ -763,6 +773,9 @@ class PodcastJobs:
                            episode["digest_date"], len(unavailable), planned_stories)
         draft["copy_review"] = {
             "counts": metrics, "lenient_or_skipped_rate": round(fallback_rate, 3),
+            "event_review": draft.get("podcast_review", {}),
+            "description_review": draft.get("description_review", {}),
+            "titles_unavailable": sum(not row["headline"] for row in selected),
             "titles_checked": len(scored_titles),
             "titles_below_threshold": sum(score < .6 for score in scored_titles),
         }

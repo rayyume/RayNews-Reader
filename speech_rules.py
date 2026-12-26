@@ -86,9 +86,17 @@ def _ratio(value: str, symbol: str) -> str:
 # to one line so that paragraph boundaries are always usable.
 _UNIT = "|".join(map(re.escape, sorted(_UNITS, key=len, reverse=True)))
 _AMOUNT = r"(?:万亿|亿|万)?(?:美元|港元|日元|欧元|英镑|元|人民币)"
-_SUFFIX = rf"(?:{_AMOUNT}|{_UNIT}|[%％‰‱]|个百分点|个基点|公里|千克|摄氏度|年|月|日|人|吨|亿|万)"
+_SUFFIX = rf"(?:{_AMOUNT}|{_UNIT}|[%％‰‱]|个百分点|个基点|公里|千克|摄氏度|公顷|号线|年|月|日|人|吨|亿|万)"
 _CHANGE = r"(?:略有|有所|略微|小幅|大幅|明显|进一步)?(?:回升|回落|上升|下降|上涨|下跌|增长|减少)"
+# Complete noun phrases used by both reading and broadcast segmentation.
+PROTECTED_NAME = (
+    r"全国社会保障基金(?:境内投资管理办法)?|(?:国家|全国)?医疗保障局|"
+    r"过去[零〇一二两三四五六七八九十百0-9]+(?:个)?(?:小时|月|星期|天|年)|"
+    r"(?:地铁|轨道交通)?[一二两三四五六七八九十百0-9]+号线|"
+    r"(?:加速|加快|推进)(?:癌症|肿瘤|抗癌)?药物(?:筛选|研发)"
+)
 _TOKEN = re.compile(
+    PROTECTED_NAME + "|" +
     r"[０-９]+(?:[．.][０-９]+)?[％%]?"
     r"|(?:[A-Z] ){1,6}[A-Z](?:-[0-9]+(?:\.[0-9]+)*)?(?![A-Za-z])"
     r"|[vV] [零一二三四五六七八九点]+"

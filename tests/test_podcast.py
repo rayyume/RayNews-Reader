@@ -179,7 +179,7 @@ def test_broadcast_template_and_pronunciation_preserve_mandarin_narration():
     assert segments[1]["text"].endswith("接下来一起回顾过去二十四小时全球新闻资讯，听听过去一天发生了什么。")
     section_lines = [s["text"] for s in segments if s.get("chapter")]
     assert section_lines == ["首先来看政经。", "接下来，关注科技。", "最后，来看商业新闻。"]
-    assert any(s["text"] == "签约手续已经办妥。" for s in segments)
+    assert any(s["text"] == "示例选题3。签约手续已经办妥。" for s in segments)
     assert segments[-1]["text"] == "以上就是今天的全球新闻总结。感谢收听。我们明天见。"
     intro_parts = podcast_audio._speech_parts(segments[1])
     assert intro_parts[0].endswith("二零二六年十二月二十三日，星期三。")
@@ -444,15 +444,15 @@ def test_private_preview_release_rss_range_and_revision(tmp_path, monkeypatch, r
     assert date_line == "2026年12月22日每日总结。"
     assert politics.startswith("【政经】\n区域贸易协定待审；")
     assert technology.startswith("【科技】\n航企公布发射计划；企业公布芯片投资；")
-    assert technology.endswith("；开源库增向量检索。")
+    assert technology.endswith("；其余见当日日报。") and "开源库增向量检索" not in technology
     assert business.startswith("【市场与商业】\n大韩航空完成合并；")
     assert business.endswith("；其余见当日日报。")
-    assert "亚洲多家航空公司调整国际航线" not in business
+    assert "亚洲多家航空公司调整国际航线" in business
     assert "无关短语" not in preview["description"]
     for paragraph in (politics, technology, business):
-        assert all(0 < len(item) <= 10 for item in paragraph.split("\n")[1].rstrip("。").split("；"))
+        assert all(0 < len(item) <= 28 for item in paragraph.split("\n")[1].rstrip("。").split("；"))
     assert len(calls) == 1
-    assert "标题融入首句" in prompts[0] and "禁止复读标题" not in prompts[0]
+    assert "逐字播报 headline" in prompts[0] and "只写紧接标题的新增信息" in prompts[0]
     assert "占位符已带的单位不要重复写" in prompts[0]
     sections = calls[0]["daily_digest_sections"]
     assert list(sections) == ["News", "Tech", "Biz"]

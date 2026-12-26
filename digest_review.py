@@ -236,6 +236,21 @@ def review_events(groups, shortlist, history, compare, budget=None):
     return reviewed, stats
 
 
+def editorial_groups(proposals, by_id, stats):
+    """Reject invalid or overlapping AI groups before resolving their evidence."""
+    assignments = Counter(key for proposal in proposals if isinstance(proposal, dict)
+                          and isinstance(proposal.get("ids"), list)
+                          for key in proposal["ids"] if type(key) is int)
+    for proposal in proposals:
+        ids = proposal.get("ids") if isinstance(proposal, dict) else None
+        if (not isinstance(ids, list) or len(ids) < 2
+                or any(type(key) is not int or key not in by_id or assignments[key] != 1 for key in ids)
+                or proposal.get("relation") not in ("duplicate", "complementary", "reaction")):
+            stats["rejected"] += 1
+            continue
+        yield proposal, [by_id[key] for key in ids]
+
+
 def review_digest_selection(groups, selected, review, timeout=30):
     """Apply explicit joint decisions, guarded by all member evidence."""
     by_id = {group["representative"]["id"]: group for group in selected}
@@ -256,18 +271,8 @@ def review_digest_selection(groups, selected, review, timeout=30):
         stats["state"] = "failed"
         return groups, stats
     stats["state"] = "complete"
-    assignments = Counter(key for proposal in proposals if isinstance(proposal, dict)
-                          and isinstance(proposal.get("ids"), list)
-                          for key in proposal["ids"] if type(key) is int)
     absorbed = set()
-    for proposal in proposals:
-        ids = proposal.get("ids") if isinstance(proposal, dict) else None
-        if (not isinstance(ids, list) or len(ids) < 2
-                or any(type(key) is not int or key not in by_id or assignments[key] != 1 for key in ids)
-                or proposal.get("relation") not in ("duplicate", "complementary", "reaction")):
-            stats["rejected"] += 1
-            continue
-        members = [by_id[key] for key in ids]
+    for proposal, members in editorial_groups(proposals, by_id, stats):
         if not all(compatible(a, b) for i, group in enumerate(members) for other in members[i + 1:]
                    for a in group["articles"] for b in other["articles"]):
             stats["rejected"] += 1

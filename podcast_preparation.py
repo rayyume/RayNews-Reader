@@ -9,7 +9,7 @@ from typing import NamedTuple
 from digest_facts import normalize_repeated_units
 from tts_service import _plain_line
 from speech_rules import (
-    _ALIASES, _CURRENCIES, _DATE, _DIGITS, _DIGIT_MAP, _NUMBER, _SIGNED, _TIME,
+    PROTECTED_NAME, _ALIASES, _CURRENCIES, _DATE, _DIGITS, _DIGIT_MAP, _NUMBER, _SIGNED, _TIME,
     _UNITS, _date, _number, _ratio, _time,
 )
 
@@ -32,7 +32,7 @@ def _lexicon(text: str, aliases: dict[str, str]) -> str:
 
 
 _DECIMAL = rf"[正负]?(?:[百千万]分之)?[{_DIGITS}十百千万亿]+点[{_DIGITS}]+"
-_MEASURE = r"(?:个百分点|个基点|(?:万亿|亿|万)?(?:美元|港元|日元|欧元|英镑|元)|公里|千克|吉瓦|摄氏度)"
+_MEASURE = r"(?:个百分点|个基点|(?:万亿|亿|万)?(?:美元|港元|日元|欧元|英镑|元)|公里|千克|吉瓦|摄氏度|公顷|平方米|平方公里|号线)"
 _CHANGE = r"(?:回升|回落|上升|下降|上涨|下跌|增长|减少|提高|降低|提升|下调|上调|增加|下滑|扩大|收窄|升|降)"
 
 
@@ -130,7 +130,23 @@ def prepare_spoken(text: str, aliases: dict[str, str] | None = None, *, number_m
     return _decimal_phrasing(text.strip(" ,，"))
 
 
+# A request containing only one of these units can be timed without guessing
+# word positions from character counts. Do not isolate ordinary short numbers.
+_CONTIGUOUS = re.compile(
+    rf"(?:{_DECIMAL}|[0-9]+\.[0-9]+){_MEASURE}"
+    rf"|[正负]?(?:[百千万]分之)[{_DIGITS}十百千万亿]+点[{_DIGITS}]+"
+    rf"|(?:[\u3400-\u9fff]{{2,3}}地铁|地铁|轨道交通)?[{_DIGITS}十百0-9]+号线"
+    r"|全国社会保障基金(?:境内投资管理办法)?"
+    r"|(?:[A-Z] ){2,4}[A-Z] [一二三四五六七八九十零]+(?:点[一二三四五六七八九零]+)*"
+)
+
+
+def contiguous(text):
+    return bool(_CONTIGUOUS.fullmatch(text.rstrip("。，！？；")))
+
+
 _SPOKEN_GROUP = re.compile(
+    _CONTIGUOUS.pattern + "|" + PROTECTED_NAME + "|" +
     rf"[正负]?(?:[百千万]分之)?[零〇一二两三四五六七八九十百千万亿点\d]+(?:\.\d+)*(?:{_MEASURE}|财年|年|月|日|人民币|票|家|人)?"
     r"|人工智能|半导体制造设备|[A-Za-z]+(?: +[A-Za-z]+)*"
 )
@@ -168,8 +184,8 @@ def speech_phrases(text: str, maximum: int = 340) -> list[SpeechPhrase]:
             for group in _SPOKEN_GROUP.finditer(text):
                 if group.start() >= cut:
                     break
-                if group.end() > cut and group.start() > 0:
-                    cut = group.start()
+                if group.end() > cut:
+                    cut = group.start() or group.end()
                     break
         chunk, text = text[:cut].strip(), text[cut:].lstrip()
         if chunk.endswith("；"):
@@ -178,6 +194,47 @@ def speech_phrases(text: str, maximum: int = 340) -> list[SpeechPhrase]:
     if text:
         chunks.append(SpeechPhrase(text if text[-1] in _FINAL else text + "。", "sentence"))
     return chunks
+
+
+def cadence_variant(text):
+    """Move a breath before a complete duration or a compact verb phrase."""
+    revised = re.sub(r"(?<=回顾)(?=过去[一二三四五六七八九十]+(?:小时|天|年))", "，", text)
+    revised = re.sub(r"(?:(?<=实验室)|(?<=研究院)|(?<=研究所)|(?<=委员会))(?=(?:加速|加快|推进)[\u3400-\u9fff]{2,8}(?:筛选|研发|建设|研究))", "，", revised)
+    return revised if revised != text else None
+
+
+def _boundary(text):
+    if text[-1] in "。！？":
+        return "sentence"
+    if text[-1] == "；":
+        return "semicolon"
+    return "clause" if text[-1] in _FINAL else "forced"
+
+
+def broadcast_phrases(text, maximum):
+    """Anchor a few high-risk units to their own WAV. Never strand punctuation or a short suffix."""
+    result = []
+    for phrase in speech_phrases(text, maximum):
+        start = 0
+        for match in _CONTIGUOUS.finditer(phrase.text):
+            before = phrase.text[start:match.start()].rstrip()
+            end = match.end()
+            while end < len(phrase.text) and phrase.text[end] in _FINAL:
+                end += 1
+            rest = phrase.text[end:].strip()
+            if (before and len(before) < 4) or (rest and len(rest) < 4):
+                continue
+            # Keep baselines with their predicate, even if their unit is long.
+            if before.endswith(("比", "从", "由", "与", "的", "至", "为")) or rest.startswith(("相比", "升至", "降至")):
+                continue
+            if before:
+                result.append(SpeechPhrase(before, _boundary(before)))
+            unit = phrase.text[match.start():end]
+            result.append(SpeechPhrase(unit, _boundary(unit) if rest else phrase.boundary))
+            start = end
+        if tail := phrase.text[start:].strip():
+            result.append(SpeechPhrase(tail, phrase.boundary))
+    return result
 
 
 def speech_chunks(text: str, maximum: int = 340) -> list[str]:

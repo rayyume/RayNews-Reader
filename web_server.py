@@ -2135,7 +2135,8 @@ def _load_finalized_digest(date_str: str) -> dict | None:
             by_id = {event["event_id"]: event for event in events}
             if set(by_id) != set(snapshot["event_ids"]) or len(events) != len(snapshot["event_ids"]):
                 return None
-            return {**snapshot, "digest_date": date_str, "events": [by_id[key] for key in snapshot["event_ids"]]}
+            return {**snapshot, "digest_date": date_str, "editorial_review": stats.get("editorial_review", []),
+                    "events": [by_id[key] for key in snapshot["event_ids"]]}
         except (KeyError, TypeError, ValueError, AttributeError):
             return None
         except sqlite3.OperationalError as exc:
