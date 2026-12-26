@@ -70,6 +70,8 @@ def test_podcast_voice_is_independent_and_test_never_creates_an_episode(app, mon
     assert client.get(route, headers=reader).status_code == 403
     assert client.post(test, headers=reader).status_code == 403
     assert not client.get(route, headers=admin).json['available']
+    assert client.get(route, headers=admin).json['speed'] == 1.23
+    assert tts_service.get_config()['speed'] == 1.3
     assert client.post(test, headers=admin).status_code == 409
 
     saved = client.put(route, headers=admin, json={
@@ -87,6 +89,7 @@ def test_podcast_voice_is_independent_and_test_never_creates_an_episode(app, mon
         assert config['endpoint'] == 'https://podcast-tts.example.test/v1'
         assert config['authorization'] == 'Bearer podcast-test'
         assert config['speed'] == 1.25 and '测试' in text
+        assert text.endswith("接下来一起回顾过去二十四小时全球新闻资讯，听听过去一天发生了什么。")
         target.write_bytes(MP3)
 
     monkeypatch.setattr(podcast_routes, 'synthesize', sample)

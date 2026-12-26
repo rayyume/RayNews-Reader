@@ -12,7 +12,7 @@ from digest_engine import SEMANTIC_CANDIDATE_LIMIT, merge_reviewed_group
 from digest_facts import compatible, plain
 
 
-VERDICTS = {"same_progress", "different_progress", "insufficient_evidence"}
+VERDICTS = {"same_progress", "complementary", "different_progress", "insufficient_evidence"}
 
 
 def _setting(name, default, minimum, maximum):
@@ -65,6 +65,9 @@ def _payload(article, signal):
         "event": plain(signal.get("event"), 100),
         "entities": signal.get("entities") or [],
         "action": plain(signal.get("action"), 55),
+        "object": plain(signal.get("object"), 70),
+        "location": plain(signal.get("location"), 45),
+        "stage": plain(signal.get("stage"), 35),
     }
 
 
@@ -79,7 +82,8 @@ def _tokens(value):
 def _features(payload):
     result = Counter()
     for key, weight in (("title", 3), ("original", 2), ("standard", 2),
-                        ("summary", 1), ("event", 3), ("action", 2), ("entities", 3)):
+                        ("summary", 1), ("event", 3), ("action", 2), ("entities", 3),
+                        ("object", 4), ("location", 1)):
         value = payload[key]
         result.update({token: weight for token in _tokens(" ".join(value) if isinstance(value, list) else value)})
     return result
@@ -185,7 +189,7 @@ def review_events(groups, shortlist, history, compare, budget=None):
         audit[a].append({"peer": peer, "decision": decision})
         if b < current:
             audit[b].append({"peer": groups[a]["event_id"], "decision": decision})
-            if decision == "same_progress":
+            if decision in {"same_progress", "complementary"}:
                 confirmed.add((a, b))
         elif decision == "same_progress":
             hits[a].append(history[b-current])
@@ -230,3 +234,56 @@ def review_events(groups, shortlist, history, compare, budget=None):
                       "partial" if results else "rules_only")
     stats["elapsed_ms"] = round(1000 * (time.monotonic() - started))
     return reviewed, stats
+
+
+def review_digest_selection(groups, selected, review, timeout=30):
+    """Apply explicit joint decisions, guarded by all member evidence."""
+    by_id = {group["representative"]["id"]: group for group in selected}
+    stats = {"state": "skipped", "merges": 0, "rejected": 0}
+    if len(by_id) < 2:
+        return groups, stats
+    payload = [
+        {"id": key, **_payload(group["representative"], group["signal"]),
+         "headline": group["headline"], "copy": group["summary"],
+         "article_count": len(group["articles"])}
+        for key, group in by_id.items()
+    ]
+    try:
+        proposals = review(payload, timeout)
+        if not isinstance(proposals, list):
+            raise ValueError("invalid digest groups")
+    except Exception:
+        stats["state"] = "failed"
+        return groups, stats
+    stats["state"] = "complete"
+    assignments = Counter(key for proposal in proposals if isinstance(proposal, dict)
+                          and isinstance(proposal.get("ids"), list)
+                          for key in proposal["ids"] if type(key) is int)
+    absorbed = set()
+    for proposal in proposals:
+        ids = proposal.get("ids") if isinstance(proposal, dict) else None
+        if (not isinstance(ids, list) or len(ids) < 2
+                or any(type(key) is not int or key not in by_id or assignments[key] != 1 for key in ids)
+                or proposal.get("relation") not in ("duplicate", "complementary", "reaction")):
+            stats["rejected"] += 1
+            continue
+        members = [by_id[key] for key in ids]
+        if not all(compatible(a, b) for i, group in enumerate(members) for other in members[i + 1:]
+                   for a in group["articles"] for b in other["articles"]):
+            stats["rejected"] += 1
+            continue
+        primary, *others = sorted(members, key=lambda group: group["anchor_id"])
+        audit = {"relation": proposal["relation"], "reason": plain(proposal.get("reason"), 150),
+                 "event_ids": [group["event_id"] for group in members]}
+        records = [group.get("review", {}) for group in members]
+        primary["review"] = {
+            "rule_merges": sum(row.get("rule_merges", 0) for row in records),
+            "semantic_merges": sum(row.get("semantic_merges", 0) for row in records) + len(others),
+            "pairs": [pair for row in records for pair in row.get("pairs", [])],
+            "editorial": [entry for row in records for entry in row.get("editorial", [])] + [audit],
+        }
+        for other in others:
+            merge_reviewed_group(primary, other)
+            absorbed.add(id(other))
+        stats["merges"] += len(others)
+    return [group for group in groups if id(group) not in absorbed], stats

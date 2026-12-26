@@ -1578,3 +1578,78 @@ def test_admin_triggered_classification_also_uses_the_server_api(monkeypatch):
     assert status == 400
     assert "服务端 API" in body.get_json()["error"]
     assert used == ["server-key"]        # the personal key was never reached
+
+
+def test_podcast_uses_shared_health_without_extra_probe(monkeypatch):
+    events = []
+    config = {"enabled": True, "api_key": "test", "endpoint": "https://example.test",
+              "model": "default", "provider_type": "openai"}
+    monkeypatch.setattr(web_server, "get_system_ai_config", lambda: config)
+    monkeypatch.setattr(web_server, "_note_system_ai_failure", lambda job, _exc: events.append(job))
+    monkeypatch.setattr(web_server, "_note_system_ai_success", lambda: events.append("success"))
+
+    def chat(self, messages):
+        events.append(self.model)
+        if not messages:
+            raise TimeoutError()
+        return "ok"
+
+    monkeypatch.setattr(web_server.AIService, "chat", chat)
+    service = web_server._podcast_text_service("podcast-model")
+    assert events == []
+    with pytest.raises(TimeoutError):
+        service.chat([])
+    assert service.chat(["test"]) == "ok"
+    assert events == ["podcast-model", "Podcast", "podcast-model", "success"]
+    config["enabled"] = False
+    with pytest.raises(RuntimeError):
+        web_server._podcast_text_service("")
+    assert events[-1] == "Podcast"
+
+
+def test_podcast_incident_notifications_and_idle_recovery(isolated_app_state_db, monkeypatch):
+    now = [100000.]
+    messages, emails, probes = [], [], []
+    monkeypatch.setattr(web_server.time, "time", lambda: now[0])
+    monkeypatch.setattr(web_server, "SYSTEM_AI_RECOVERY_STABILITY_SECONDS", 3600)
+    monkeypatch.setattr(web_server, "DAILY_SUMMARY_RETRY_INTERVAL_SECONDS", 600)
+    monkeypatch.setattr(web_server, "list_users", lambda: [{"id": 1, "role": "admin"}])
+    monkeypatch.setattr(web_server, "add_notification", lambda uid, kind, title, body: messages.append((title, body)))
+    monkeypatch.setattr(web_server, "_send_notification_email", lambda uid, title, body: emails.append((title, body)))
+    monkeypatch.setattr(web_server, "get_system_ai_config", lambda: {"enabled": True, "api_key": "test-key"})
+    monkeypatch.setattr(web_server, "_run_ai_connection_test", lambda config: (probes.append(1) or {"ok": True}, 200))
+    web_server._reset_system_ai_health()
+    _fail(web_server.SYSTEM_AI_FAILURE_ALERT_THRESHOLD, job="自动摘要")
+    assert web_server._system_ai_incident_is_active()
+    assert len(messages) == 1 and "播客工作流已暂停" in messages[0][1]
+    web_server._check_idle_ai_recovery()
+    assert not probes
+    now[0] += 601
+    web_server._check_idle_ai_recovery()
+    web_server._check_idle_ai_recovery()
+    assert probes == [1]
+    assert not web_server._maybe_recover_stale_system_ai_incident()
+    now[0] += 3000
+    assert web_server._maybe_recover_stale_system_ai_incident()
+    assert not web_server._system_ai_incident_is_active()
+    assert messages == emails and len(emails) == 2
+    assert "重新生成" in emails[1][1] and "不会重复发布" in emails[1][1]
+
+
+def test_recover_podcast_digest_only_rebuilds_exhausted_days(monkeypatch):
+    restored, cleared = [], []
+    day = "2026-12-25"
+    state = {"given_up": 0}
+    monkeypatch.setattr(web_server, "get_daily_summary_config", lambda: {"enabled": True})
+    monkeypatch.setattr(web_server, "_get_daily_summary_failure", lambda _: state)
+    monkeypatch.setattr(web_server, "_system_ai_incident_is_active", lambda: False)
+    monkeypatch.setattr(web_server, "_generate_daily_summary_global", lambda date: restored.append(date) or True)
+    monkeypatch.setattr(web_server, "_load_finalized_digest", lambda date: {"digest_date": date})
+    monkeypatch.setattr(web_server, "_clear_daily_summary_failure", cleared.append)
+    monkeypatch.setattr(web_server, "_broadcast_daily_summary", lambda **_: pytest.fail("No duplicate delivery"))
+    assert web_server._recover_podcast_digest(day) is None
+    state["given_up"] = 1
+    with web_server._daily_summary_generation_lock:
+        assert web_server._recover_podcast_digest(day) is None
+    assert web_server._recover_podcast_digest(day) == {"digest_date": day}
+    assert restored == cleared == [day]

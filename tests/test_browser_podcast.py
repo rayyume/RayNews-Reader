@@ -100,7 +100,8 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
         page.locator("#podcastTtsAuthorization").fill("Bearer test-token")
         page.locator("#podcastTtsVoice").fill("zf_001(0.7)+zf_022(0.3)")
         page.locator("#podcastTtsLang").fill("a")
-        page.locator("#podcastTtsSynthesisSpeed").fill("1.25")
+        page.locator("#podcastTtsSynthesisSpeed").fill("1.23")
+        assert page.locator("#podcastTtsSynthesisSpeed").evaluate("el => el.checkValidity()")
         page.locator("#podcastTtsVolumeMultiplier").fill("0.8")
         page.locator("#podcastTtsStream").uncheck()
         page.locator("#podcastTtsReturnDownloadLink").check()
@@ -112,7 +113,7 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
         expect(page.locator("#podcastTtsAuthorization")).to_have_value("")
         assert voice_writes[0]["voice"] == "zf_001(0.7)+zf_022(0.3)"
         assert voice_writes[0]["model"] == "kokoro" and voice_writes[0]["lang_code"] == "a"
-        assert voice_writes[0]["speed"] == 1.25 and voice_writes[0]["volume_multiplier"] == 0.8
+        assert voice_writes[0]["speed"] == 1.23 and voice_writes[0]["volume_multiplier"] == 0.8
         assert voice_writes[0]["return_download_link"] and voice_writes[0]["download_format"] == "mp3"
         assert voice_writes[0]["normalization_options"]["unit_normalization"] is True
         assert not voice_writes[0]["stream"] and "enabled" not in voice_writes[0]

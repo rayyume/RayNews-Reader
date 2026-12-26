@@ -4895,6 +4895,7 @@ async function loadPodcastDistribution(updates) {
     document.getElementById('podcastFeedUrl').value = data.feed_url;
     const latest = data.latest;
     const labels = {queued:'已排队', waiting:'等待日报', running:'生成中', retry:'等待重试',
+      ai_paused:'服务端 AI 故障，已暂停，恢复后自动重新生成',
       failed:'生成失败', needs_review:'待检查', ready:'待发布', published:'已发布到 RSS'};
     const episodeStatus = latest
       ? [latest.digest_date, labels[latest.state], latest.error].filter(Boolean).join(' · ') : '';
@@ -12251,7 +12252,7 @@ if (window.matchMedia) {
     .replace('流式生成并播放（缓冲约 3～5 秒音频后起播）', '向上游请求流式合成')
     .replace('需上游支持 stream；浏览器不支持 MP3 流式播放时等待完整音频。已有配置若关闭此项，请勾选后保存。', '节目完成合成与混音后即可播放。')
     .replace('RayNews 会先移除文章中的裸链接，因此网址规范化对已移除的链接不起作用。', '控制语音接口对文字、数字和符号的规范化。')
-    .replace('step="0.05" value="1.3"', 'step="any" required value="1.3"')
+    .replace('step="0.05" value="1.3"', 'step="any" required value="1.23"')
     .replace('step="0.1" placeholder="留空使用接口默认 1.0"', 'step="any" placeholder="留空使用接口默认 1.0"');
   const podcastTtsFields = bindTtsFields($('podcastTtsInputs'), 'podcastTts');
   let podcastTtsRequest = 0;

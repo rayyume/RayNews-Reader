@@ -8,7 +8,7 @@ import json
 import re
 
 from ai_service import AIService
-from digest_facts import plain, render_fact_text
+from digest_facts import has_chinese, normalize_repeated_units, plain, render_fact_text
 from podcast_preparation import prepare_spoken
 
 
@@ -21,12 +21,8 @@ _CALIBRATION = (
 WEEKDAYS = "一二三四五六日"
 BRAND_LINE = "RayNews. Redefine the news."
 BRAND_SPOKEN = "Ray News. Redefine the news."
-ENGLISH_SIGNOFF = "Bye bye!"
-OUTRO_CHINESE = (
-    "以上就是今天的全球新闻总结。"
-    "感谢收听。我们明天见。"
-)
-OUTRO = OUTRO_CHINESE + ENGLISH_SIGNOFF
+INTRO_TRANSITION = "接下来一起回顾过去二十四小时全球新闻资讯，听听过去一天发生了什么。"
+OUTRO = "以上就是今天的全球新闻总结。感谢收听。我们明天见。"
 _NARRATION_META = re.compile(
     r"(?:^|(?<=[。！？；，、：\s]))(?:"
     r"(?:根据|按照|据)(?:这份|本期|今天的|昨天的|上一期)?(?:每日)?(?:日报|新闻总结)"
@@ -67,11 +63,12 @@ def queues(snapshot, config=None):
 def selection(ordered, config, rate):
     """Fill the show from ranked queues with redistribution of empty quotas."""
     estimated = {}
+    number_mode = config.get("number_mode", "expand")
     for key, section in ordered.items():
         for event in section["events"]:
             body = event.get("summary") or event["headline"]
-            size = (speech_units(prepare_spoken(body, config["lexicon"]))
-                    + speech_units(prepare_spoken(event["headline"], config["lexicon"])) * .45)
+            size = (speech_units(prepare_spoken(body, config["lexicon"], number_mode=number_mode))
+                    + speech_units(prepare_spoken(event["headline"], config["lexicon"], number_mode=number_mode)) * .45)
             importance = max(0, event["score"] - 45) * 4
             seconds = max(24, min(88, (size * 1.3 + importance + 45) / rate))
             estimated[event["event_id"]] = round(seconds, 1)
@@ -93,9 +90,39 @@ def selection(ordered, config, rate):
 
 
 def _source_copy(event):
-    title, summary = ((event.get(field) or "").strip("。 ") for field in ("headline", "summary"))
-    spoken = _NARRATION_META.sub("", summary).strip("。，、 ")
-    return (spoken or title).rstrip("。") + "。"
+    for field in ("summary", "headline", "standard_title"):
+        text = _NARRATION_META.sub("", plain(event.get(field), 1800)).strip("。，、 ")
+        if has_chinese(text):
+            return normalize_repeated_units(text) + ("" if text.endswith(("！", "？")) else "。")
+    return ""
+
+
+def _render_script(event, text):
+    facts = event.get("facts", [])
+    rendered = render_fact_text(text, facts, require_slots=True)
+    if has_chinese(rendered):
+        return rendered, "strict"
+    evidence = "。".join(plain(event.get(field)) for field in ("summary", "headline", "standard_title"))
+    rendered = render_fact_text(text, facts, require_slots=True, source_evidence=evidence)
+    return (rendered, "lenient") if has_chinese(rendered) else ("", "skipped")
+
+
+def story_copy(event, script, shortened):
+    key = event["event_id"]
+    if key not in shortened:
+        text, method = _render_script(event, script.get(key, ""))
+        if text and not _NARRATION_META.search(text):
+            return text, method
+    text = _source_copy(event)
+    return text, ("shortened" if key in shortened else "source") if text else "skipped"
+
+
+def title_coverage(headline, text):
+    parts = re.findall(r"[\u3400-\u9fff]+|[A-Za-z0-9]+", headline)
+    tokens = {word.lower() for word in parts if word.isascii() and len(word) > 1}
+    tokens.update(word[i:i + 2] for word in parts if not word.isascii() for i in range(len(word) - 1))
+    first = re.split(r"[。！？!?]|\.(?=\s|$)", text, maxsplit=1)[0].lower()
+    return round(sum(token in first for token in tokens) / len(tokens), 2) if tokens else None
 
 
 def _candidate(event, seconds, rate, section):
@@ -124,12 +151,20 @@ def request_script(service, ordered, count, estimated, rate, digest_sections):
         {"role": "system", "content": (
             "你是 RayNews 新闻播客的编导。交付主持人拿到就能播出的普通话成品台本，以及给听众看的单集简介。"
             "口播正文 items 只使用 script_items 中的材料。"
-            "首句直接播当事人做了什么或发生了什么，再交代影响或这一进展的背景。"
+            "用普通话为只听一遍的听众写稿。首句把 headline 的主体、动作和对象说清楚，标题融入首句。"
+            "接着从 summary 和 facts 选一到两句新信息，优先交代影响、时间或下一步。信息少时一句即可。"
+            "全期同一背景只交代一次，各条先说自己的新增进展。"
+            "未经证实的指控必须有明确出处。来源材料没有支撑的个人指控省略。"
+            "不要逐字念完标题再复述摘要。主体切换时补出名称，避免指代不清。"
+            "把多层定语拆成短句。每句尽量不超过40字，数字密集时分句，不拆开数值和单位。"
+            "比较中若基准值是小数，优先写成‘与上年的基准值相比，略有回升’或‘从原值，提升到目标值’的句式。"
+            "用原有事实占位符替代示例中的数值，只在材料明确时描述变化方向和幅度，保留预测语气。"
+            "使用自然的逗号和句号，不写括号、引号、书名号、项目符号、停顿指令或语音标记。"
             "每条集中在一个事件，按栏目和输入顺序。遇到估计、指控、公司公布的基准等，"
             "点出具体机构或当事人，例如‘瑞银估计’或‘监管机构指控’，保留预期、待签署等状态。"
             "禁用‘根据日报’、‘日报称’、‘这条消息说的是’等转述稿件的句式。"
-            "禁止复读标题、点评自己如何编辑、用泛泛结论凑长度。直接说清事实和为什么值得听。"
-            "日期、数量、金额和阶段沿用给定占位符，如 {f1}，未给出的值省略。"
+            "不要点评编辑过程或用泛泛结论凑长度。直接说清事实和为什么值得听。"
+            "日期、数量、金额和阶段沿用给定占位符，如 {f1}，未给出的值省略。占位符已带的单位不要重复写。"
             "每句一个重点，在完整短语后换气。交付各条正文，片头、转场、片尾和停顿由节目模板负责。"
             "单集简介 description 只参考 daily_digest_sections 里按栏目归类的日报标题。"
             "各栏目的 headlines 已按日报重要性从高到低排列。description 用事件编号作键，为每条标题各写一则中文短语。"
@@ -171,7 +206,8 @@ def validate_script(items, payload, ordered):
         text = row.get("text")
         if not isinstance(text, str) or not 10 <= len(text) <= 1600 or re.search(r"https?://|【|】", text):
             continue
-        if not _NARRATION_META.search(text) and render_fact_text(text, events[key].get("facts", []), require_slots=True):
+        rendered, _ = _render_script(events[key], text)
+        if rendered and not _NARRATION_META.search(rendered):
             result[key] = text
             previous = positions[key][0]
     return {key: value for key, value in result.items() if key not in conflicts}
@@ -185,7 +221,7 @@ def _clean_description_item(value):
     if not isinstance(value, str):
         return ""
     summary = plain(value).rstrip("。；，.!?！？; ")
-    if len(summary) > DESCRIPTION_ITEM_LIMIT or re.search(r"[。；;！？!?]|https?://|\{f\d+\}|^[-*#]", summary):
+    if not has_chinese(summary) or len(summary) > DESCRIPTION_ITEM_LIMIT or re.search(r"[。；;！？!?]|https?://|\{f\d+\}|^[-*#]", summary):
         return ""
     return summary
 
@@ -207,37 +243,44 @@ def opening_lines(publication_day):
     return (
         f"听众朋友们，大家好。今天是{publication_day.year}年"
         f"{publication_day.month}月{publication_day.day}日，星期{WEEKDAYS[publication_day.weekday()]}。"
-        "接下来，一起回顾全球新闻，看看过去一天发生了什么。"
+        + INTRO_TRANSITION
     )
 
 
-def compose(ordered, count, script, publication_day, lexicon, shortened=None):
+def compose(ordered, count, script, publication_day, lexicon, shortened=None, *, number_mode="expand"):
     shortened = shortened or set()
     segments = [{"key": "brand", "text": BRAND_LINE, "asset": "intro"},
                 {"key": "intro", "text": opening_lines(publication_day)}]
     selected = []
     labels = {"first": "首先来看", "middle": "接下来，关注", "last": "最后，来看"}
-    active = [key for key in ordered if count[key]]
+    stories = {}
+    for key, section in ordered.items():
+        stories[key] = []
+        for event in section["events"][:count[key]]:
+            text, method = story_copy(event, script, shortened)
+            if text:
+                stories[key].append((event, text, method))
+    active = [key for key in ordered if stories[key]]
     for index, key in enumerate(active):
         section = ordered[key]
         transition = "first" if index == 0 else "last" if index == len(active) - 1 else "middle"
         heading = "商业新闻" if section["label"] == "商业聚焦" else section["label"]
         segments.append({"key": f"section-{index}", "text": labels[transition] + heading + "。",
                          "chapter": section["label"], "asset": "transition" if index else ""})
-        for event in section["events"][:count[key]]:
+        for event, text, method in stories[key]:
             event_id = event["event_id"]
-            rendered = render_fact_text(script.get(event_id, ""), event.get("facts", []), require_slots=True)
-            if event_id in shortened or rendered and _NARRATION_META.search(rendered):
-                rendered = None
-            segments.append({"key": event_id, "text": plain(rendered or _source_copy(event), 1800)})
-            selected.append({"event_id": event_id, "section": key, "headline": event["headline"],
+            headline = event.get("headline") or event.get("standard_title") or ""
+            coverage = title_coverage(headline, text) if has_chinese(headline) else None
+            if (method == "source" and coverage is not None and coverage < .6
+                    and len(headline) >= 8 and headline.rstrip("。") not in text):
+                text = headline.rstrip("。！？") + "。" + text
+                coverage = 1.0
+            segments.append({"key": event_id, "text": plain(text, 1800)})
+            selected.append({"event_id": event_id, "section": key, "headline": headline,
+                             "copy_method": method, "title_coverage": coverage,
                              "sources": event.get("sources", [])})
     segments.append({"key": "outro", "asset": "outro", "text": OUTRO})
     for segment in segments:
         segment["spoken"] = (BRAND_SPOKEN if segment["key"] == "brand"
-                             else prepare_spoken(segment["text"], lexicon))
-        if segment["key"] == "intro":
-            segment["spoken"] = segment["spoken"].replace("，星期", "，周", 1)
-        elif segment["key"] == "outro":
-            segment["spoken"] = prepare_spoken(OUTRO_CHINESE, lexicon) + ENGLISH_SIGNOFF
+                             else prepare_spoken(segment["text"], lexicon, number_mode=number_mode))
     return segments, selected

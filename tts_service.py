@@ -49,7 +49,8 @@ def get_config(*, config_key=CONFIG_KEY):
         stored = json.loads(get_app_state(config_key, "{}"))
     except (ValueError, TypeError):
         stored = {}
-    config = {**DEFAULT_CONFIG, **(stored if isinstance(stored, dict) else {})}
+    defaults = DEFAULT_CONFIG if config_key != PODCAST_CONFIG_KEY else {**DEFAULT_CONFIG, "speed": 1.23}
+    config = {**defaults, **(stored if isinstance(stored, dict) else {})}
     # Older configurations may select formats that are no longer supported.
     config["response_format"] = "mp3"
     if config["download_format"] is not None:

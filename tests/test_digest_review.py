@@ -125,3 +125,43 @@ def test_equal_duration_values_and_slot_validation():
     assert render_fact_text("刑期为{" + duration["key"] + "}。", facts, require_slots=True) == "刑期为35年5个月。"
     assert render_fact_text("刑期为426个月。", facts, require_slots=True) is None
     assert render_fact_text("刑期为{f99}。", facts) is None
+
+
+def test_editorial_review_merges_different_angles_and_preserves_a_distinct_stage():
+    rows = [
+        article(1, "特朗普表示将签署芯片出口管制法案"),
+        article(2, "美国总统不会否决芯片出口限制法案", category="Tech"),
+        article(3, "出口限制涉及先进光刻设备", category="Biz"),
+        article(4, "特朗普已签署芯片出口管制法案"),
+        article(5, "港口工人和雇主达成新协议"),
+    ]
+    for row in rows[:4]:
+        row["summary"] = "报道涉及国会审议的先进芯片出口法案。"
+    groups = engine.group_events(rows)
+    selected = engine.rank_events(groups, [], cutoff=2000, max_events=4)
+    defs = [{"category": key, "label": key} for key in ("Biz", "Tech", "News")]
+    engine.prepare_digest_copy(selected, defs)
+    engine.finish_digest_copy(selected, {})
+    # The joint review can see the same progress across categories.
+    selected_by_id = {group["representative"]["id"]: group for group in groups}
+    selected = [selected_by_id[key] for key in (1, 2, 3, 4)]
+    for group in selected:
+        engine.prepare_digest_copy([group], defs)
+        engine.finish_digest_copy([group], {})
+
+    invalid, stats = review.review_digest_selection(groups, selected, lambda *_: [
+        {"ids": [1, 4], "relation": "duplicate"},
+        {"ids": [2, 99], "relation": "reaction"},
+    ])
+    assert invalid == groups and stats["rejected"] == 2
+
+    final, stats = review.review_digest_selection(groups, selected, lambda *_: [
+        {"ids": [1, 2, 3], "relation": "complementary", "reason": "同一法案的待签阶段及适用设备"},
+    ])
+    ranked = engine.rank_events(final, [], cutoff=2000, min_events=4)
+    assert stats["merges"] == 2 and len(ranked) == 3
+    combined = next(group for group in ranked if group["event_id"] == "article-1")
+    assert {row["id"] for row in combined["articles"]} == {1, 2, 3}
+    assert combined["publisher_count"] == 3
+    assert {row["event_id"] for row in ranked} == {"article-1", "article-4", "article-5"}
+    assert combined["review"]["editorial"][0]["relation"] == "complementary"

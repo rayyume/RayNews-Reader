@@ -15,6 +15,15 @@ def _clock_env(name, default, maximum):
 
 DEFAULT_HOUR = _clock_env("DAILY_SUMMARY_HOUR", 21, 23)
 DEFAULT_MINUTE = _clock_env("DAILY_SUMMARY_MINUTE", 0, 59)
+DAILY_SUMMARY_RETRY_INTERVAL_SECONDS = int(os.environ.get("DAILY_SUMMARY_RETRY_INTERVAL_SECONDS", "600"))
+DAILY_SUMMARY_MAX_RETRIES = int(os.environ.get("DAILY_SUMMARY_MAX_RETRIES", "3"))
+
+
+def scheduled_ai_retry_delay(failures: int) -> int | None:
+    """Shared by the daily digest and podcast script jobs. None ends automatic retries."""
+    return DAILY_SUMMARY_RETRY_INTERVAL_SECONDS if failures <= DAILY_SUMMARY_MAX_RETRIES else None
+
+
 CONFIG_KEY = "daily_summary_config"
 DELIVERY_METHODS = {"inapp", "email", "both"}
 _TIME = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]\Z")

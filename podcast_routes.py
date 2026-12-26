@@ -11,6 +11,7 @@ from auth import require_role
 from podcast_audio import AUDIO_MIME, AudioError, storage_probe_audio
 from podcast_feed import rss_feed, rss_owner_email, show_notes
 from podcast_jobs import PodcastError, generate_at
+from podcast_script import INTRO_TRANSITION
 from podcast_storage import PodcastStorageError, r2_configured, r2_credentials_configured, r2_feed_url, test_bucket
 from public_urls import public_site_origin
 from tts_service import TTSError, configured, get_podcast_config, public_config, save_podcast_config, synthesize
@@ -41,7 +42,7 @@ def register_podcast_routes(app, jobs):
             "selected": draft.get("selected", []), "show_notes": show_notes(draft, public_site_origin())
             if "selected" in draft else "",
             "audio": draft.get("audio"), "estimated_seconds": draft.get("estimated_seconds"),
-            "section_counts": draft.get("section_counts", {}),
+            "copy_review": draft.get("copy_review"), "tts_speed": draft.get("tts_speed"), "section_counts": draft.get("section_counts", {}),
             "background": draft.get("background") if draft.get("settings", {}).get("background_music") else "",
             "preview_url": url_for("podcast_preview_audio", day=episode["digest_date"]) if can_preview(episode) else None,
             "published_revision": release["revision"] if release else None,
@@ -124,7 +125,7 @@ def register_podcast_routes(app, jobs):
             with TemporaryDirectory(prefix="raynews-podcast-test-") as folder:
                 path = Path(folder) / "test.mp3"
                 synthesize(config, "你好。这里是全球每日新闻总结，正在测试播客语音。"
-                           "接下来，一起回顾过去二十四小时的新闻。", path, max_bytes=2 * 1024 * 1024)
+                           + INTRO_TRANSITION, path, max_bytes=2 * 1024 * 1024)
                 return Response(path.read_bytes(), mimetype=AUDIO_MIME, headers={"Cache-Control": "private, no-store"})
         except TTSError as exc:
             return response({"error": str(exc), "code": exc.code, "detail": exc.admin_detail}, exc.status)

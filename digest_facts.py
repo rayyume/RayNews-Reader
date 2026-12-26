@@ -19,6 +19,7 @@ _STAGES = {
     "upper_house": r"参议院.{0,12}(?:通过|批准)|senate (?:passes|passed|approves|approved)",
     "both_houses": r"两院.{0,12}(?:通过|批准)|国会.{0,12}(?:通过|批准)|(?:both chambers|congress) (?:passes|passed|approves|approved)",
     "signed": r"签署为法律|签署法案|签署.{0,16}法案|signed into law|signs (?:the |a )?bill",
+    "no_veto": r"(?:不会|不打算|无意|将不|不)否决|(?:will not|won't) veto",
     "vetoed": r"否决.{0,12}法案|veto(?:es|ed) (?:the |a )?bill",
     "overridden": r"推翻.{0,10}否决|overrid(?:es|den|ing) (?:the |a )?veto",
     "ruled": r"法院裁定|法院判处|裁定罢免|sentenced|court rules",
@@ -35,6 +36,12 @@ _CHINESE_UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10000, "亿": 10000
 
 def plain(value: object, limit: int = 650) -> str:
     return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", str(value or ""))).split())[:limit]
+
+
+def has_chinese(text: str | None) -> bool:
+    han = len(re.findall(r"[\u3400-\u9fff]", text or ""))
+    latin = len(re.findall(r"[A-Za-z]", text or ""))
+    return han > 0 and 10 * han >= 3 * (han + latin)
 
 
 def _number(value: str) -> Decimal:
@@ -88,7 +95,8 @@ def atoms(text: str) -> list[tuple[str, str, str, str, str]]:
     result = []
     for match in _STAGE.finditer(normalized):
         nearby = re.split(r"[。；;!?，,]", normalized[:match.start()])[-1][-14:]
-        planned = match.lastgroup == "planned" or re.search(_STAGES["planned"], nearby, re.I)
+        planned = (match.lastgroup in {"planned", "no_veto"} or re.search(_STAGES["planned"], nearby, re.I)
+                   or (match.lastgroup == "signed" and re.search(r"[拟将要]$|will $", nearby, re.I)))
         result.append(("stage", match.lastgroup, "", match[0], "planned" if planned else "reported"))
     for match in _VALUE.finditer(normalized):
         display = match[0].strip()
@@ -119,6 +127,10 @@ def compatible(left: dict, right: dict) -> bool:
                   + plain((row.get("digest_signals") or row).get("action"), 60))
             for row in (left, right)]
     stages = [{(item[1], item[4]) for item in items if item[0] == "stage"} for items in (a, b)]
+    intentions = {("no_veto", "planned"), ("signed", "planned")}
+    for stage in stages:
+        if stage & intentions:
+            stage.update(intentions)
     if all(stages) and stages[0].isdisjoint(stages[1]):
         return False
     # Short headlines can carry a product version or a single decisive amount.
@@ -165,7 +177,14 @@ def collect_facts(articles: list[dict]) -> tuple[list[dict], list[dict]]:
     return list(unique.values()), conflicts
 
 
-def render_fact_text(template: str, facts: list[dict], *, require_slots: bool = False) -> str | None:
+def normalize_repeated_units(text: str) -> str:
+    """Repair duplicated units without changing words such as 年年 or 人人."""
+    text = re.sub(r"((?:19\d{2}|20\d{2}|[一二][零〇一二三四五六七八九]{3})年)\s*年(?!度|底|初|末|中|内|前|后|会|报|份|龄|薪)", r"\1", text)
+    return re.sub(r"([0-9零〇一二两三四五六七八九十百千万亿]人)\s*人(?=失踪|死亡|遇难|受伤|获救|被困|被捕)", r"\1", text)
+
+
+def render_fact_text(template: str, facts: list[dict], *, require_slots: bool = False,
+                     source_evidence: str = "") -> str | None:
     if not isinstance(template, str) or not template.strip():
         return None
     allowed = {fact["key"]: fact for fact in facts if not fact.get("disputed")}
@@ -174,7 +193,14 @@ def render_fact_text(template: str, facts: list[dict], *, require_slots: bool = 
     if re.search(r"[{}\[\]]", bare) or any(match[1] not in allowed for match in matches):
         return None
     values = {(f["kind"], f["value"], f["unit"], f["status"]) for f in allowed.values()}
+    all_values = {(f["kind"], f["value"], f["unit"], f["status"]) for f in facts}
+    evidenced = {(kind, value, unit, status) for kind, value, unit, _, status in atoms(source_evidence)}
     for kind, value, unit, _, status in atoms(bare):
-        if (kind, value, unit, status) not in values or (require_slots and (kind != "number" or unit)):
+        fact = kind, value, unit, status
+        if fact in values and (not require_slots or (kind == "number" and not unit)):
+            continue
+        if (fact in all_values or fact not in evidenced or kind != "number"
+                or unit not in {"人", "家", "项", "架", "吨", "公里"}):
             return None
-    return _SLOT.sub(lambda match: allowed[match[1]]["display"], template).strip()
+    rendered = _SLOT.sub(lambda match: allowed[match[1]]["display"], template).strip()
+    return normalize_repeated_units(rendered)
