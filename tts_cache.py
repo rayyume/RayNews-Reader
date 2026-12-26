@@ -14,8 +14,10 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager
 from pathlib import Path
 
+from speech_rules import reading_text
 from tts_audio import MP3Stream
-from tts_preparation import WAIT_SECONDS, speech_preparation, speech_segments
+from tts_preparation import (WAIT_SECONDS, english_passage, reading_segments, speech_preparation,
+                             speech_segments, synthesis_parts)
 from tts_service import TTSError, synthesize, worker_count
 
 
@@ -154,9 +156,19 @@ class TTSCache:
         selection = selection or {}
         language = config.get("lang_code")
         speech_key = speech_preparation.key(namespace, text, speech_config, language)
-        segments = speech_segments(text) if speech_key and config.get("stream", True) else [(text, "")]
+        mandarin = language == "z" and config.get("model") == "kokoro"
+        segments = [(text, "")]
+        if config.get("stream", True):
+            if mandarin:
+                segments = reading_segments(text)
+            elif speech_key:
+                segments = speech_segments(text)
+        segmented = len(segments) > 1 or (
+            mandarin and config.get("stream", True) and len(synthesis_parts(reading_text(text))) > 1
+        )
+        split_key = f"{speech_key}:{config.get('model')}" if speech_key and len(segments) > 1 else None
         plan = [
-            (f"{speech_key}:{index}" if len(segments) > 1 else speech_key, segment, context)
+            (f"{split_key}:{index}" if split_key else speech_key, segment, context)
             for index, (segment, context) in enumerate(segments)
         ]
         digest = hashlib.sha256((namespace + "\0" + config["revision"] + "\0" + text + "\0" +
@@ -198,7 +210,7 @@ class TTSCache:
             job = {"id": job_id, "key": digest, "article_id": article_id,
                    "listeners": {claim} if listener else set(), "legacy_users": set() if listener else {user_id},
                    "has_summary": has_summary, "revision": config["revision"],
-                   "selection": selection, "segmented": len(plan) > 1,
+                   "selection": selection, "segmented": segmented,
                    "text_hash": hashlib.sha256(text.encode()).hexdigest(),
                    "status": "queued", "created_at": time.time(), "last_used": time.time(),
                    "leases": 0, "published_bytes": 0}
@@ -281,8 +293,11 @@ class TTSCache:
         spoken_hashes = []
         unprepared = []
         optimized = 0
-        segmented = len(plan) > 1
+        segmented = job["segmented"]
         language = config.get("lang_code")
+        mandarin = language == "z" and config.get("model") == "kokoro"
+        english_available = True
+
         def cancel_scope(abort):
             return self._cancellable_request(job, abort)
 
@@ -313,21 +328,36 @@ class TTSCache:
                 job["preprocessing"] = "ai" if optimized else "rules"
             # The following segments prepare in parallel with this Kokoro request.
             prepare_ahead(index + 1)
-            return spoken
+            # Hash the AI result above, as ready() returns that same pre-rule text.
+            return reading_text(spoken) if mandarin else spoken
+
+        def render(text, spoken, target, **kwargs):
+            nonlocal english_available
+            if mandarin and english_available and english_passage(text):
+                try:
+                    synthesize({**config, "voice": "af_maple", "lang_code": "a"},
+                               spoken, target, max_bytes=allowance, cancel_scope=cancel_scope, **kwargs)
+                    return
+                except TTSError as exc:
+                    # Only retry a rejected voice before receiving any audio.
+                    if exc.upstream_status not in {400, 422}:
+                        raise
+                    english_available = False
+            synthesize(config, spoken, target, max_bytes=allowance, cancel_scope=cancel_scope, **kwargs)
 
         if segmented:
             with part.open("wb") as output:
                 audio = MP3Stream(output, allowance, publish)
                 for index, (key, text, _) in enumerate(plan):
                     spoken = begin_segment(index, key, text)
-                    audio.start_segment()
-                    synthesize(config, spoken, None, max_bytes=allowance, write_audio=audio.write,
-                               cancel_scope=cancel_scope)
-                    audio.finish_segment()
+                    for phrase in synthesis_parts(spoken) if mandarin else [spoken]:
+                        sentence = phrase.rstrip().endswith(("。", "！", "？", ".", "!", "?"))
+                        audio.start_segment((0.30 if sentence else 0.12) if mandarin else None)
+                        render(text, phrase, None, write_audio=audio.write)
+                        audio.finish_segment()
         else:
             spoken = begin_segment(0, plan[0][0], plan[0][1])
-            synthesize(config, spoken, part, max_bytes=allowance, on_progress=publish,
-                       cancel_scope=cancel_scope)
+            render(plan[0][1], spoken, part, on_progress=publish)
         with self.lock:
             job.update(spoken_hashes=spoken_hashes, unprepared_segments=unprepared)
 

@@ -13,6 +13,20 @@ def _invalid():
     return TTSError("TTS_INVALID_AUDIO", "语音服务返回的音频无效，请重试", 502)
 
 
+def _silent(frame, flags, mpeg1, mono):
+    # MPEG Layer III side information: zero part2_3_length in every granule
+    # and channel means no coded spectral data. Never guess from payload bytes.
+    start = 4 if flags & 1 else 6
+    channels = 1 if mono else 2
+    if mpeg1:
+        offset, stride, count = 9 + (5 if mono else 3) + 4 * channels, 59, channels * 2
+    else:
+        offset, stride, count = 8 + channels, 63, channels
+    size = (offset + stride * count) // 8
+    side = int.from_bytes(frame[start:start + size], "big")
+    return all(not (side >> (8 * size - offset - i * stride - 12) & 4095) for i in range(count))
+
+
 class MP3Stream:
     def __init__(self, output, max_bytes, publish):
         self.output = output
@@ -21,14 +35,17 @@ class MP3Stream:
         self.format = None
         self.start_segment()
 
-    def start_segment(self):
+    def start_segment(self, pause=None):
+        self.pause = pause
+        self.silence = 0
+        self.visible = self.output.tell()
         self.pending = bytearray()
         self.skip = 0
         self.first_frame = True
         self.written_frame = False
 
     def write(self, chunk):
-        before = self.output.tell()
+        before = self.visible
         self.pending.extend(chunk)
         while self.pending:
             if self.skip:
@@ -81,10 +98,21 @@ class MP3Stream:
                 raise TTSError("TTS_AUDIO_TOO_LARGE", "生成的语音过大，请稍后重试", 502)
             self.output.write(frame)
             self.written_frame = True
-        if self.output.tell() != before:
+            if self.pause is not None and _silent(frame, flags, mpeg1, mono):
+                self.silence += (1152 if mpeg1 else 576) / frequency
+            else:
+                self.silence = 0
+            # Keep potential trailing silence unpublished. Any next voiced
+            # frame releases the entire interior pause, including its reservoir.
+            if self.pause is None or self.silence <= self.pause:
+                self.visible = self.output.tell()
+        if self.visible > before:
             self.output.flush()
-            self.publish(self.output.tell())
+            self.publish(self.visible)
 
     def finish_segment(self):
         if self.skip or self.pending or not self.written_frame:
             raise _invalid()
+        if self.output.tell() > self.visible:
+            self.output.seek(self.visible)
+            self.output.truncate()

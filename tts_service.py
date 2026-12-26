@@ -26,7 +26,7 @@ NORMALIZATION_DEFAULTS = {
 }
 DEFAULT_CONFIG = {
     "enabled": False, "endpoint": "", "model": "kokoro",
-    "voice": "zf_001(0.5)+zf_022(0.5)", "lang_code": "z", "speed": 1.3,
+    "voice": "zf_001(0.30)+zf_022(0.45)+zf_026(0.25)", "lang_code": "z", "speed": 1.23,
     "response_format": "mp3", "stream": True, "volume_multiplier": None,
     "return_download_link": False, "download_format": None,
     "normalization_options": None,
@@ -38,8 +38,9 @@ PODCAST_CONFIG_KEY = "podcast_tts_config"
 
 
 class TTSError(Exception):
-    def __init__(self, code, message, status=502, admin_detail=""):
+    def __init__(self, code, message, status=502, admin_detail="", *, upstream_status=None):
         super().__init__(message)
+        self.upstream_status = upstream_status
         self.code, self.status, self.admin_detail = code, status, admin_detail
 
 
@@ -49,10 +50,7 @@ def get_config(*, config_key=CONFIG_KEY):
         stored = json.loads(get_app_state(config_key, "{}"))
     except (ValueError, TypeError):
         stored = {}
-    defaults = DEFAULT_CONFIG if config_key != PODCAST_CONFIG_KEY else {
-        **DEFAULT_CONFIG, "speed": 1.23, "voice": "zf_001(0.30)+zf_022(0.45)+zf_026(0.25)",
-    }
-    config = {**defaults, **(stored if isinstance(stored, dict) else {})}
+    config = {**DEFAULT_CONFIG, **(stored if isinstance(stored, dict) else {})}
     # Older configurations may select formats that are no longer supported.
     config["response_format"] = "mp3"
     if config["download_format"] is not None:
@@ -367,7 +365,8 @@ def synthesize(config, text, target: Path | None, *, max_bytes=64 * 1024 * 1024,
             ))
             if response.status_code != 200:
                 raise TTSError("TTS_UPSTREAM_ERROR", "语音服务暂时不可用，请稍后重试", 502,
-                               "上游返回 HTTP " + str(response.status_code) + ("，请检查鉴权配置" if response.status_code in {401, 403} else ""))
+                               "上游返回 HTTP " + str(response.status_code) + ("，请检查鉴权配置" if response.status_code in {401, 403} else ""),
+                               upstream_status=response.status_code)
             size, prefix = 0, b""
             with (target.open("wb") if write_audio is None else nullcontext()) as output:
                 # Small reads avoid waiting for a large buffer before first playback.
