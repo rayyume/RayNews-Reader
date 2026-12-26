@@ -24,6 +24,7 @@ ENGLISH_BODY = 'The original English article describes new transportation techno
 FULL_CHINESE_TITLE = '一篇详细介绍现代城市交通技术及其影响的完整中文译名'
 SHORT_CHINESE_TITLE = '城市交通新技术'
 CHINESE_BODY = '已经翻译完成的中文正文，保留具体数字 1.3%。'
+CHINESE_SPOKEN = '已经翻译完成的中文正文，保留具体数字 百分之一点三。'
 
 
 @pytest.fixture
@@ -72,7 +73,7 @@ def test_podcast_voice_is_independent_and_test_never_creates_an_episode(app, mon
     assert not client.get(route, headers=admin).json['available']
     assert client.get(route, headers=admin).json['speed'] == 1.23
     assert client.get(route, headers=admin).json['voice'] == 'zf_001(0.30)+zf_022(0.45)+zf_026(0.25)'
-    assert tts_service.get_config()['speed'] == 1.3
+    assert tts_service.get_config()['speed'] == 1.23
     assert client.post(test, headers=admin).status_code == 409
 
     saved = client.put(route, headers=admin, json={
@@ -323,7 +324,7 @@ def test_tts_uses_contextual_ai_edits_without_rewriting_figures(app, monkeypatch
     monkeypatch.setattr(tts_cache, "synthesize", synthesize)
     job = client.post(path, headers=user_headers).json["id"]
     assert ready(cache, job)["status"] == "ready"
-    assert "两项提案，随后宣布 F D A 已批准项目，增长 1.3%。" in spoken[0]
+    assert "两项提案，随后宣布 F D A 已批准项目，增长 百分之一点三。" in spoken[0]
     assert client.get(f'/ai/tts/jobs/{job}', headers=user_headers).json["preprocessing"] == "ai"
     assert client.post(path, headers=user_headers).json["id"] == job
     assert len(calls) == 1 and len(spoken) == 1
@@ -399,9 +400,10 @@ def test_long_tts_prepares_ahead_and_streams_multiple_segments_as_one_mp3(app, m
     with sqlite3.connect(web_server.NEWS_DB) as db:
         db.execute("UPDATE articles SET body_html=? WHERE id=1", (body,))
     plain, _ = listening_text("原始标题", body)
-    expected = [text for text, _ in tts_preparation.speech_segments(plain)]
+    expected = [part for text, _ in tts_preparation.speech_segments(plain)
+                for part in tts_preparation.synthesis_parts(text.replace("委员会介绍", "委员会，介绍"))]
     assert all(segment.strip() for segment in expected)
-    assert len(expected) > 1 and "".join(expected) == plain
+    assert len(expected) > 1 and "".join(expected) == plain.replace("委员会介绍", "委员会，介绍")
 
     later_prepared = threading.Event()
     release = threading.Event()
@@ -441,7 +443,7 @@ def test_long_tts_prepares_ahead_and_streams_multiple_segments_as_one_mp3(app, m
         streamed = mp3_frame + b"".join(chunks)
         assert streamed == mp3_frame * (2 * len(expected))
         assert len(spoken) == len(expected)
-        assert spoken[1] == expected[1].replace("委员会介绍", "委员会，介绍")
+        assert spoken[:2] == expected[:2]
         assert ready(cache, job)["preprocessing"] == "ai"
         assert client.get(response.json["stream_url"], headers=user_headers).data == streamed
     finally:
@@ -578,7 +580,10 @@ def _translated_article(app, monkeypatch, *, with_translation=True, translation_
     spoken = []
     def synthesize(config, text, target, **kw):
         spoken.append(text)
-        target.write_bytes(MP3)
+        if target is None:
+            kw["write_audio"](b"\xff\xfb\x90\xc0" + bytes(413))
+        else:
+            target.write_bytes(MP3)
     monkeypatch.setattr(tts_cache, 'synthesize', synthesize)
     return spoken, translation
 
@@ -599,18 +604,20 @@ def test_tts_matches_display_title_and_uses_available_translation(app, monkeypat
     data = response.json
     assert ready(cache, data['id'])['status'] == 'ready'
     assert data['article']['title'] == title
-    assert spoken[0].startswith(title)
+    narration = "".join(spoken)
+    request_count = len(spoken)
+    assert narration.startswith(title)
     assert data['has_translation'] is body_translation
-    assert (CHINESE_BODY if body_translation else ENGLISH_BODY) in spoken[0]
-    assert (ENGLISH_BODY if body_translation else CHINESE_BODY) not in spoken[0]
+    assert (CHINESE_SPOKEN if body_translation else ENGLISH_BODY) in narration
+    assert (ENGLISH_BODY if body_translation else CHINESE_SPOKEN) not in narration
     if shortening:
-        assert ENGLISH_TITLE not in spoken[0]
+        assert ENGLISH_TITLE not in narration
     if title_translation and shortening and body_translation:
-        assert FULL_CHINESE_TITLE not in spoken[0]
-        assert spoken[0].count(SHORT_CHINESE_TITLE) == 1
+        assert FULL_CHINESE_TITLE not in narration
+        assert narration.count(SHORT_CHINESE_TITLE) == 1
     # Client-supplied content cannot replace the authorized server result.
     again = client.post('/ai/tts/2', headers=headers, json={'title':'伪造标题','translation':'伪造译文'})
-    assert again.json['id'] == data['id'] and len(spoken) == 1
+    assert again.json['id'] == data['id'] and len(spoken) == request_count
 
 
 @pytest.mark.parametrize('translation_format',['json','html'])
@@ -626,7 +633,7 @@ def test_translation_completion_and_updates_expire_original_audio(app, monkeypat
     second = client.post('/ai/tts/2', headers=headers).json
     ready(cache, second['id'])
     assert first['id'] != second['id'] and second['has_translation']
-    assert CHINESE_BODY in spoken[-1] and ENGLISH_BODY not in spoken[-1]
+    assert CHINESE_SPOKEN in spoken[-1] and ENGLISH_BODY not in spoken[-1]
     assert web_server._save_ai_result(2, translation='<p>更新完成的另一版中文正文。</p>')
     assert client.get('/ai/tts/audio/'+second['id'], headers=headers).status_code == 410
 
@@ -782,8 +789,8 @@ def test_kokoro_request_contract_and_custom_auth(tmp_path, monkeypatch):
     tts_service.synthesize(config,'标题。正文。',target)
     url,kw=calls[0]
     assert url=='https://tts.example.test/v1/audio/speech'
-    assert kw['json']=={'model':'kokoro','input':'标题。正文。','voice':'zf_001(0.5)+zf_022(0.5)',
-                        'speed':1.3,'lang_code':'z','response_format':'mp3','stream':True,
+    assert kw['json']=={'model':'kokoro','input':'标题。正文。','voice':'zf_001(0.30)+zf_022(0.45)+zf_026(0.25)',
+                        'speed':1.23,'lang_code':'z','response_format':'mp3','stream':True,
                         'return_download_link':False}
     assert kw['headers']['Authorization']=='Basic '+base64.b64encode('reader:密码'.encode()).decode()
     assert kw['stream'] is True and kw['max_redirects']==0 and target.read_bytes()==MP3
@@ -978,3 +985,31 @@ def test_provider_failures_are_safe_and_actionable(tmp_path,monkeypatch,kind):
                                 'password':'secret'},'正文',tmp_path/'a.mp3')
     assert error.value.code=={'timeout':'TTS_TIMEOUT','auth':'TTS_UPSTREAM_ERROR','html':'TTS_INVALID_AUDIO'}[kind]
     assert 'do-not-leak' not in str(error.value)
+
+
+@pytest.mark.parametrize("rejected", [False, True])
+def test_mixed_article_switches_voice_without_ai_and_falls_back_once(app, monkeypatch, rejected):
+    client, admin, headers, user, cache = app
+    enable(client, admin, user)
+    sentence = "The research team will open its doors to the public next month."
+    body = f"<p>同比增长2.8%。</p><p>{sentence}</p><p>测试。</p><p>{sentence}</p><p>结束。</p>"
+    with sqlite3.connect(web_server.NEWS_DB) as db:
+        db.execute("UPDATE articles SET body_html=? WHERE id=1", (body,))
+    attempts, completed = [], []
+
+    def render(config, text, target, **kwargs):
+        attempts.append(config["lang_code"])
+        if config["lang_code"] == "a":
+            assert config["voice"] == "af_maple" and config["speed"] == 1.23
+            if rejected:
+                raise TTSError("TTS_UPSTREAM_ERROR", "unsupported voice", upstream_status=422)
+        completed.append(text)
+        kwargs["write_audio"](b"\xff\xfb\x90\xc0" + bytes(413))
+
+    monkeypatch.setattr(tts_cache, "synthesize", render)
+    result = client.post("/ai/tts/1", headers=headers).json
+    assert ready(cache, result["id"])["status"] == "ready"
+    assert cache.get(result["id"])["unprepared_segments"] == []
+    assert attempts == (list("zazzzz") if rejected else list("zazaz"))
+    assert "".join(completed) == listening_text("原始标题", body)[0].replace("2.8%", "百分之二点八")
+    assert client.post("/ai/tts/1", headers=headers).json["id"] == result["id"]

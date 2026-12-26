@@ -2,93 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import date
 import re
 import unicodedata
 from typing import NamedTuple
 
 from digest_facts import normalize_repeated_units
 from tts_service import _plain_line
+from speech_rules import (
+    _ALIASES, _CURRENCIES, _DATE, _DIGITS, _DIGIT_MAP, _NUMBER, _SIGNED, _TIME,
+    _UNITS, _date, _number, _ratio, _time,
+)
 
-
-_DIGITS = "零一二三四五六七八九"
-_DIGIT_MAP = str.maketrans("0123456789", _DIGITS)
-_NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
-_SIGNED = rf"[+−-]?{_NUMBER}"
-_DATE = re.compile(r"(?<![\d./-])(20[0-9]{2})[-/]([01]?[0-9])[-/]([0-3]?[0-9])(?![\d./-])")
-_TIME = re.compile(r"(?<![\d:])([01]?[0-9]|2[0-3]):([0-5][0-9])(?::([0-5][0-9]))?(?![\d:])")
-_RATE = {"%": "百分之", "‰": "千分之", "‱": "万分之"}
-_CURRENCIES = {"US$": "美元", "HK$": "港元", "CN¥": "人民币", "USD": "美元", "HKD": "港元",
-               "CNY": "人民币", "RMB": "人民币", "JPY": "日元", "€": "欧元", "£": "英镑",
-               "¥": "元", "$": "元"}
-_UNITS = {"km/h": "公里每小时", "km²": "平方公里", "km2": "平方公里", "km": "公里", "m²": "平方米",
-          "m2": "平方米", "m/s": "米每秒", "kg": "千克", "mg": "毫克", "°C": "摄氏度",
-          "°F": "华氏度", "kWh": "千瓦时", "MW": "兆瓦", "GW": "吉瓦"}
-_ALIASES = {"RayNews": "Ray,News", "Ray News": "Ray,News", "ChatGPT": "Chat G P T", "OpenAI": "OpenAI", "CEO": "首席执行官",
-            "SpaceX": "SpaceX", "GPT-Ada": "G P T 艾达", "AI": "人工智能", "GDP": "国内生产总值", "CPI": "居民消费价格指数",
-            "R&D": "研发", "Q&A": "问答", "C++": "C Plus Plus", "GB": "G B", "TB": "T B"}
 _STOP = re.compile(r"[。！？!?]|\.(?=\s|$)")
 _CLAUSE = re.compile(r"[，、；：]")
 _FINAL = "。！？!?.,，、；："
-
-
-def _short_integer(n: int) -> str:
-    words = []
-    for exponent in range(3, -1, -1):
-        digit = n // 10 ** exponent % 10
-        if digit:
-            words.append(_DIGITS[digit] + ("十百千"[exponent-1] if exponent else ""))
-        elif words and n % 10 ** exponent and words[-1] != "零":
-            words.append("零")
-    return "".join(words)
-
-
-def _number(value: str, *, digit_sequence: bool = False) -> str:
-    number = value.replace(",", "")
-    sign = {"-": "负", "−": "负", "+": "正"}.get(number[0], "")
-    if sign:
-        number = number[1:]
-    integer, _, fraction = number.partition(".")
-    if digit_sequence or len(integer) > 16 or len(integer) > 1 and integer.startswith("0"):
-        spoken = integer.translate(_DIGIT_MAP)
-    else:
-        n = int(integer)
-        spoken = ""
-        join_zero = False
-        for power, unit in ((12, "万亿"), (8, "亿"), (4, "万"), (0, "")):
-            group = n // 10 ** power % 10000
-            if group:
-                if spoken and (join_zero or group < 1000):
-                    spoken += "零"
-                spoken += _short_integer(group) + unit
-                join_zero = False
-            elif spoken:
-                join_zero = True
-        spoken = spoken.removeprefix("一") if spoken.startswith("一十") else (spoken or "零")
-    return sign + spoken + ("点" + fraction.translate(_DIGIT_MAP) if fraction else "")
-
-
-def _date(match: re.Match) -> str:
-    try:
-        parsed = date(*(int(value) for value in match.groups()))
-    except ValueError:
-        return match[0]
-    return f"{match[1].translate(_DIGIT_MAP)}年{_number(str(parsed.month))}月{_number(str(parsed.day))}日"
-
-
-def _time(match: re.Match) -> str:
-    hour, minute, second = match.groups()
-    words = _number(str(int(hour))) + "点"
-    if minute != "00" or second:
-        words += _number(minute) + "分"
-    if second:
-        words += _number(second) + "秒"
-    return words
-
-
-def _ratio(value: str, symbol: str) -> str:
-    sign = {"-": "负", "−": "负", "+": "正"}.get(value[0], "")
-    return sign + _RATE[symbol] + _number(value[1:] if sign else value)
 
 
 def _lexicon(text: str, aliases: dict[str, str]) -> str:
