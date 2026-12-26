@@ -6,7 +6,7 @@
   <b>🇨🇳 中文</b> | <a href="README.en.md">🇺🇸 English</a>
 </p>
 
-自托管的新闻聚合AI阅读器：从 Telegram 公开频道抓取新闻，用浏览器或手机 PWA 阅读。可选接入AI API，支持AI摘要、AI翻译、AI每日总结和TTS语音朗读。
+自托管的新闻聚合AI阅读器：从 Telegram 公开频道抓取新闻，用浏览器或手机 PWA 阅读。可选接入AI API，支持AI摘要、AI翻译、AI每日总结、TTS语音朗读和播客生成。
 
 > **⚠️ 前置条件：RayNews 只读取 Telegram 公开频道，不负责把 RSS 内容推送进频道。**
 > 先准备一个公开频道，并用 [RSS-to-Telegram-Bot](https://github.com/Rongronggg9/RSS-to-Telegram-Bot) 或其他机器人、或手工发消息，把你的新闻源转成频道消息，RayNews 再从该频道抓取。
@@ -47,6 +47,7 @@
 - **翻译**：英文标题和正文自动译为中文，原文与译文可分别显示
 - **每日总结**：每天定时汇总前一日新闻，网页通知和邮件二选一或同时推送
 - **语音朗读**：朗读标题、摘要和正文，支持分段流式播放、倍速、上下篇切换和后台播放
+- **每日播客**：把前一天的每日总结做成播客——AI 口播稿、语音合成（需自备 TTS 服务）、可选背景音乐和章节；试听后发布到 Cloudflare R2，生成可供 Spotify 等播客客户端订阅的 RSS
 
 ## 快速开始
 
@@ -113,6 +114,7 @@ AI 接口地址、模型和密钥不在环境变量里，由管理员在页面�
 - **每日总结设置**：在 **AI 服务 → 每日总结** 里改生成时间和推送方式，保存后立即生效，无需重启
 - **资源与清理**：在 **系统维护** 查看资源占用、临时音频用量，按日期清理历史文章
 - **邀请注册**：生成邀请码发给新用户；第一个注册账号自动成为管理员
+- **播客（Podcast）**：在 **AI 服务 → Podcast** 配置语音合成、背景音乐、每日生成时间和 Spotify 发布设置（R2 存储桶与公开域名）；第一集发布后把 RSS 地址提交到 Spotify for Creators。细节见 [日报与 Podcast 说明](docs/digest-podcast.md)
 
 ### 普通用户
 
@@ -185,7 +187,7 @@ volumes:
 
 - [ ] 集成 [RSStT](https://github.com/Rongronggg9/RSS-to-Telegram-Bot)，无需单独部署
 - [ ] 关键词过滤
-- [ ] 新闻 Podcast
+- [x] 新闻 Podcast
 - [ ] 原生 iOS 客户端
 
 ## License

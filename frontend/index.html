@@ -1660,6 +1660,16 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
     </fieldset>
     <p class="tts-config-status" id="podcastScheduleStatus" role="status"></p>
   </form>
+  <section class="podcast-config-section" aria-labelledby="podcastTodayHeading">
+    <h3 id="podcastTodayHeading">今日节目</h3>
+    <p class="ai-hint" id="podcastTodayHint">使用上一日已定稿的每日总结和已保存的设置。新节目按发布设置处理，已发布的节目会在新版发布成功后替换，订阅中只保留一期。</p>
+    <div class="tts-config-actions">
+      <button class="ai-save-btn" id="podcastGenerateToday" type="button" disabled aria-describedby="podcastTodayHint">生成今日节目</button>
+      <button class="ai-save-btn secondary" id="podcastTodayPreview" type="button" hidden>试听本期</button>
+    </div>
+    <p class="tts-config-status" role="status" id="podcastTodayStatus"></p>
+    <audio controls hidden id="podcastTodayAudio" style="max-width:100%"></audio>
+  </section>
   <form id="podcastTtsForm" class="podcast-config-section" aria-labelledby="podcastTtsHeading">
     <h3 id="podcastTtsHeading">Podcast 语音设置</h3>
     <p class="ai-hint">修改语音参数后，请先保存再测试。</p>
@@ -4824,10 +4834,62 @@ function podcastTabVisible() {
     && document.querySelector('[data-ai-admin-tab="podcast"]').classList.contains('active');
 }
 
+const podcastStates = {queued:'已排队', waiting:'等待日报', running:'生成中', retry:'等待重试',
+      ai_paused:'已暂停，恢复后自动重新生成',
+      failed:'生成失败', needs_review:'待检查', ready:'待发布', published:'已发布到 RSS'};
+const todayButton = document.getElementById('podcastGenerateToday');
+const todayStatus = document.getElementById('podcastTodayStatus');
+const todayPreview = document.getElementById('podcastTodayPreview');
+let todayDay = '', todayEpisode = null, todaySequence = 0, todayTimer;
+function displayPodcastToday(day, episode) {
+  clearTimeout(todayTimer);
+  if (day !== todayDay || episode?.revision !== todayEpisode?.revision) window.RayNewsTTS?.stopPodcastTest();
+  todayDay = day;
+  todayEpisode = episode;
+  todayButton.disabled = !day || episode?.state === 'ai_paused';
+  todayButton.textContent = episode ? '重新生成今日节目' : '生成今日节目';
+  todayPreview.hidden = !episode?.can_preview;
+  const previous = episode?.published_revision && episode.state !== 'published' ? '订阅仍保留上一版' : '';
+  todayStatus.textContent = day ? [day + ' 日报', episode ? '第 ' + episode.revision + ' 版' : '',
+    podcastStates[episode?.state] || '尚未生成', previous, episode?.error].filter(Boolean).join(' · ') : '';
+  if (day && (!episode || !['published','failed','needs_review'].includes(episode.state))) {
+    const token = authToken;
+    todayTimer = setTimeout(() => {
+      if (token === authToken && podcastTabVisible()) void requestPodcastToday(false);
+    }, 15000);
+  }
+}
+async function requestPodcastToday(generate) {
+  const sequence = ++todaySequence, token = authToken;
+  clearTimeout(todayTimer);
+  if (generate) {
+    todayButton.disabled = true;
+    todayStatus.textContent = '正在提交生成任务…';
+  }
+  try {
+    const result = await apiFetch('/admin/podcast/today', generate ? {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({digest_date:todayDay})
+    } : {cache:'no-store'});
+    if (sequence !== todaySequence || token !== authToken || !podcastTabVisible()) return;
+    if (!result?.digest_date) throw new Error(result?.error || '无法读取今日节目状态');
+    displayPodcastToday(result.digest_date, result.today);
+  } catch (error) {
+    if (sequence !== todaySequence || token !== authToken || !podcastTabVisible()) return;
+    displayPodcastToday(todayDay, todayEpisode);
+    todayStatus.textContent = error.message;
+  }
+}
+todayButton.addEventListener('click', () => {
+  if (todayEpisode && !confirm('重新生成今日节目？新任务会取代当前任务。已发布的音频将在新版成功发布后替换。')) return;
+  void requestPodcastToday(true);
+});
+
 async function loadPodcastSchedule(updates) {
   const request = ++podcastScheduleRequest, token = authToken;
   const current = () => request === podcastScheduleRequest && token === authToken && podcastTabVisible();
   podcastScheduleFields.disabled = true;
+  todayButton.disabled = true;
+  clearTimeout(todayTimer);
   podcastScheduleStatus.textContent = updates ? '正在保存…' : '正在读取定时设置…';
   try {
     const options = updates ? {method:'PATCH', headers:{'Content-Type':'application/json'},
@@ -4835,6 +4897,8 @@ async function loadPodcastSchedule(updates) {
     const data = await apiFetch('/admin/podcast/settings', options);
     if (!current()) return;
     if (!data?.settings) throw new Error(data?.error || '无法读取 Podcast 定时设置');
+    ++todaySequence;
+    displayPodcastToday(data.latest_digest_day, data.today);
     podcastEnabled.checked = data.settings.enabled;
     podcastGenerateAt.value = data.generate_at;
     document.getElementById('podcastTimezone').textContent = data.timezone;
@@ -4844,6 +4908,7 @@ async function loadPodcastSchedule(updates) {
     if (current()) {
       podcastScheduleStatus.textContent = error.message;
       podcastScheduleFields.disabled = !updates;
+      if (updates) displayPodcastToday(todayDay, todayEpisode);
     }
   }
 }
@@ -4894,11 +4959,8 @@ async function loadPodcastDistribution(updates) {
     document.getElementById('podcastR2ClearCredentials').checked = false;
     document.getElementById('podcastFeedUrl').value = data.feed_url;
     const latest = data.latest;
-    const labels = {queued:'已排队', waiting:'等待日报', running:'生成中', retry:'等待重试',
-      ai_paused:'服务端 AI 故障，已暂停，恢复后自动重新生成',
-      failed:'生成失败', needs_review:'待检查', ready:'待发布', published:'已发布到 RSS'};
     const episodeStatus = latest
-      ? [latest.digest_date, labels[latest.state], latest.error].filter(Boolean).join(' · ') : '';
+      ? [latest.digest_date, podcastStates[latest.state], latest.error].filter(Boolean).join(' · ') : '';
     const sync = data.feed_sync;
     const feedStatus = sync?.state === 'synced' ? 'R2 RSS 上次同步已通过公开读取验证。'
       : sync?.error || (sync ? 'R2 RSS 等待首集发布或同步。' : '');
@@ -12289,6 +12351,12 @@ if (window.matchMedia) {
     podcastTestRequest?.abort();
     podcastTestRequest = null;
     const audio = $('podcastTtsTestAudio');
+    const full = $('podcastTodayAudio');
+    full.pause();
+    full.hidden = true;
+    full.removeAttribute('src');
+    full.load();
+    todayPreview.disabled = false;
     audio.hidden = true;
     if (podcastTestUrl) {
       audio.pause();
@@ -12300,25 +12368,36 @@ if (window.matchMedia) {
     $('podcastTtsTest').disabled = false;
     $('podcastTtsStatus').textContent = '';
   }
-  $('podcastTtsTest').addEventListener('click', async () => {
+  todayPreview.addEventListener('click', () => playPodcastSample(true));
+  $('podcastTtsTest').addEventListener('click', () => playPodcastSample(false));
+  async function playPodcastSample(full) {
     stopPodcastTest();
     clearTestAudio();
     audio.pause();
     const controller = new AbortController(), token = authToken;
     podcastTestRequest = controller;
-    const button = $('podcastTtsTest'), status = $('podcastTtsStatus');
+    const button = full ? todayPreview : $('podcastTtsTest'), status = full ? todayStatus : $('podcastTtsStatus');
     const current = () => controller === podcastTestRequest && token === authToken && podcastTabVisible();
     button.disabled = true;
-    status.textContent = '正在用已保存的 Podcast 语音设置生成测试音频…';
+    if (!full) status.textContent = '正在用已保存的 Podcast 语音设置生成测试音频…';
     try {
-      const blob = await requestData('/admin/podcast/test', {method:'POST'}, controller.signal, true);
+      if (full && todayEpisode?.state === 'published') {
+        const player = $('podcastTodayAudio');
+        player.src = '/podcast/audio/' + todayDay + '/' + todayEpisode.revision + '.mp3';
+        player.hidden = false;
+        void player.play().catch(() => {});
+        return;
+      }
+      const blob = full
+        ? await requestData('/admin/podcast/episodes/' + todayDay + '/audio', {}, controller.signal, true)
+        : await requestData('/admin/podcast/test', {method:'POST'}, controller.signal, true);
       if (!current()) return;
       podcastTestUrl = URL.createObjectURL(blob);
-      const player = $('podcastTtsTestAudio');
+      const player = $(full ? 'podcastTodayAudio' : 'podcastTtsTestAudio');
       player.src = podcastTestUrl;
       player.hidden = false;
       void player.play().catch(() => {});
-      status.textContent = '测试成功。';
+      if (!full) status.textContent = '测试成功。';
     } catch (error) {
       if (current()) status.textContent = error.message;
     } finally {
@@ -12327,7 +12406,7 @@ if (window.matchMedia) {
         button.disabled = false;
       }
     }
-  });
+  }
 
   async function loadConfig() {
     const sequence=++adminSequence, token=authToken;

@@ -2409,6 +2409,7 @@ def _generate_daily_summary_global(date_str: str) -> dict | None:
             "generated_at": _dt.datetime.now(_dt.timezone.utc).isoformat(), "state": "finalized",
             "timezone": get_daily_summary_config()["timezone"], "window_start": start, "window_end": cutoff,
             "event_ids": [group["event_id"] for group in selected],
+            "visible_event_ids": [group["event_id"] for group in selected if not group.get("no_chinese_copy")],
             "categories": {item["category"]: item["label"] for item in definitions},
         }
         stats = {"total_articles": len(articles), "events": len(groups),
@@ -6974,10 +6975,14 @@ from podcast_routes import register_podcast_routes
 from tts_service import configured as tts_configured, get_podcast_config
 
 
+def _podcast_ai_configured():
+    config = get_system_ai_config() or {}
+    return bool(config.get("enabled") and config.get("api_key"))
+
+
 def _podcast_text_service(model):
     config = get_system_ai_config() or {}
     if not (config.get("enabled") and config.get("api_key")):
-        _note_system_ai_failure("Podcast", "系统 AI 未配置或未启用")
         raise RuntimeError("系统 AI 未配置或未启用")
     return _digest_ai_service("Podcast", {**config, "model": model or config["model"]})
 
@@ -7032,7 +7037,7 @@ def _podcast_jobs():
     return PodcastJobs(Path(DATA_DIR) / "podcast", lambda: get_daily_summary_config()["timezone"],
                        lambda day: _load_finalized_digest(day), _podcast_text_service, _podcast_voice_config,
                        ai_unavailable=_system_ai_incident_is_active, check_recovery=_check_idle_ai_recovery,
-                       recover_digest=_recover_podcast_digest)
+                       recover_digest=_recover_podcast_digest, ai_configured=_podcast_ai_configured)
 
 
 def _podcast_loop():

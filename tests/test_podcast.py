@@ -72,7 +72,7 @@ def test_tts_preparation_expands_numbers_by_context_and_preserves_names():
         {"API": "程序接口"},
     )
     assert "二零二六年十二月二十二日七点零五分" in prepared
-    assert "Open A I 发布 G P T 六点二" in prepared
+    assert "OpenAI 发布 G P T 六点二" in prepared
     assert "六点三点零，程序接口和研发" in prepared
     assert "百分之十五到百分之二十" in prepared and "百分之二点七五" in prepared
     assert "一千二百三十四点五六万美元" in prepared
@@ -188,7 +188,7 @@ def test_broadcast_template_and_pronunciation_preserve_mandarin_narration():
     assert outro_parts == [OUTRO]
 
 
-def test_brand_and_news_share_tts_profile_and_gaps_match_requested_duration(tmp_path, monkeypatch, real_mp3):
+def test_brand_uses_maple_and_silence_is_trimmed_to_target(tmp_path, monkeypatch, real_mp3):
     used = []
     voiced = tmp_path / "with-silence.mp3"
     subprocess.run(["ffmpeg", "-v", "error", "-i", str(real_mp3["short"]), "-af",
@@ -208,15 +208,17 @@ def test_brand_and_news_share_tts_profile_and_gaps_match_requested_duration(tmp_
     ]
     folder = tmp_path / "segments"
     paths = audio.segments(folder, segments, lambda *_: None)
-    assert {call[:3] for call in used} == {("a", "zf_001", 1.3), ("z", "zf_001", 1.3)}
+    assert {call[:3] for call in used} == {("a", "af_maple", 1.3), ("z", "zf_001", 1.3)}
     assert [text for lang, _, _, text in used if lang == "a"] == [BRAND_SPOKEN]
     assert {call[3] for call in used} == {s["spoken"] for s in segments}
     final = tmp_path / "episode.mp3"
     actual = audio.assemble(folder, final, segments, paths)
-    assert actual["speech_gaps"]["article-1"]["speech_gap_seconds"] == 1.0
-    assert actual["speech_gaps"]["article-2"]["speech_gap_seconds"] == 2
+    assert actual["speech_gaps"]["article-1"]["speech_gap_seconds"] == .95
+    assert actual["speech_gaps"]["article-2"]["speech_gap_seconds"] == 1.15
     extra = actual["segments"]["article-1"] - actual["speech_seconds"]["article-1"]
-    assert .48 < extra < .55  # Deduct the silence supplied by Kokoro.
+    assert .79 < extra < .88
+    assert podcast_audio._duration(paths["article-1"][0]) > 2.4  # unmodified cached audio
+    assert actual["speech_seconds"]["article-1"] < 2.2
 
     asset = tmp_path / "assets" / "brand.mp3"
     asset.parent.mkdir()
@@ -249,7 +251,7 @@ def test_intro_keeps_date_pause_and_chinese_outro_is_one_clip(tmp_path, monkeypa
     assert [len(paths[key]) for key in ("intro", "outro")] == [2, 1]
     assert languages == {"今天是星期三。": "z", INTRO_TRANSITION: "z", OUTRO: "z"}
     output = voice.assemble(folder, tmp_path / "episode.mp3", sample, paths)
-    assert output["phrase_gaps"] == {"intro": [0.8]}
+    assert output["phrase_gaps"] == {"intro": [0.55]}
 
 
 def test_short_audio_uses_measured_speed_to_add_enough_ranked_backfill():
@@ -292,7 +294,7 @@ def test_real_segments_reuse_success_and_mix_a_short_background_track(tmp_path, 
     assert calls == {"成功测试。": 1, "失败测试。": 3}
     final = tmp_path / "mix.mp3"
     mixed = restarted.assemble(folder, final, jobs, paths, background=bed.name)
-    assert 9.7 < mixed["duration"] < 10.2
+    assert 10.0 < mixed["duration"] < 10.3
     assert mixed["chapters"][0]["title"] == "科技"
     assert mixed["chapters"][0]["start_seconds"] > 4.5
     bed_inputs = ("-i", final)
@@ -491,6 +493,24 @@ def test_private_preview_release_rss_range_and_revision(tmp_path, monkeypatch, r
     assert revised.findtext("description") == item.findtext("description")
     assert "更正节目说明" in client.get(path, headers=admin).json["show_notes"]
     assert client.head(release_path).status_code == 200
+    today = "/admin/podcast/today"
+    assert client.post(today, headers=reader, json={"digest_date": DAY}).status_code == 403
+    assert client.post(today, headers=admin, json={"digest_date": "2026-12-21"}).status_code == 409
+    assert client.get(today, headers=admin).json["today"]["published_revision"] == 2
+    for revision in (3, 4):
+        queued = client.post(today, headers=admin, json={"digest_date": DAY})
+        assert queued.status_code == 202 and queued.json["today"]["revision"] == revision
+        assert queue.get(DAY)["published"]["revision"] == 2
+    queue.tick(public_origin="https://podcast.example.test")
+    assert len(calls) == 3
+    assert queue.get(DAY)["published"]["revision"] == 4
+    items = ET.fromstring(client.get("/podcast/feed.xml").data).findall("./channel/item")
+    assert len(items) == 1 and items[0].findtext("guid") == first.json["guid"]
+    assert items[0].find("enclosure").get("url").endswith("/4.mp3")
+    queue.ai_unavailable = lambda: True
+    assert client.post(today, headers=admin, json={"digest_date": DAY}).status_code == 409
+    assert queue.get(DAY)["revision"] == 4
+
 
 
 @pytest.mark.parametrize("clip", ["episode", "short", "long"])
@@ -618,7 +638,7 @@ def test_automatic_r2_release_verifies_public_audio_before_removing_local_files(
         assert kwargs["max_redirects"] == 0
         assert url.startswith(media_origin)
         response = Response()
-        local_file = tmp_path / "episodes" / DAY / "revision-1.mp3"
+        local_file = tmp_path / "episodes" / DAY / f"revision-{queue.get(DAY)['revision']}.mp3"
         if url.endswith("/" + feed_key) and rss_reachable[0]:
             response.status_code = 200
             response.headers["Content-Type"] = "application/rss+xml; charset=utf-8"
@@ -691,6 +711,26 @@ def test_automatic_r2_release_verifies_public_audio_before_removing_local_files(
     queue.tick(public_origin=site)
     assert len(uploaded) == 2 and len(rss_uploads) == 3
     assert ET.fromstring(objects[feed_key]).findtext(owner) == "new-admin@example.test"
+
+    # Replacing today's released episode must survive an upload failure and a restart.
+    original_guid = queue.get(DAY)["guid"]
+    reachable[0] = False
+    assert client.post("/admin/podcast/today", headers=admin, json={"digest_date": DAY}).status_code == 202
+    queue.tick(public_origin=site)
+    assert queue.get(DAY)["state"] == "ready" and queue.get(DAY)["published"]["revision"] == 1
+    assert ET.fromstring(objects[feed_key]).find("./channel/item/enclosure").get("url") == audio_url
+    reachable[0] = True
+    current[0] += R2_RELEASE_RETRY_SECONDS
+    queue = PodcastJobs(tmp_path, queue.settings_timezone, queue.read_digest, queue.ai_service,
+                        queue.tts_config, audio_class=Audio, clock=lambda: current[0])
+    queue.tick(public_origin=site)
+    assert queue.get(DAY)["published"]["revision"] == 2
+    latest = ET.fromstring(objects[feed_key]).findall("./channel/item")
+    assert len(latest) == 1 and latest[0].findtext("guid") == original_guid
+    new_url = latest[0].find("enclosure").get("url")
+    assert new_url != audio_url and new_url == queue.get(DAY)["published"]["audio_url"]
+    assert client.get(f"/podcast/audio/{DAY}/1.mp3").location == audio_url
+    audio_url = new_url
 
     updated = client.put(config_url, headers=admin, json={
         "public_origin": "https://another.example.test", "access_key_id": "", "secret_access_key": "",
@@ -830,6 +870,8 @@ def test_daily_release_retries_and_omits_only_limited_story_failures(tmp_path, r
     if expected == "published":
         draft = episode["draft"]
         assert set(draft.get("tts_omitted", [])) == failures
+        assert draft["coverage"]["unfilled"] == len(failures)
+        assert draft["coverage"]["tts_omitted"] == len(failures)
         assert sum(draft["section_counts"].values()) == len(draft["selected"]) == 10 - len(failures)
         assert failures.isdisjoint(row["event_id"] for row in episode["published"]["selected"])
         assert failures.isdisjoint(row["key"] for row in draft["segments"])
@@ -1124,3 +1166,97 @@ def test_native_number_experiment_keeps_special_readings():
     for fragment in ("二零二六年", "第120届", "1200家", "195公里", "16.3吉瓦", "三千亿美元", "百分之二十"):
         assert fragment in spoken
     assert prepare_spoken("版本v1.2.3-v1.2.6") == "版本一点二点三到一点二点六"
+
+
+def test_today_supersedes_running_draft_and_preserves_release_on_failure(tmp_path, real_mp3):
+    runs = []
+    class Audio:
+        voice_key = "current"
+
+        def __init__(self, *_):
+            pass
+
+        def calibrate(self, *_):
+            return 14
+
+        def segments(self, *args):
+            runs.append(len(runs) + 1)
+            if len(runs) == 2:
+                queue.generate_today(DAY)
+            if len(runs) == 3:
+                raise AudioError("合成失败")
+            return {}
+
+        def assemble(self, _folder, target, segments, *_args, **_kwargs):
+            shutil.copyfile(real_mp3["short"], target)
+            return {**inspect_audio(target), "segments": {s["key"]: 1 for s in segments}}
+
+    snapshot = digest(3)
+    queue = PodcastJobs(tmp_path, lambda: "Asia/Shanghai", lambda _: snapshot,
+                        lambda _: FakeText(), lambda: {}, clock=lambda: NOW, audio_class=Audio)
+    queue.settings({"auto_publish": True, "cover_url": "https://example.test/cover.png"})
+    episode = queue.generate_today(DAY)
+    queue.tick(public_origin="https://example.test")
+    assert queue.get(DAY)["published"]["revision"] == 1
+    queue.generate_today(DAY)
+    queue.tick(public_origin="https://example.test")
+    assert queue.get(DAY)["state"] == "queued" and queue.get(DAY)["revision"] == 3
+    assert queue.release(DAY, 2) is None
+    queue.tick(public_origin="https://example.test")
+    assert queue.get(DAY)["state"] == "retry"
+    assert queue.list(released=True)[0]["published"]["revision"] == 1
+    snapshot = None
+    with pytest.raises(PodcastError, match="尚未定稿"):
+        queue.generate_today(DAY)
+    assert queue.get(DAY)["revision"] == 3
+    snapshot = digest(4)
+    queue.generate_today(DAY)
+    queue.tick(public_origin="https://example.test")
+    result = queue.list(released=True)
+    assert len(result) == 1 and result[0]["guid"] == episode["guid"]
+    assert result[0]["published"]["revision"] == 4
+    assert len(result[0]["published"]["selected"]) == 4
+
+
+def test_disabled_ai_waits_without_health_probe_and_retry_clears_omissions(tmp_path):
+    queue = PodcastJobs(tmp_path, lambda: "Asia/Shanghai", lambda _: digest(3),
+                        lambda _: FakeText(), lambda: {}, clock=lambda: NOW,
+                        ai_configured=lambda: False, check_recovery=lambda: pytest.fail("unexpected probe"))
+    queue.enqueue(DAY)
+    queue.tick()
+    assert queue.get(DAY)["state"] == "ai_paused"
+    with pytest.raises(PodcastError, match="未配置"):
+        queue.generate_today(DAY)
+    queue.ai_configured = lambda: True
+    queue._resume_paused(queue.settings())
+    row = queue.get(DAY)
+    row["draft"].update(tts_omitted=["article-1"], section_counts={"Biz": 0}, media="revision-1.mp3",
+                        script={"article-1": "可信稿件。"})
+    queue._save(row, "failed")
+    assert queue.retry(DAY)["draft"] == {"script": {"article-1": "可信稿件。"}}
+
+
+def test_mixed_language_pronunciation_and_phrase_boundaries():
+    assert prepare_spoken("OpenAI和SpaceX，CEO谈API。") == "OpenAI和SpaceX，首席执行官谈API。"
+    assert prepare_spoken("API价格为每百万token 1.75美元。") == "接口调用价格为每一百万个词元一点七五美元。"
+    assert prepare_spoken("每百万token交易额。") == "每百万token交易额。"
+    assert prepare_spoken("CEO谈API价格。", {"CEO": "总裁", "API": "接口"}) == "总裁谈接口价格。"
+    for punctuation, target in [("，", .22), ("；", .30), ("。", .51), ("", .12)]:
+        row = {"key": "article-1", "spoken": "甲" * 52 + punctuation + "乙" * 18 + "。"}
+        assert podcast_audio._phrase_gaps(row) == [target]
+        assert "".join(podcast_audio._speech_parts(row)) == row["spoken"]
+
+
+def test_unsupported_english_brand_voice_uses_saved_profile(tmp_path, monkeypatch, real_mp3):
+    calls = []
+
+    def synth(config, text, target):
+        calls.append((config["lang_code"], config["voice"]))
+        if config["voice"] == "af_maple":
+            raise AudioError("voice unavailable")
+        shutil.copyfile(real_mp3["short"], target)
+
+    monkeypatch.setattr(podcast_audio, "synthesize", synth)
+    audio = PodcastAudio(tmp_path, DEFAULT_SETTINGS, {"model": "kokoro", "lang_code": "z", "voice": "zf_001"})
+    audio.segments(tmp_path / "segments", [{"key": "brand", "spoken": BRAND_SPOKEN}], lambda *_: None)
+    assert calls == [("a", "af_maple"), ("a", "zf_001")]

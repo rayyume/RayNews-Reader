@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 import re
 import unicodedata
+from typing import NamedTuple
 
 from digest_facts import normalize_repeated_units
 from tts_service import _plain_line
@@ -23,8 +24,8 @@ _CURRENCIES = {"US$": "美元", "HK$": "港元", "CN¥": "人民币", "USD": "�
 _UNITS = {"km/h": "公里每小时", "km²": "平方公里", "km2": "平方公里", "km": "公里", "m²": "平方米",
           "m2": "平方米", "m/s": "米每秒", "kg": "千克", "mg": "毫克", "°C": "摄氏度",
           "°F": "华氏度", "kWh": "千瓦时", "MW": "兆瓦", "GW": "吉瓦"}
-_ALIASES = {"RayNews": "Ray,News", "Ray News": "Ray,News", "ChatGPT": "Chat G P T", "OpenAI": "Open A I",
-            "SpaceX": "Space X", "GPT-Ada": "G P T 艾达", "AI": "人工智能", "GDP": "国内生产总值", "CPI": "居民消费价格指数",
+_ALIASES = {"RayNews": "Ray,News", "Ray News": "Ray,News", "ChatGPT": "Chat G P T", "OpenAI": "OpenAI", "CEO": "首席执行官",
+            "SpaceX": "SpaceX", "GPT-Ada": "G P T 艾达", "AI": "人工智能", "GDP": "国内生产总值", "CPI": "居民消费价格指数",
             "R&D": "研发", "Q&A": "问答", "C++": "C Plus Plus", "GB": "G B", "TB": "T B"}
 _STOP = re.compile(r"[。！？!?]|\.(?=\s|$)")
 _CLAUSE = re.compile(r"[，、；：]")
@@ -133,6 +134,10 @@ def prepare_spoken(text: str, aliases: dict[str, str] | None = None, *, number_m
     """Expand written notation while keeping the validated editorial transcript intact."""
     text = re.sub(r"(?m)^\s*(?:[0-9]{1,3}[.)、]|[-•])\s+", "", text)
     text = unicodedata.normalize("NFKC", _plain_line(text))
+    if "API" not in (aliases or {}):
+        text = re.sub(r"(?<![A-Za-z])API\s*(?=价格|定价|费用|费率)", "接口调用", text)
+    if "token" not in (aliases or {}) and re.search(r"模型|接口调用|推理|大语言|OpenAI|GPT", text):
+        text = re.sub(r"每\s*(?:一)?百万\s*tokens?(?![A-Za-z])", "每一百万个词元", text, flags=re.I)
     text = _lexicon(text, aliases or {})
     text = normalize_repeated_units(text)
     text = re.sub(r"(歼|轰|运|直|歼轰)[-‐‑](?=\d)", r"\1", text)
@@ -189,8 +194,9 @@ def prepare_spoken(text: str, aliases: dict[str, str] | None = None, *, number_m
     text = re.sub(r"(?<=[A-Za-z\u3400-\u9fff])\s*[/&]\s*(?=[A-Za-z\u3400-\u9fff])", "和", text)
     text = re.sub(r"[《》〈〉「」『』“”\"]", "", text)
     text = re.sub(r"[()[\]{}【】]", "，", text)
-    text = re.sub(r"[：:、;；]|[–—]{1,}|\.{2,}", "，", text)
-    text = re.sub(r"(?<![A-Za-z])[A-Z]{2,5}(?![A-Za-z])", lambda m: " ".join(m[0]), text)
+    text = text.replace(";", "；")
+    text = re.sub(r"[：:、]|[–—]{1,}|\.{2,}", "，", text)
+    text = re.sub(r"(?<![A-Za-z])[A-Z]{2,5}(?![A-Za-z])", lambda m: m[0] if "A" in m[0] else " ".join(m[0]), text)
     text = re.sub(r"[,，]+(?=[。！？.!?])|(?<=[。！？.!?])[,，]+", "", text)
     text = re.sub(r"[,，]+", "，", text)
     text = re.sub(r"(?<=[\u3400-\u9fff]) +(?=[\u3400-\u9fff])", "", text)
@@ -203,7 +209,12 @@ _SPOKEN_GROUP = re.compile(
 )
 
 
-def speech_chunks(text: str, maximum: int = 340) -> list[str]:
+class SpeechPhrase(NamedTuple):
+    text: str
+    boundary: str
+
+
+def speech_phrases(text: str, maximum: int = 340) -> list[SpeechPhrase]:
     """Group complete sentences and split an oversized sentence at a clause."""
     text = text.strip()
     chunks = []
@@ -211,9 +222,11 @@ def speech_chunks(text: str, maximum: int = 340) -> list[str]:
         # Inspect the following character even when a decimal point lands on the limit.
         sentence = [m.end() for m in _STOP.finditer(text, 0, maximum + 1) if m.end() <= maximum]
         clauses = [m.end() for m in _CLAUSE.finditer(text, 0, maximum)]
+        boundary = "sentence"
         if sentence and sentence[-1] >= maximum // 3:
             cut = sentence[-1]
         elif clauses and clauses[-1] >= maximum // 3:
+            boundary = "clause"
             cut = clauses[-1]
             # Keep both ends of a comparison in one request when the preceding
             # clause already provides a usable break.
@@ -222,6 +235,7 @@ def speech_chunks(text: str, maximum: int = 340) -> list[str]:
                     and len(text) - clauses[-2] <= maximum):
                 cut = clauses[-2]
         else:
+            boundary = "forced"
             words = [m.end() for m in re.finditer(r"\s+", text[:maximum])]
             cut = words[-1] if words and words[-1] >= maximum // 2 else maximum
             for group in _SPOKEN_GROUP.finditer(text):
@@ -231,7 +245,13 @@ def speech_chunks(text: str, maximum: int = 340) -> list[str]:
                     cut = group.start()
                     break
         chunk, text = text[:cut].strip(), text[cut:].lstrip()
-        chunks.append(chunk if chunk[-1] in _FINAL else chunk + "，")
+        if chunk.endswith("；"):
+            boundary = "semicolon"
+        chunks.append(SpeechPhrase(chunk, boundary))
     if text:
-        chunks.append(text if text[-1] in _FINAL else text + "。")
+        chunks.append(SpeechPhrase(text if text[-1] in _FINAL else text + "。", "sentence"))
     return chunks
+
+
+def speech_chunks(text: str, maximum: int = 340) -> list[str]:
+    return [phrase.text for phrase in speech_phrases(text, maximum)]

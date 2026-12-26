@@ -20,7 +20,8 @@ from zoneinfo import ZoneInfo
 from auth_validation import is_valid_email
 from daily_summary_config import scheduled_ai_retry_delay
 from podcast_audio import (
-    NEWS_STORY_GAP, AudioError, PodcastAudio, SegmentError, choose_background, estimate_episode_seconds, inspect_audio,
+    NEWS_STORY_GAP, AudioError, PodcastAudio, SegmentError, choose_background, estimate_episode_seconds,
+    estimate_speech_seconds, inspect_audio,
 )
 from podcast_feed import rss_feed, rss_owner_email, uses_admin_email
 from podcast_script import (
@@ -137,10 +138,14 @@ class ScriptGenerationError(PodcastError):
     """Retry on the daily summary schedule without consuming the audio retry budget."""
 
 
+class SupersededEpisode(Exception):
+    """A newer manual request owns this broadcast date."""
+
+
 class PodcastJobs:
     def __init__(self, root, settings_timezone, read_digest, ai_service, tts_config,
                  *, audio_class=PodcastAudio, clock=time.time, ai_unavailable=lambda: False,
-                 check_recovery=None, recover_digest=None):
+                 check_recovery=None, recover_digest=None, ai_configured=lambda: True):
         self.root = Path(root).resolve()
         self.settings_timezone = settings_timezone
         self.read_digest = read_digest
@@ -149,6 +154,7 @@ class PodcastJobs:
         self.audio_class = audio_class
         self.clock = clock
         self.ai_unavailable = ai_unavailable
+        self.ai_configured = ai_configured
         self.check_recovery = check_recovery
         self.recover_digest = recover_digest
 
@@ -305,7 +311,39 @@ class PodcastJobs:
                        (digest_date, f"urn:uuid:{uuid4()}", when, deadline, now, now))
         return self.get(digest_date)
 
+    def generate_today(self, expected_day):
+        """Replace only the draft. The last published revision stays live until success."""
+        self._require_ai()
+        day = self.latest_digest_day()
+        if day != expected_day:
+            raise PodcastError("节目日期已变化，请刷新后重试")
+        if not self.read_digest(day):
+            raise PodcastError(f"{day} 的每日总结尚未定稿，请稍后再试")
+        self.tts_config()
+        settings = self.settings()
+        when = self._scheduled_at(day, settings)
+        now = int(self.clock())
+        with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT published FROM episodes WHERE digest_date=?", (day,)).fetchone()
+            previous = json.loads(row[0]) if row and row[0] else None
+            draft = {"manual_today": True}
+            if previous:
+                # Never silently change a published R2 episode to local delivery.
+                draft["replace_release"] = "r2" if previous.get("audio_url") else "local"
+            deadline = now + settings["wait_minutes"] * 60
+            db.execute("""
+                INSERT INTO episodes (digest_date,guid,state,scheduled_at,deadline,next_attempt,updated_at,draft)
+                VALUES (?,?,'queued',?,?,?,?,?)
+                ON CONFLICT(digest_date) DO UPDATE SET
+                    state='queued', revision=episodes.revision+1, attempts=0, error='',
+                    scheduled_at=excluded.scheduled_at, deadline=excluded.deadline,
+                    next_attempt=excluded.next_attempt, updated_at=excluded.updated_at, draft=excluded.draft
+            """, (day, f"urn:uuid:{uuid4()}", when, deadline, now, now, _dump(draft)))
+            return self._decode(db.execute("SELECT * FROM episodes WHERE digest_date=?", (day,)).fetchone())
+
     def retry(self, digest_date, *, revision=False, note=""):
+        self._require_ai()
         note = _text(note, 600)
         with self.database() as db:
             now = int(self.clock())
@@ -325,6 +363,9 @@ class PodcastJobs:
                                      (_dump(revision_draft), now, now, digest_date)).rowcount
             else:
                 changed = db.execute("UPDATE episodes SET state='queued', attempts=0, deadline=NULL, "
+                                     "draft=CASE WHEN json_type(draft,'$.tts_omitted') IS NOT NULL THEN "
+                                     "json_remove(draft,'$.tts_omitted','$.section_counts','$.audio','$.media') "
+                                     "ELSE draft END, "
                                      "next_attempt=?, updated_at=?, error='' WHERE digest_date=? "
                                      "AND state IN ('failed','needs_review','waiting','retry')",
                                      (now, now, digest_date)).rowcount
@@ -366,10 +407,12 @@ class PodcastJobs:
     def _save(self, episode, state, *, error="", delay=0):
         now = int(self.clock())
         with self.database() as db:
-            db.execute("UPDATE episodes SET state=?, draft=?, attempts=?, next_attempt=?, error=?, updated_at=? "
+            changed = db.execute("UPDATE episodes SET state=?, draft=?, attempts=?, next_attempt=?, error=?, updated_at=? "
                        "WHERE digest_date=? AND revision=?",
                        (state, _dump(episode["draft"]), episode["attempts"], now + delay, error, now,
-                        episode["digest_date"], episode["revision"]))
+                        episode["digest_date"], episode["revision"])).rowcount
+            if not changed:
+                raise SupersededEpisode()
         episode.update(state=state, error=error, next_attempt=now + delay, updated_at=now)
 
     def _schedule(self, settings):
@@ -387,29 +430,33 @@ class PodcastJobs:
     def _require_ai(self):
         if self.ai_unavailable():
             raise AIWorkflowPaused("服务端 AI 故障，播客生成和发布已暂停")
+        if not self.ai_configured():
+            raise AIWorkflowPaused("系统 AI 未配置或未启用，配置后自动恢复")
 
-    def _pause_pending(self):
+    def _pause_pending(self, reason):
         # The worker lock excludes publication. Never touch completed releases or
         # manual previews already waiting for their owner's publish decision.
         with self.database() as db:
-            db.execute("UPDATE episodes SET state='ai_paused', error='', updated_at=? "
+            db.execute("UPDATE episodes SET state='ai_paused', error=?, updated_at=? "
                        "WHERE state IN ('queued','waiting','retry','running') "
                        "OR (state='ready' AND deadline IS NOT NULL)",
-                       (int(self.clock()),))
+                       (reason, int(self.clock())))
             pending = db.execute("SELECT 1 FROM episodes WHERE state='ai_paused' LIMIT 1").fetchone()
-        if pending and self.check_recovery:
+        if pending and self.check_recovery and self.ai_configured():
             self.check_recovery()
 
     def _resume_paused(self, settings):
         now = int(self.clock())
         with self.database() as db:
             rows = db.execute("SELECT digest_date, deadline, draft FROM episodes WHERE state='ai_paused' "
-                              "AND (deadline IS NULL OR ?)", (settings["enabled"],)).fetchall()
+                              "AND (deadline IS NULL OR ? OR json_extract(draft,'$.manual_today')=1)",
+                              (settings["enabled"],)).fetchall()
             for day, deadline, raw in rows:
                 old = json.loads(raw)
                 # Re-read the finalized digest and regenerate the script. Keep the
                 # same GUID, revision and original broadcast date across outages.
-                draft = {key: old[key] for key in ("publication_day", "revision_note", "background") if key in old}
+                draft = {key: old[key] for key in ("publication_day", "revision_note", "background",
+                                                  "manual_today", "replace_release") if key in old}
                 if deadline is not None:
                     draft["recover_digest"] = True
                     deadline = max(deadline, now + settings["wait_minutes"] * 60)
@@ -428,8 +475,10 @@ class PodcastJobs:
                 self._require_ai()
                 self._resume_paused(settings)
                 self._run_pending(settings, public_origin)
-            except AIWorkflowPaused:
-                self._pause_pending()
+            except AIWorkflowPaused as exc:
+                self._pause_pending(str(exc))
+            except SupersededEpisode:
+                logger.info("Podcast draft superseded by a newer request")
 
     def _run_pending(self, settings, public_origin):
         distribution = self.distribution()
@@ -448,15 +497,16 @@ class PodcastJobs:
             episode = self._decode(row)
             if episode:
                 db.execute("UPDATE episodes SET state='running' WHERE digest_date=?", (episode["digest_date"],))
-            elif auto_r2 or settings["auto_publish"]:
+            else:
                 # A restart can fall between committing ready audio and
                 # publishing it. Pending automatic releases remain durable.
                 row = db.execute(
                     "SELECT * FROM episodes WHERE state='ready' AND deadline IS NOT NULL AND "
-                    "((? AND json_extract(draft, '$.r2_auto_publish')=1 AND next_attempt <= ?) OR "
+                    "((json_extract(draft,'$.replace_release') IS NOT NULL AND next_attempt <= ?) OR "
+                    "(? AND json_extract(draft, '$.r2_auto_publish')=1 AND next_attempt <= ?) OR "
                     "(? AND COALESCE(json_extract(draft, '$.r2_auto_publish'), 0)=0 AND next_attempt <= ? "
                     "AND json_extract(draft, '$.settings.auto_publish')=1)) ORDER BY digest_date DESC LIMIT 1",
-                    (auto_r2, int(self.clock()), settings["auto_publish"], int(self.clock())),
+                    (int(self.clock()), auto_r2, int(self.clock()), settings["auto_publish"], int(self.clock())),
                 ).fetchone()
                 episode = self._decode(row)
         if not episode:
@@ -465,7 +515,7 @@ class PodcastJobs:
             previous_attempts = episode["attempts"]
             try:
                 self._generate(episode, settings, auto_r2=auto_r2)
-            except AIWorkflowPaused:
+            except (AIWorkflowPaused, SupersededEpisode):
                 raise
             except ScriptGenerationError as exc:
                 self._require_ai()
@@ -486,9 +536,12 @@ class PodcastJobs:
                                episode["revision"], episode["attempts"], error)
                 return
         r2_release = episode["draft"].get("r2_auto_publish", False)
+        replace = episode["draft"].get("replace_release")
+        if replace:
+            r2_release = replace == "r2"
         legacy_release = settings["auto_publish"] and episode["draft"].get("settings", {}).get("auto_publish")
         if (episode["state"] == "ready" and episode["deadline"] is not None
-                and (auto_r2 if r2_release else legacy_release)):
+                and (replace or (auto_r2 if r2_release else legacy_release))):
             try:
                 self._publish(episode, distribution, public_origin, upload=r2_release)
             except AIWorkflowPaused:
@@ -522,7 +575,7 @@ class PodcastJobs:
         episode["attempts"] += 1
         draft.pop("recover_digest", None)
         draft.setdefault("snapshot", snapshot)
-        if episode["deadline"] is not None and auto_r2:
+        if episode["deadline"] is not None and auto_r2 and not draft.get("replace_release"):
             draft["r2_auto_publish"] = True
         publication_at = episode["scheduled_at"] if episode["deadline"] is not None else now
         local_day = datetime.fromtimestamp(publication_at, ZoneInfo(self.settings_timezone())).date()
@@ -541,7 +594,13 @@ class PodcastJobs:
         tts_config = self.tts_config()
         audio = self.audio_class(self.root, settings, tts_config)
         if isinstance(audio, PodcastAudio):
-            audio.check_workflow = self._require_ai
+            def checkpoint():
+                self._require_ai()
+                with self.database() as db:
+                    if not db.execute("SELECT 1 FROM episodes WHERE digest_date=? AND revision=?",
+                                      (episode["digest_date"], episode["revision"])).fetchone():
+                        raise SupersededEpisode()
+            audio.check_workflow = checkpoint
         draft["tts_speed"] = tts_config.get("speed")
         directory = self.root / "segments" / episode["digest_date"]
         target_dir = self.root / "episodes" / episode["digest_date"]
@@ -575,9 +634,10 @@ class PodcastJobs:
                 draft["script"] = validated
                 draft.pop("script_error", None)
             draft["description"] = episode_summary(episode["digest_date"], digest_sections, summaries)
+        section_leads = {section["events"][0]["event_id"] for key, section in ordered.items() if count[key]}
         planned_stories = sum(count.values())
-        count = draft.get("section_counts", count)
         planned_ids = {row["event_id"] for key, section in ordered.items() for row in section["events"][:count[key]]}
+        count = draft.get("section_counts", count)
         shortened = set(draft.get("shortened", []))
         omitted = set(draft.get("tts_omitted", []))
         skipped = []
@@ -594,12 +654,17 @@ class PodcastJobs:
             section["events"] = playable
             count[key] = min(count[key], len(playable))
         draft["skipped"] = skipped
+        missing = {row["event_id"] for row in skipped if row["planned"]}
         available = sum(len(section["events"]) for section in ordered.values())
         lost = max(0, planned_stories - available - len(omitted))
         if (lost + len(omitted)) * 100 > max(planned_stories, available + len(omitted)) * MAX_STORY_LOSS_PERCENT:
             raise PodcastError("可播中文新闻严重不足")
-        if not any(count.values()) and available:
-            count, estimated = selection(ordered, settings, rate)
+        # Redistribute unfilled slots before checking actual coverage, even for
+        # a long edition where duration-based backfill would not run.
+        while sum(count.values()) < min(available, planned_stories - len(omitted)):
+            choices = [key for key, section in ordered.items() if count[key] < len(section["events"])]
+            key = max(choices, key=lambda k: ordered[k]["events"][count[k]]["score"])
+            count[key] += 1
         if not any(count.values()):
             raise PodcastError("本期日报没有足够的中文新闻正文")
 
@@ -669,7 +734,7 @@ class PodcastJobs:
                     rate = actual_rate
             full_count = {key: len(section["events"]) for key, section in ordered.items()}
             pool, _ = compose(ordered, full_count, draft["script"], publication_day, settings["lexicon"], shortened, number_mode=settings["number_mode"])
-            estimates = {row["key"]: speech_units(row["spoken"]) / rate + NEWS_STORY_GAP
+            estimates = {row["key"]: estimate_speech_seconds(row, rate) + NEWS_STORY_GAP
                          for row in pool if row["key"] in estimated}
             if not self._adjust(ordered, count, settings, estimates, metadata):
                 break
@@ -680,6 +745,22 @@ class PodcastJobs:
         scored_titles = [row["title_coverage"] for row in selected if row["title_coverage"] is not None]
         eligible = sum(metrics.values()) - metrics["shortened"]
         fallback_rate = (metrics["lenient"] + metrics["skipped"]) / max(1, eligible)
+        final_ids = {row["event_id"] for row in selected}
+        unavailable = (missing | omitted) & planned_ids
+        unfilled = max(0, planned_stories - len(final_ids))
+        draft["coverage"] = {
+            "planned": planned_stories, "selected": len(final_ids),
+            "missing_planned_ids": sorted(unavailable),
+            "missing_section_leads": sorted(section_leads & unavailable),
+            "digest_visible": len(snapshot["visible_event_ids"]) if "visible_event_ids" in snapshot else None,
+            "planned_loss_rate": round(len(unavailable) / max(1, planned_stories), 3),
+            "backfilled": min(len(unavailable), len(final_ids - planned_ids)),
+            "tts_omitted": len(omitted), "unfilled": unfilled,
+            "unfilled_rate": round(unfilled / max(1, planned_stories), 3),
+        }
+        if len(unavailable) * 100 > planned_stories * MAX_STORY_LOSS_PERCENT:
+            logger.warning("Podcast %s lost %s/%s original stories before backfill",
+                           episode["digest_date"], len(unavailable), planned_stories)
         draft["copy_review"] = {
             "counts": metrics, "lenient_or_skipped_rate": round(fallback_rate, 3),
             "titles_checked": len(scored_titles),
@@ -699,6 +780,9 @@ class PodcastJobs:
         selected = draft.get("selected") or []
         audio = draft["audio"]
         durations = audio.get("speech_seconds", audio.get("segments", {}))
+        planned = draft.get("coverage", {}).get("planned", 0)
+        if (planned - len(selected)) * 100 > planned * MAX_STORY_LOSS_PERCENT:
+            raise PodcastError("节目补位后仍缺少过多新闻")
         if not selected or not draft.get("transcript", "").strip():
             raise PodcastError("节目缺少新闻正文")
         if any(not durations.get(row["event_id"], 0) > 0 for row in selected):
@@ -766,8 +850,9 @@ class PodcastJobs:
             if not episode:
                 raise PodcastError("节目不存在")
             distribution = self.distribution()
-            self._publish(episode, distribution, public_origin,
-                          upload=r2_configured(distribution) or episode["draft"].get("r2_auto_publish", False))
+            replace = episode["draft"].get("replace_release")
+            upload = replace == "r2" if replace else r2_configured(distribution) or episode["draft"].get("r2_auto_publish", False)
+            self._publish(episode, distribution, public_origin, upload=upload)
         return self.get(digest_date)
 
     def _publish(self, episode, distribution, public_origin, *, upload=False):

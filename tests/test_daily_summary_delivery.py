@@ -248,7 +248,11 @@ class DailySummaryFrontendContractTests(unittest.TestCase):
     def test_no_manual_generation_controls_remain(self):
         self.assertNotIn("generateDailySummary", self.html)
         self.assertNotIn("生成每日总结", self.html)
-        self.assertNotIn("重新生成", self.html)
+        # A podcast status or button is independent of daily-summary generation.
+        for start, end in (('id="adminTabDigest"', 'id="adminTabTts"'),
+                           ('id="dailySummaryTts"', 'id="scrollTopBtn"')):
+            panel = self.html.split(start, 1)[1].split(end, 1)[0]
+            self.assertNotRegex(panel, r"<button\b(?:(?!</button>)[\s\S])*重新生成")
         # No client-side POST to the retired generation route.
         self.assertNotIn("'/ai/daily-summary'", self.html)
 

@@ -71,6 +71,7 @@ def test_podcast_voice_is_independent_and_test_never_creates_an_episode(app, mon
     assert client.post(test, headers=reader).status_code == 403
     assert not client.get(route, headers=admin).json['available']
     assert client.get(route, headers=admin).json['speed'] == 1.23
+    assert client.get(route, headers=admin).json['voice'] == 'zf_001(0.30)+zf_022(0.45)+zf_026(0.25)'
     assert tts_service.get_config()['speed'] == 1.3
     assert client.post(test, headers=admin).status_code == 409
 

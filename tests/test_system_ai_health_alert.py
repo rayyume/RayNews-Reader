@@ -1604,7 +1604,8 @@ def test_podcast_uses_shared_health_without_extra_probe(monkeypatch):
     config["enabled"] = False
     with pytest.raises(RuntimeError):
         web_server._podcast_text_service("")
-    assert events[-1] == "Podcast"
+    assert events == ["podcast-model", "Podcast", "podcast-model", "success"]
+    assert not web_server._podcast_ai_configured()
 
 
 def test_podcast_incident_notifications_and_idle_recovery(isolated_app_state_db, monkeypatch):

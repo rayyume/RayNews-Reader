@@ -30,7 +30,32 @@ def register_podcast_routes(app, jobs):
         return result, status
 
     def can_preview(episode):
-        return episode and episode["state"] in {"ready", "needs_review", "published", "failed"} and episode["draft"].get("media")
+        return bool(episode and episode["state"] in {"ready", "needs_review", "published", "failed", "ai_paused"}
+                    and episode["draft"].get("media"))
+
+    def today_status(episode):
+        if not episode:
+            return None
+        return {**{k: episode[k] for k in ("digest_date", "state", "revision", "error")},
+                "published_revision": (episode["published"] or {}).get("revision"),
+                "can_preview": can_preview(episode)}
+
+    @app.route("/admin/podcast/today", methods=["GET", "POST"])
+    @require_role("admin")
+    def podcast_today():
+        service = jobs()
+        day = service.latest_digest_day()
+        if request.method == "POST":
+            body = request.get_json(silent=True)
+            if not isinstance(body, dict) or set(body) != {"digest_date"}:
+                return response({"error": "请指定当期日报日期"}, 400)
+            try:
+                episode = service.generate_today(body["digest_date"])
+            except PodcastError as exc:
+                return response({"error": str(exc)}, 409)
+        else:
+            episode = service.get(day)
+        return response({"digest_date": day, "today": today_status(episode)}, 202 if request.method == "POST" else 200)
 
     def preview(episode):
         draft = episode["draft"]
@@ -42,6 +67,7 @@ def register_podcast_routes(app, jobs):
             "selected": draft.get("selected", []), "show_notes": show_notes(draft, public_site_origin())
             if "selected" in draft else "",
             "audio": draft.get("audio"), "estimated_seconds": draft.get("estimated_seconds"),
+            "coverage": draft.get("coverage"),
             "copy_review": draft.get("copy_review"), "tts_speed": draft.get("tts_speed"), "section_counts": draft.get("section_counts", {}),
             "background": draft.get("background") if draft.get("settings", {}).get("background_music") else "",
             "preview_url": url_for("podcast_preview_audio", day=episode["digest_date"]) if can_preview(episode) else None,
@@ -61,9 +87,10 @@ def register_podcast_routes(app, jobs):
             settings = service.settings(updates, partial=request.method == "PATCH")
             origin = public_site_origin()
             feed_url = r2_feed_url(service.distribution()) or (f"{origin}/podcast/feed.xml" if origin else "")
+            day = service.latest_digest_day()
             return response({"settings": settings, "timezone": service.settings_timezone(),
                              "generate_at": generate_at(settings),
-                             "latest_digest_day": service.latest_digest_day(),
+                             "latest_digest_day": day, "today": today_status(service.get(day)),
                              "feed_url": feed_url})
         except PodcastError as exc:
             return response({"error": str(exc)}, 400)
@@ -153,6 +180,7 @@ def register_podcast_routes(app, jobs):
         try:
             action = body.get("action")
             if action == "generate":
+                service._require_ai()
                 if not service.read_digest(day):
                     return response({"error": "该期没有已定稿的结构化日报"}, 409)
                 episode = service.enqueue(day)
