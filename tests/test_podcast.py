@@ -492,7 +492,9 @@ def test_private_preview_release_rss_range_and_revision(tmp_path, monkeypatch, r
     assert revised.find("enclosure").get("url").endswith("/2.mp3")
     assert revised.findtext("description") == item.findtext("description")
     assert "更正节目说明" in client.get(path, headers=admin).json["show_notes"]
-    assert client.head(release_path).status_code == 200
+    assert queue.release(DAY, 1) is None
+    assert client.head(release_path).location == f"/podcast/audio/{DAY}/2.mp3"
+    assert client.head(release_path, follow_redirects=True).status_code == 200
     today = "/admin/podcast/today"
     assert client.post(today, headers=reader, json={"digest_date": DAY}).status_code == 403
     assert client.post(today, headers=admin, json={"digest_date": "2026-12-21"}).status_code == 409
@@ -504,6 +506,9 @@ def test_private_preview_release_rss_range_and_revision(tmp_path, monkeypatch, r
     queue.tick(public_origin="https://podcast.example.test")
     assert len(calls) == 3
     assert queue.get(DAY)["published"]["revision"] == 4
+    assert queue.release(DAY, 2) is None
+    assert client.get(release_path).location == f"/podcast/audio/{DAY}/4.mp3"
+    assert client.get(f"/podcast/audio/{DAY}/5.mp3").status_code == 404
     items = ET.fromstring(client.get("/podcast/feed.xml").data).findall("./channel/item")
     assert len(items) == 1 and items[0].findtext("guid") == first.json["guid"]
     assert items[0].find("enclosure").get("url").endswith("/4.mp3")
@@ -719,17 +724,28 @@ def test_automatic_r2_release_verifies_public_audio_before_removing_local_files(
     queue.tick(public_origin=site)
     assert queue.get(DAY)["state"] == "ready" and queue.get(DAY)["published"]["revision"] == 1
     assert ET.fromstring(objects[feed_key]).find("./channel/item/enclosure").get("url") == audio_url
+    rss_reachable[0] = False
     reachable[0] = True
     current[0] += R2_RELEASE_RETRY_SECONDS
     queue = PodcastJobs(tmp_path, queue.settings_timezone, queue.read_digest, queue.ai_service,
                         queue.tts_config, audio_class=Audio, clock=lambda: current[0])
     queue.tick(public_origin=site)
     assert queue.get(DAY)["published"]["revision"] == 2
+    assert queue.release(DAY, 1)["audio_url"] == audio_url
+    assert client.get(config_url, headers=admin).json["feed_sync"]["state"] == "retry"
+    rss_reachable[0] = True
+    current[0] += R2_RELEASE_RETRY_SECONDS
+    queue = PodcastJobs(tmp_path, queue.settings_timezone, queue.read_digest, queue.ai_service,
+                        queue.tts_config, audio_class=Audio, clock=lambda: current[0])
+    queue.tick(public_origin=site)
+    assert queue.release(DAY, 1) is None
+    assert queue.release(DAY, 2)["revision"] == 2
     latest = ET.fromstring(objects[feed_key]).findall("./channel/item")
     assert len(latest) == 1 and latest[0].findtext("guid") == original_guid
     new_url = latest[0].find("enclosure").get("url")
     assert new_url != audio_url and new_url == queue.get(DAY)["published"]["audio_url"]
-    assert client.get(f"/podcast/audio/{DAY}/1.mp3").location == audio_url
+    assert client.get(f"/podcast/audio/{DAY}/1.mp3").location == new_url
+    assert objects[uploaded[0]] == samples
     audio_url = new_url
 
     updated = client.put(config_url, headers=admin, json={
@@ -1278,14 +1294,34 @@ def test_asr_admin_credentials_do_not_enter_episode_settings(tmp_path, monkeypat
     assert client.put(path, headers=reader, json={"clear": True}).status_code == 403
     assert client.put(path, headers=admin, json=[]).status_code == 400
     endpoint = "https://asr.example.test/v1"
-    public = {"endpoint": endpoint, "has_api_key": True}
+    public = {"endpoint": endpoint, "has_api_key": True, "model": "gateway/asr"}
+    assert client.put(path, headers=admin, json={"endpoint": endpoint, "api_key": "test"}).status_code == 400
+    assert client.post(path + "/models", headers=reader, json={}).status_code == 403
+    assert client.post(path + "/models", headers=admin, json={"endpoint": endpoint}).status_code == 400
+
+    def list_models(url, **kwargs):
+        assert url == endpoint + "/models"
+        assert kwargs["headers"]["Authorization"] == "Bearer example-secret"
+        assert kwargs["max_redirects"] == 0
+        result = Response()
+        result.status_code = 200
+        result._content = b'{"data":[{"id":"gateway/asr"},{"id":"gateway/asr"},{},{"id":"sensevoice"}]}'
+        result._content_consumed = True
+        return result
+
+    monkeypatch.setattr("model_catalog.safe_get", list_models)
+    listing = client.post(path + "/models", headers=admin, json={"endpoint": endpoint, "api_key": "example-secret"})
+    assert listing.json == {"models": ["gateway/asr", "sensevoice"]}
+    assert queue._asr_config() is None
     assert client.put(path, headers=admin, json={"endpoint": endpoint + "/audio/transcriptions",
-                                                "api_key": "Bearer example-secret"}).json == public
+                                                "api_key": "Bearer example-secret", "model": "gateway/asr"}).json == public
     assert client.get(path, headers=admin).json == public
-    assert client.put(path, headers=admin, json={"endpoint": endpoint, "api_key": ""}).json == public
+    assert client.put(path, headers=admin, json={"endpoint": endpoint, "api_key": "", "model": "gateway/asr"}).json == public
+    assert client.post(path + "/models", headers=admin, json={"endpoint": endpoint}).json == listing.json
+    assert client.post(path + "/models", headers=admin, json={"endpoint": endpoint + "/other"}).status_code == 400
     for data in ({"endpoint": endpoint + "/other"}, {"endpoint": endpoint + "?token=x", "api_key": "a"},
                  {"endpoint": endpoint, "api_key": "key\nheader"}):
-        assert client.put(path, headers=admin, json=data).status_code == 400
+        assert client.put(path, headers=admin, json={**data, "model": "gateway/asr"}).status_code == 400
     assert queue._asr_config()["authorization"] == "Bearer example-secret"
     assert "example-secret" not in json.dumps(queue.settings())
     probe = path + "/test"
@@ -1299,7 +1335,7 @@ def test_asr_admin_credentials_do_not_enter_episode_settings(tmp_path, monkeypat
     monkeypatch.setattr(PodcastAudio, "_speech", lambda self, root, text, attempts: gap_file(root / "test.wav"))
 
     def recognize(config, path, seconds, timeout):
-        assert config == queue._asr_config()
+        assert config == queue._asr_config() and config["model"] == "gateway/asr"
         return [{"word": c, "start": i / 20, "end": (i+1) / 20} for i, c in enumerate("大家好欢迎收听今天的新闻")]
 
     monkeypatch.setattr("podcast_tuning._recognize", recognize)

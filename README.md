@@ -163,7 +163,7 @@ volumes:
 
 - 使用邮件通知的部署请在升级前确认已设置 RESEND_API_KEY 和 RAYNEWS_FROM_EMAIL。缺少发件人会停止发送邮件，包括邀请申请和每日总结。
 - 图片直连失败后默认继续使用 wsrv.nl，原图 URL 会发送给该服务。设置 RAYNEWS_WSRV_FALLBACK=false 可关闭。
-- Podcast 语音识别调优默认关闭。启用前请单独配置 ASR 地址和密钥，点击「测试 ASR」确认支持 SenseVoice 逐字时间戳。
+- Podcast 语音识别调优默认关闭。启用前请单独配置 ASR 地址、密钥和模型，点击「测试 ASR」确认支持逐字时间戳。已有 ASR 配置升级后沿用 `sensevoice`。
 
 ## 从 v5 升级
 

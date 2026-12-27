@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 from flask import Response, jsonify, redirect, request, send_file, url_for
 
+from model_catalog import tts_models
 from auth import require_role
 from podcast_audio import AUDIO_MIME, AudioError, PodcastAudio, storage_probe_audio
 from podcast_feed import rss_feed, rss_owner_email, show_notes
@@ -96,6 +97,14 @@ def register_podcast_routes(app, jobs):
         except PodcastError as exc:
             return response({"error": str(exc)}, 400)
 
+    @app.post("/admin/podcast/tts-config/models")
+    @require_role("admin")
+    def podcast_tts_config_models():
+        try:
+            return response({"models": tts_models(request.get_json(silent=True), get_podcast_config())})
+        except ValueError as exc:
+            return response({"error": str(exc)}, 400)
+
     @app.route("/admin/podcast/tts-config", methods=["GET", "PUT"])
     @require_role("admin")
     def podcast_tts_config():
@@ -116,6 +125,16 @@ def register_podcast_routes(app, jobs):
             return response(jobs().asr_settings(updates))
         except PodcastError as exc:
             return response({"error": str(exc)}, 400)
+
+    @app.post("/admin/podcast/asr-config/models")
+    @require_role("admin")
+    def podcast_asr_models():
+        try:
+            return response({"models": jobs().asr_models(request.get_json(silent=True))})
+        except PodcastError as exc:
+            return response({"error": str(exc)}, 400)
+        except ValueError as exc:
+            return response({"error": str(exc)}, 502)
 
     @app.post("/admin/podcast/asr-config/test")
     @require_role("admin")
@@ -261,9 +280,11 @@ def register_podcast_routes(app, jobs):
     @app.get("/podcast/audio/<day>/<int:revision>.mp3")
     def podcast_public_audio(day, revision):
         service = jobs()
-        release = service.release(day, revision) if valid_day(day) else None
+        release = service.release(day, revision, allow_newer=True) if valid_day(day) else None
         if release and release.get("audio_url"):
             return redirect(release["audio_url"])
+        if release and release["revision"] != revision:
+            return redirect(url_for("podcast_public_audio", day=day, revision=release["revision"]))
         path = service.media_file(day, release) if release else None
         if not path or path.stat().st_size != release["audio"]["size"]:
             return response({"error": "音频未发布或不可用"}, 404)

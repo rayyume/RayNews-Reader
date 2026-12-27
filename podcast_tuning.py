@@ -29,7 +29,7 @@ def _recognize(config, path, seconds, timeout):
     url = validate_ai_endpoint_base_url(config["endpoint"]).rstrip("/") + "/audio/transcriptions"
     with path.open("rb") as wav, safe_post(
         url, headers={"Authorization": voice_authorization(config)},
-        data={"model": "sensevoice", "response_format": "verbose_json",
+        data={"model": config["model"], "response_format": "verbose_json",
               "timestamp_granularities[]": "word", "language": "zh"},
         files={"file": ("speech.wav", wav, "audio/wav")},
         stream=True, max_redirects=0, timeout=(min(5, timeout), timeout),
@@ -65,7 +65,7 @@ def probe_recognition(config, path, text):
     except Exception as exc:
         if getattr(getattr(exc, "response", None), "status_code", None) in (401, 403):
             raise ValueError("ASR 鉴权失败，请检查 API 密钥和模型权限") from exc
-        raise ValueError("ASR 请求失败，请检查服务地址、网络和 sensevoice 模型") from exc
+        raise ValueError("ASR 请求失败，请检查服务地址、网络和所选模型") from exc
     # Sentence-level segments disguised as words cannot anchor phrase edits.
     tokens = ["".join(_TOKEN.findall(row["word"])) for row in words]
     heard = "".join(tokens)

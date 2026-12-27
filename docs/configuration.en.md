@@ -27,6 +27,8 @@ The complete list of environment variables. In most deployments only the require
 
 The AI endpoint, key, model and provider are configured only by the administrator under **AI service → Endpoint settings**, not through environment variables.
 
+System AI, web reading, Podcast speech synthesis and Podcast speech recognition each support model discovery and manual model IDs. Fetching a list uses the current form endpoint and credentials without saving changes. A gateway may list models for several tasks. Select a compatible model, save the settings and run the corresponding test.
+
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `AI_REQUEST_TIMEOUT_SECONDS` | `300` | AI request timeout in seconds |

@@ -173,7 +173,7 @@ class PodcastJobs:
                 );
                 CREATE TABLE IF NOT EXISTS asr_settings (
                     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                    endpoint TEXT NOT NULL, api_key TEXT NOT NULL
+                    endpoint TEXT NOT NULL, api_key TEXT NOT NULL, model TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS r2_settings (
                     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -219,6 +219,11 @@ class PodcastJobs:
                     retry_at INTEGER NOT NULL
                 );
             """)
+            if "model" not in {row["name"] for row in db.execute("PRAGMA table_info(asr_settings)")}:
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if "model" not in {row["name"] for row in db.execute("PRAGMA table_info(asr_settings)")}:
+                        db.execute("ALTER TABLE asr_settings ADD COLUMN model TEXT NOT NULL DEFAULT 'sensevoice'")
             with db:
                 yield db
 
@@ -261,15 +266,16 @@ class PodcastJobs:
     def _asr_config(self):
         # Credentials stay out of episode drafts and TTS cache keys.
         with self.database() as db:
-            row = db.execute("SELECT endpoint, api_key FROM asr_settings WHERE singleton=1").fetchone()
+            row = db.execute("SELECT endpoint, api_key, model FROM asr_settings WHERE singleton=1").fetchone()
         if row:
-            return {"endpoint": row["endpoint"], "auth_type": "authorization",
+            return {"endpoint": row["endpoint"], "model": row["model"], "auth_type": "authorization",
                     "authorization": "Bearer " + row["api_key"]}
 
     def asr_settings(self, data=None):
         if data is None:
             config = self._asr_config()
-            return {"endpoint": config["endpoint"] if config else "", "has_api_key": bool(config)}
+            return {"endpoint": config["endpoint"] if config else "", "has_api_key": bool(config),
+                    "model": config["model"] if config else ""}
         if data == {"clear": True} and data["clear"] is True:
             with self.database() as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -278,8 +284,21 @@ class PodcastJobs:
                 if settings:
                     settings["speech_tuning"] = False
                     db.execute("UPDATE settings SET value=? WHERE singleton=1", (_dump(settings),))
-            return {"endpoint": "", "has_api_key": False}
-        if (not isinstance(data, dict) or set(data) - {"endpoint", "api_key"}
+            return {"endpoint": "", "model": "", "has_api_key": False}
+        endpoint, key = self._asr_credentials(data)
+        model = data.get("model", "").strip()
+        if not model or len(model) > 256 or re.search(r"[\x00-\x1f\x7f]", model):
+            raise PodcastError("请填写有效的 ASR 模型名称")
+        with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            key = self._resolve_asr_key(db, endpoint, key)
+            db.execute("INSERT OR REPLACE INTO asr_settings (singleton, endpoint, api_key, model) "
+                       "VALUES (1, ?, ?, ?)", (endpoint, key, model))
+        return {"endpoint": endpoint, "model": model, "has_api_key": True}
+
+    @staticmethod
+    def _asr_credentials(data):
+        if (not isinstance(data, dict) or set(data) - {"endpoint", "api_key", "model"}
                 or not all(isinstance(value, str) for value in data.values())):
             raise PodcastError("语音识别设置格式无效")
         endpoint = data.get("endpoint", "").strip().rstrip("/").removesuffix("/audio/transcriptions")
@@ -294,15 +313,23 @@ class PodcastJobs:
             endpoint = assert_ai_endpoint_url(validate_ai_endpoint_base_url(endpoint)).rstrip("/")
         except ValueError:
             raise PodcastError("ASR 服务地址无效或无法访问") from None
+        return endpoint, key
+
+    @staticmethod
+    def _resolve_asr_key(db, endpoint, key):
+        if key:
+            return key
+        row = db.execute("SELECT api_key FROM asr_settings WHERE endpoint=?", (endpoint,)).fetchone()
+        if not row:
+            raise PodcastError("首次设置或更换 ASR 地址时，请填写 API 密钥")
+        return row["api_key"]
+
+    def asr_models(self, data):
+        from model_catalog import fetch_models
+        endpoint, key = self._asr_credentials(data)
         with self.database() as db:
-            db.execute("BEGIN IMMEDIATE")
-            if not key:
-                row = db.execute("SELECT api_key FROM asr_settings WHERE endpoint=?", (endpoint,)).fetchone()
-                if not row:
-                    raise PodcastError("首次设置或更换 ASR 地址时，请填写 API 密钥")
-                key = row["api_key"]
-            db.execute("INSERT OR REPLACE INTO asr_settings VALUES (1, ?, ?)", (endpoint, key))
-        return {"endpoint": endpoint, "has_api_key": True}
+            key = self._resolve_asr_key(db, endpoint, key)
+        return fetch_models(endpoint, {"Authorization": "Bearer " + key})
 
     def distribution(self, data=None):
         channel_fields = ("cover_url", "owner_email", "use_admin_email")
@@ -456,10 +483,14 @@ class PodcastJobs:
                 "SELECT * FROM episodes ORDER BY digest_date DESC LIMIT 60"
             )]
 
-    def release(self, digest_date, revision):
+    def release(self, digest_date, revision, *, allow_newer=False):
         with self.database() as db:
             row = db.execute("SELECT published FROM releases WHERE digest_date=? AND revision=?",
                              (digest_date, revision)).fetchone()
+            if not row and allow_newer and revision > 0:
+                # Clients may still have an older feed cached. Never serve a draft.
+                row = db.execute("SELECT published FROM releases WHERE digest_date=? AND revision>? "
+                                 "ORDER BY revision DESC LIMIT 1", (digest_date, revision)).fetchone()
         return json.loads(row[0]) if row else None
 
     def _save(self, episode, state, *, error="", delay=0):
@@ -983,6 +1014,10 @@ class PodcastJobs:
                        (episode["digest_date"], episode["revision"], encoded))
             if upload:
                 db.execute("INSERT INTO r2_local_cleanup VALUES (?, ?)", (episode["digest_date"], episode["revision"]))
+            else:
+                # Local RSS reads the new publication in this same transaction.
+                db.execute("DELETE FROM releases WHERE digest_date=? AND revision<?",
+                           (episode["digest_date"], episode["revision"]))
         if upload:
             self._sync_r2_feed(distribution, public_origin)
 
@@ -1019,6 +1054,13 @@ class PodcastJobs:
             db.execute("INSERT INTO r2_feed_sync VALUES (1, ?, ?, ?, ?) ON CONFLICT(singleton) DO UPDATE SET "
                        "url=excluded.url, digest=excluded.digest, error=excluded.error, retry_at=excluded.retry_at",
                        (url, digest, error, int(self.clock()) + R2_RELEASE_RETRY_SECONDS if error else 0))
+            if not error:
+                # Only retire revisions superseded by a verified RSS upload.
+                # The pending cleanup rows survive restarts and failed feed checks.
+                db.execute("DELETE FROM releases WHERE EXISTS ("
+                           "SELECT 1 FROM r2_local_cleanup AS pending "
+                           "WHERE pending.digest_date=releases.digest_date "
+                           "AND pending.revision>releases.revision)")
         if not error:
             self._clean_uploaded_audio()
 

@@ -60,6 +60,7 @@ from models import (
     publish_broadcast_atomically,
 )
 from ai_access import SERVICES, PREFERENCES, GENERATION_FLAGS, permissions as ai_permissions, access as ai_access, daily_enabled, set_permissions, generation_settings
+from model_catalog import ai_models
 from auth import init_auth, create_token, require_auth, require_role
 from auth_validation import is_valid_email
 from image_validation import detect_image_content_type
@@ -632,6 +633,15 @@ def admin_revoke_pending_invitation(invitation_id):
     if ok:
         return jsonify({"ok": True}), 200
     return jsonify({"error": "not found"}), 404
+
+
+@app.post("/admin/system-ai-config/models")
+@require_role("admin")
+def system_ai_config_models():
+    try:
+        return jsonify({"models": ai_models(request.get_json(silent=True), get_system_ai_config())})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
 
 @app.route("/admin/system-ai-config", methods=["GET"])

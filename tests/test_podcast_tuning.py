@@ -26,7 +26,7 @@ def test_toggle_persists_without_changing_schedule(tmp_path, monkeypatch):
     with pytest.raises(PodcastError, match="ASR"):
         jobs.settings({"speech_tuning": True}, partial=True)
     monkeypatch.setattr("podcast_jobs.assert_ai_endpoint_url", lambda url: url)
-    jobs.asr_settings({"endpoint": CONFIG["endpoint"], "api_key": "test-key"})
+    jobs.asr_settings({"endpoint": CONFIG["endpoint"], "api_key": "test-key", "model": "sensevoice"})
     jobs.settings({"speech_tuning": True}, partial=True)
     assert jobs.settings()["speech_tuning"] and jobs.settings()["generate_at"] == "09:00"
     with pytest.raises(PodcastError):
@@ -48,7 +48,7 @@ def test_real_gap_and_time_anchors_are_both_required(tmp_path, monkeypatch):
         assert kwargs["max_redirects"] == 0
         assert kwargs["headers"]["Authorization"] == CONFIG["authorization"]
         assert kwargs["data"]["timestamp_granularities[]"] == "word"
-        assert kwargs["data"]["model"] == "sensevoice"
+        assert kwargs["data"]["model"] == "custom-asr"
         assert kwargs["files"]["file"][1].read() == original
         calls.append(url)
 
@@ -64,7 +64,7 @@ def test_real_gap_and_time_anchors_are_both_required(tmp_path, monkeypatch):
 
     monkeypatch.setattr(podcast_tuning, "safe_post", post)
     audio = PodcastAudio(tmp_path, {"speech_tuning": True}, CONFIG)
-    audio.enable_review(CONFIG)
+    audio.enable_review({**CONFIG, "model": "custom-asr"})
     stats = dict(clips=10, shortened=0)
     for _ in range(2):
         result = audio._review_timing(tmp_path, tmp_path, "智能。", raw, stats)
@@ -79,7 +79,7 @@ def test_unavailable_stops_requests_without_changing_audio(tmp_path, monkeypatch
 
     monkeypatch.setattr(podcast_tuning, "_recognize", fail)
     audio = PodcastAudio(tmp_path, {"speech_tuning": True}, CONFIG)
-    audio.enable_review(CONFIG)
+    audio.enable_review({**CONFIG, "model": "custom-asr"})
     for i in range(4):
         raw = gap_file(tmp_path / f"input-{i}.wav")
         assert audio._review_timing(tmp_path, tmp_path, "人工智能", raw, {}) == raw
@@ -100,7 +100,7 @@ def test_itn_hints_and_no_fabricated_digit_boundaries():
 @pytest.mark.parametrize("improved", [True, False])
 def test_one_alternative_requires_better_transcription(tmp_path, monkeypatch, improved):
     audio = PodcastAudio(tmp_path, {"speech_tuning": True}, CONFIG)
-    audio.enable_review(CONFIG)
+    audio.enable_review({**CONFIG, "model": "custom-asr"})
     raw = gap_file(tmp_path / "input.wav")
     alternate = gap_file(tmp_path / "new.wav")
     text = "连续四年每年训练"
@@ -125,7 +125,7 @@ def test_one_alternative_requires_better_transcription(tmp_path, monkeypatch, im
 def test_bad_timestamps_and_expired_budget_preserve_original(tmp_path, monkeypatch, timestamps):
     raw = gap_file(tmp_path / "input.wav")
     audio = PodcastAudio(tmp_path, {"speech_tuning": True}, CONFIG)
-    audio.enable_review(CONFIG)
+    audio.enable_review({**CONFIG, "model": "custom-asr"})
 
     @contextmanager
     def post(*args, **kwargs):
@@ -199,7 +199,7 @@ def test_dynamic_hints_protect_forced_cuts_and_overlap():
 
 def test_linked_pause_can_move_soft_break_past_whole_object(tmp_path, monkeypatch):
     audio = PodcastAudio(tmp_path, {"speech_tuning": True}, CONFIG)
-    audio.enable_review(CONFIG)
+    audio.enable_review({**CONFIG, "model": "custom-asr"})
     text = "正在加快蓝图编制工作"
     raw = gap_file(tmp_path / "input.wav")
     alternative = gap_file(tmp_path / "new.wav")
@@ -241,7 +241,7 @@ def test_old_tuning_flag_without_asr_does_not_inherit_tts(tmp_path):
     jobs = PodcastJobs(tmp_path, lambda: "UTC", lambda _: {}, lambda _: None, lambda: CONFIG)
     with jobs.database() as db:
         db.execute("INSERT INTO settings VALUES (1, ?)", (json.dumps({"speech_tuning": True}),))
-    assert jobs.asr_settings() == {"endpoint": "", "has_api_key": False}
+    assert jobs.asr_settings() == {"endpoint": "", "model": "", "has_api_key": False}
     assert not jobs.settings()["speech_tuning"]
     assert PodcastAudio(tmp_path, {"speech_tuning": True}, CONFIG).review is None
 
@@ -257,3 +257,13 @@ def test_probe_rejects_sentence_timestamps_and_wrong_time_scale(tmp_path, monkey
     monkeypatch.setattr(podcast_tuning, "_recognize", lambda *args: tiny)
     with pytest.raises(ValueError, match="覆盖过短"):
         podcast_tuning.probe_recognition(CONFIG, path, text)
+
+
+def test_legacy_asr_upgrade_preserves_model_and_credentials(tmp_path):
+    import sqlite3
+    with sqlite3.connect(tmp_path / "podcast.db") as db:
+        db.execute("CREATE TABLE asr_settings(singleton INTEGER PRIMARY KEY, endpoint TEXT, api_key TEXT)")
+        db.execute("INSERT INTO asr_settings VALUES (1, 'https://example.test/v1', 'saved')")
+    jobs = PodcastJobs(tmp_path, lambda: "UTC", lambda _: {}, lambda _: None, lambda: CONFIG)
+    assert jobs.asr_settings() == {"endpoint": CONFIG["endpoint"], "has_api_key": True, "model": "sensevoice"}
+    assert jobs._asr_config()["authorization"] == "Bearer saved"

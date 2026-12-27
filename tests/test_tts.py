@@ -1013,3 +1013,57 @@ def test_mixed_article_switches_voice_without_ai_and_falls_back_once(app, monkey
     assert attempts == (list("zazzzz") if rejected else list("zazaz"))
     assert "".join(completed) == listening_text("原始标题", body)[0].replace("2.8%", "百分之二点八")
     assert client.post("/ai/tts/1", headers=headers).json["id"] == result["id"]
+
+
+def test_model_catalogs_are_admin_only_and_keep_credentials_scoped(app, monkeypatch):
+    client, admin, reader, _, _ = app
+    base = "https://gateway.example.test/v1"
+    models.set_system_ai_config(endpoint=base, api_key="chat-secret")
+    tts_service.save_config(dict(endpoint=base, username="reader", password="reader-secret"))
+    tts_service.save_podcast_config(dict(endpoint=base, auth_type="authorization", authorization="Bearer show-secret"))
+    calls = []
+
+    def get(url, **options):
+        assert url == base + "/models" and options["max_redirects"] == 0
+        calls.append(options["headers"])
+        result = requests.Response()
+        result.status_code = 200
+        result._content = b'{"data":[{"id":"voice-custom"},{"id":"chat-pro"},{"id":"voice-custom"}]}'
+        result._content_consumed = True
+        return result
+
+    monkeypatch.setattr("model_catalog.safe_get", get)
+    for path, auth, expected in (
+        ("system-ai-config", {"provider_type": "openai"}, {"Authorization": "Bearer chat-secret"}),
+        ("system-ai-config", {"provider_type": "claude", "api_key": "fresh-key"},
+         {"x-api-key": "fresh-key", "anthropic-version": "2023-06-01"}),
+        ("tts-config", {"auth_type": "basic", "username": "reader"},
+         {"Authorization": "Basic " + base64.b64encode(b"reader:reader-secret").decode()}),
+        ("podcast/tts-config", {"auth_type": "authorization"}, {"Authorization": "Bearer show-secret"}),
+    ):
+        url = "/admin/" + path + "/models"
+        data = {"endpoint": base, **auth}
+        before = len(calls)
+        assert client.post(url, headers=reader, json=data).status_code == 403
+        changed = {**data, "endpoint": "https://elsewhere.example.test/v1", "api_key": ""}
+        assert client.post(url, headers=admin, json=changed).status_code == 400
+        assert client.post(url, headers=admin, json=[]).status_code == 400
+        assert len(calls) == before
+        response = client.post(url, headers=admin, json=data)
+        assert response.json == {"models": ["chat-pro", "voice-custom"]}
+        assert "no-store" in response.headers["Cache-Control"]
+        assert calls[-1] == expected
+    assert models.get_system_ai_config()["api_key"] == "chat-secret"
+    for path in ("/admin/tts-config", "/admin/podcast/tts-config"):
+        assert client.put(path, headers=admin, json={"model": "voice-custom"}).json["model"] == "voice-custom"
+        assert client.get(path, headers=admin).json["model"] == "voice-custom"
+
+
+def test_catalog_failure_does_not_echo_provider_response(app, monkeypatch):
+    client, admin, *_ = app
+    def fail(*args, **kwargs):
+        raise requests.ConnectionError("secret in provider response")
+    monkeypatch.setattr("model_catalog.safe_get", fail)
+    result = client.post("/admin/system-ai-config/models", headers=admin,
+                         json={"endpoint": "https://gateway.example.test", "api_key": "test-key"})
+    assert "手动填写" in result.json["error"] and "secret" not in result.json["error"]

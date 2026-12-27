@@ -129,8 +129,6 @@ def save_config(data, *, config_key=CONFIG_KEY):
         volume = config["volume_multiplier"]
         if volume is not None and (type(volume) not in {int, float} or not math.isfinite(volume) or volume < 0):
             raise ValueError("音量倍数必须是非负数字")
-        if config["model"] not in {"kokoro", "tts-1", "tts-1-hd"}:
-            raise ValueError("不支持的语音模型")
         if config["response_format"] != "mp3":
             raise ValueError("语音播放仅支持 MP3 格式")
         if config["download_format"] not in {None, "mp3"}:

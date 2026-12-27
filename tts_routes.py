@@ -9,6 +9,7 @@ from pathlib import Path
 from flask import Blueprint, Response, g, jsonify, request, send_file
 
 from ai_access import access
+from model_catalog import tts_models
 from auth import require_role
 from models import get_system_ai_config
 from tts_cache import cache
@@ -106,6 +107,14 @@ def register_tts_routes(app, load_article, load_result, namespace, load_digest):
     def request_listener():
         value = request.headers.get("X-TTS-Listener")
         return listener_id(value) if value is not None else None
+
+    @bp.post("/admin/tts-config/models")
+    @require_role("admin")
+    def tts_config_models():
+        try:
+            return jsonify({"models": tts_models(request.get_json(silent=True), get_config())})
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
 
     @bp.route("/admin/tts-config", methods=["GET", "PUT"])
     @require_role("admin")

@@ -16,7 +16,7 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
     if width == 390:
         page.set_viewport_size({"width": width, "height": 844})
     schedule = {"enabled": False, "generate_at": "08:15"}
-    asr = {"endpoint": "", "has_api_key": False}
+    asr = {"endpoint": "", "has_api_key": False, "model": ""}
     reject_tuning = False
     voice = {**DEFAULT_CONFIG, "has_authorization": False, "has_password": False, "available": False}
     voice_writes, test_requests, episodes = [], [], []
@@ -34,18 +34,21 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
     def route(handler):
         request = handler.request
         assert request.headers["authorization"] == "Bearer mock"
-        if request.url.endswith("/asr-config/test"):
+        if request.url.endswith("/asr-config/models"):
+            assert request.method == "POST"
+            handler.fulfill(json={"models": ["sensevoice", "whisper-1"]})
+        elif request.url.endswith("/asr-config/test"):
             assert request.method == "POST" and not request.post_data
             handler.fulfill(json={"ok": True, "timestamps": 12})
         elif request.url.endswith("/asr-config"):
             if request.method == "PUT":
                 body = request.post_data_json
                 if body == {"clear": True}:
-                    asr.update(endpoint="", has_api_key=False)
+                    asr.update(endpoint="", has_api_key=False, model="")
                     schedule["speech_tuning"] = False
                 else:
-                    assert body == {"endpoint": "https://asr.example.test/v1", "api_key": "test-key"}
-                    asr.update(endpoint=body["endpoint"], has_api_key=True)
+                    assert body == {"endpoint": "https://asr.example.test/v1", "api_key": "test-key", "model": "sensevoice"}
+                    asr.update(endpoint=body["endpoint"], has_api_key=True, model=body["model"])
             handler.fulfill(json=asr)
         elif request.url.endswith("/settings"):
             if request.method == "PATCH":
@@ -132,6 +135,11 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
         key = page.locator("#podcastAsrKey")
         endpoint.fill("https://asr.example.test/v1")
         key.fill("test-key")
+        model = page.locator("#podcastAsrModel")
+        expect(model).to_have_value("")
+        page.locator("#podcastAsrForm").get_by_role("button", name="获取模型列表").click()
+        page.locator("#podcastAsrChoices").select_option("sensevoice")
+        expect(model).to_have_value("sensevoice")
         test_asr = page.get_by_role("button", name="测试 ASR")
         expect(test_asr).to_be_disabled()
         expect(tuning).to_be_disabled()
@@ -158,6 +166,7 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
         page.once("dialog", lambda dialog: dialog.accept())
         page.locator("#podcastAsrReset").click()
         expect(endpoint).to_have_value("")
+        expect(model).to_have_value("")
         expect(tuning).not_to_be_checked()
         expect(tuning).to_be_disabled()
         expect(test_asr).to_be_disabled()
