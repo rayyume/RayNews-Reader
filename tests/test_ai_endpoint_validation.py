@@ -173,3 +173,29 @@ def test_api_error_redacts_known_and_labeled_secrets():
     assert "[redacted]" in formatted
     for secret in (configured_secret, bearer_secret, parameter_secret):
         assert secret not in formatted
+
+
+def test_new_deployment_has_no_provider_credentials(ai_config_env):
+    client, _, admin_id = ai_config_env
+    headers = _headers(admin_id, "admin")
+    for config in (models.get_system_ai_config(), models.set_system_ai_config(enabled=0)):
+        assert all(config[field] == "" for field in ("provider", "endpoint", "model", "api_key"))
+    assert client.put("/admin/system-ai-config", headers=headers, json={"enabled": 1}).status_code == 400
+    assert client.put("/admin/system-ai-config", headers=headers, json={"enabled": 0, "endpoint": ""}).status_code == 200
+
+
+def test_legacy_ai_column_defaults_are_ignored_and_saved_config_survives(ai_config_env):
+    db = models.get_db()
+    db.executescript("""
+        DROP TABLE system_ai_config;
+        CREATE TABLE system_ai_config (
+            id INTEGER PRIMARY KEY, provider TEXT DEFAULT 'openai', api_key TEXT DEFAULT '',
+            endpoint TEXT DEFAULT 'https://api.openai.com/v1', model TEXT DEFAULT 'gpt-4o-mini',
+            provider_type TEXT DEFAULT 'openai', enabled INTEGER DEFAULT 0
+        );
+    """)
+    config = models.set_system_ai_config(enabled=0)
+    assert config["endpoint"] == config["model"] == config["provider"] == ""
+    saved = models.set_system_ai_config(endpoint="https://provider.example/v1", api_key="saved", model="custom")
+    models.close_db()
+    assert models.get_system_ai_config() == saved

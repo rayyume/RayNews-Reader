@@ -5,7 +5,7 @@ from itertools import combinations
 import logging
 import re
 
-from digest_facts import compatible, has_chinese, plain
+from digest_facts import atoms, compatible, has_chinese, plain
 from digest_review import editorial_groups
 
 logger = logging.getLogger(__name__)
@@ -18,12 +18,63 @@ def _tokens(event):
     }
 
 
+def _anchors(row):
+    """Extra retrieval cues for paraphrases, never sufficient to authorize a merge."""
+    text = row["headline"] + " " + row["summary"]
+    amounts = set(re.findall(r"(?<![\d.])\d+(?:\.\d+)?(?:人|名|家|架|吨|公里|亿元|%)", text))
+    phrases = {word[i:i+4] for word in re.findall(r"[\u3400-\u9fff]{4,}", text)
+               for i in range(len(word) - 3)}
+    return amounts, phrases
+
+
+_CASUALTY = re.compile(r"(?P<bound>超过|逾|超)?(?P<count>\d{1,9}|[一二两三四五六七八九十百千万]+)人"
+                       r"(?P<outcome>受伤|死亡|遇难|失踪|获救)")
+
+
+def _resolve_bounds(members):
+    """Keep the original copy, but don't offer a lower bound as an exact fact."""
+    if len(members) != 2:
+        return members
+    reports = []
+    for row in members:
+        text = row["headline"] + "。" + row["summary"]
+        if re.search(r"不超过|未超过|不超|不足|少于|不到|至多|不满|至少|约|近\d|\d[,，.]\d", text):
+            return members
+        reports.append({m[0]: m for m in _CASUALTY.finditer(text)})
+    common = reports[0].keys() & reports[1].keys()
+    counts = []
+    for report in reports:
+        unique = report.keys() - common
+        if len(unique) != 1:
+            return members
+        match = report[next(iter(unique))]
+        value = atoms(match["count"] + "人")[0][1]
+        counts.append((match, value))
+    if not any(match["bound"] for match, _ in counts):
+        return members
+    (lower, minimum), (exact, value) = sorted(counts, key=lambda pair: not pair[0]["bound"])
+    if exact["bound"] or lower["outcome"] != exact["outcome"] or int(value) <= int(minimum):
+        return []
+    result = []
+    for row, (match, number) in zip(members, counts):
+        if not match["bound"]:
+            result.append(row)
+            continue
+        rest = (row["headline"] + "。" + row["summary"]).replace(match[0], "")
+        if any(v == number and u == "人" for _, v, u, _, _ in atoms(rest)):
+            return []
+        facts = [f for f in row.get("facts", []) if not (
+            f["kind"] == "number" and f["unit"] == "人" and f["value"] == number and f["status"] == "reported")]
+        result.append({**row, "facts": facts, "_comparison_title": row["headline"].replace(match[0], "")})
+    return result
+
+
 def _consistent(left, right):
     if len(_tokens(left) & _tokens(right)) < 2:
         return False
     if left.get("event_time") and right.get("event_time") and left["event_time"] != right["event_time"]:
         return False
-    if not compatible({**left, "title": left["headline"]}, {**right, "title": right["headline"]}):
+    if not compatible(*({**row, "title": row.get("_comparison_title", row["headline"])} for row in (left, right))):
         return False
     # A previous conflict or contradictory quantities cannot be resolved by
     # simply combining the text. Keep both attributed accounts in that case.
@@ -74,10 +125,14 @@ def _review_snapshot(snapshot, service_factory):
     if (isinstance(previous, list) and previous and isinstance(previous[-1], dict)
             and previous[-1].get("state") == "complete"):
         tokens = {i: _tokens(e) for i, e in candidates.items()}
+        anchors = {i: _anchors(e) for i, e in candidates.items()}
         suspects = set()
         for i, j in combinations(tokens, 2):
             overlap = len(tokens[i] & tokens[j])
-            if overlap >= max(5, .32 * min(len(tokens[i]), len(tokens[j]))):
+            amounts, phrases = anchors[i]
+            other_amounts, other_phrases = anchors[j]
+            if (overlap >= max(5, .32 * min(len(tokens[i]), len(tokens[j])))
+                    or (amounts & other_amounts and phrases & other_phrases)):
                 suspects.update((i, j))
         candidates = {i: candidates[i] for i in sorted(suspects)}
     audit["candidates"] = len(candidates)
@@ -100,11 +155,13 @@ def _review_snapshot(snapshot, service_factory):
     audit["state"] = "complete"
     merged, removed = {}, set()
     for proposal, members in editorial_groups(proposals, candidates, audit):
-        if (proposal["relation"] == "reaction" or len(members) > 5
+        members = _resolve_bounds(members)
+        if (not members or proposal["relation"] == "reaction" or len(members) > 5
                 or not all(_consistent(a, b) for a, b in combinations(members, 2))):
             audit["rejected"] += 1
             continue
         row = _combine(members)
+        row.pop("_comparison_title", None)
         merged[row["event_id"]] = row
         removed.update(row["merged_event_ids"])
         audit["groups"].append({"primary": row["event_id"], "absorbed": row["merged_event_ids"],

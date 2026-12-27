@@ -26,6 +26,12 @@ SSPAI_WSRV = "https://wsrv.nl/?url=" + SSPAI_INNER
 
 
 class RemoteImageCandidateTests(unittest.TestCase):
+    def test_direct_urls_use_third_party_fallback_only_when_enabled(self):
+        with mock.patch.dict(image_cache.os.environ, {}, clear=True):
+            self.assertEqual(image_cache._remote_image_candidates(SSPAI_INNER), [SSPAI_INNER])
+            image_cache.os.environ["RAYNEWS_WSRV_FALLBACK"] = "true"
+            self.assertEqual(len(image_cache._remote_image_candidates(SSPAI_INNER)), 2)
+
     def test_sspai_wsrv_falls_back_to_rssfile_then_original(self):
         candidates = image_cache._remote_image_candidates(SSPAI_WSRV)
 

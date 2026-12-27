@@ -728,10 +728,13 @@ body.tts-active .scroll-top-btn{margin-right:8px;bottom:calc(102px + env(safe-ar
 .tts-speed{font:inherit;font-size:12px;color:var(--text-2);background:var(--bg-surface);border:1px solid var(--border);border-radius:10px;min-height:36px;padding:4px 8px}
 .tts-retry{border:1px solid var(--border-hover);background:var(--accent-dim);color:var(--accent);border-radius:8px;padding:6px 16px;font:inherit;font-size:12px;cursor:pointer;margin-bottom:4px}
 .tts-panel button:focus-visible,.tts-disc:focus-visible,.tts-speaker:focus-visible,.tts-seek:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+@media(max-width:540px){#podcastAsrFields .tts-config-grid{grid-template-columns:1fr}}
 .tts-config-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
 .tts-config-grid label{display:block;font-size:12px;color:var(--text-2);margin:12px 0 4px}
 .tts-config-wide{grid-column:1/-1}
 .tts-config-grid .ai-input{width:100%;box-sizing:border-box}
+#podcastAsrFields .tts-config-actions{flex-wrap:wrap}
+#podcastAsrFields .ai-save-btn{padding-inline:10px}
 .tts-config-actions{display:flex;gap:10px;margin-top:16px}
 .tts-config-actions .ai-save-btn{margin:0;width:auto;padding:9px 16px}
 .tts-config-status{font-size:12px;line-height:1.7;margin-top:12px;color:var(--text-2);overflow-wrap:anywhere}
@@ -1591,13 +1594,13 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
 </select>
 <p class="ai-hint">DeepSeek/Ollama 选 OpenAI；Anthropic 选 Claude</p>
 <label class="ai-label">API 端点</label>
-<input class="ai-input" id="sysAiEndpoint" placeholder="https://api.openai.com/v1"/>
+<input class="ai-input" id="sysAiEndpoint" placeholder="填写 API 端点"/>
 <label class="ai-label">API Key</label>
 <input autocomplete="off" class="ai-input" id="sysAiApiKey" placeholder="sk-..." type="password"/>
 <label class="ai-label">模型</label>
-<input class="ai-input" id="sysAiModel" placeholder="gpt-4o-mini / deepseek-chat"/>
+<input class="ai-input" id="sysAiModel" placeholder="填写模型名称"/>
 <label class="ai-label">服务商名称</label>
-<input class="ai-input" id="sysAiProvider" placeholder="DeepSeek"/>
+<input class="ai-input" id="sysAiProvider" placeholder="填写服务商名称"/>
 <div class="ai-toggle" onclick="document.getElementById('sysAiEnabled').click()">
 <input id="sysAiEnabled" onclick="event.stopPropagation()" type="checkbox"/>
 <span>启用系统 AI</span>
@@ -1640,7 +1643,7 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
 <label class="ai-label" for="adminDigestDelivery">推送方式</label>
 <select class="ai-select" id="adminDigestDelivery"><option value="inapp">网页内通知</option><option value="email">邮件</option><option value="both">网页内通知和邮件均开启</option></select>
 <p class="ai-hint" style="margin-top:8px">仅向已获得每日总结权限、开启功能且订阅对应方式的用户推送。邮件需要用户设置有效收件地址。</p>
-<p class="ai-hint" id="adminDigestEmailHint" hidden style="margin-top:8px">服务器尚未配置邮件服务（RESEND_API_KEY），配置完成后才能发送邮件。</p>
+<p class="ai-hint" id="adminDigestEmailHint" hidden style="margin-top:8px">服务器尚未配置邮件服务（RESEND_API_KEY 和 RAYNEWS_FROM_EMAIL），配置完成后才能发送邮件。</p>
 <button class="ai-save-btn" id="adminDigestSave" type="button" onclick="saveDailySummaryConfig()" style="margin-top:16px">保存每日总结设置</button>
 </fieldset>
 <p class="ai-hint" id="adminDigestStatus" role="status" aria-live="polite" style="margin-top:10px"></p>
@@ -1734,6 +1737,30 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
     </fieldset>
     <p class="tts-config-status" id="podcastDistributionStatus" role="status"></p>
     <p class="tts-config-note" id="podcastDistributionLatest"></p>
+  </form>
+  <form id="podcastAsrForm" class="podcast-config-section">
+    <label class="ai-toggle"><input id="podcastSpeechTuning" type="checkbox" disabled aria-describedby="podcastSpeechHint"><span>语音识别调优</span></label>
+    <p class="ai-hint" id="podcastSpeechHint">开启后，生成节目时会将人声片段发给识别服务，自动检查漏读、重复和异常停顿。耗时会增加，识别不可用时照常生成。</p>
+    <p class="tts-config-status" role="status" id="podcastSpeechStatus"></p>
+    <fieldset id="podcastAsrFields" class="podcast-fields" disabled>
+      <div class="tts-config-grid">
+        <div>
+          <label for="podcastAsrEndpoint">ASR 服务地址</label>
+          <input class="ai-input" id="podcastAsrEndpoint" type="url" required maxlength="2048" placeholder="https://asr.example.com/v1">
+        </div>
+        <div>
+          <label for="podcastAsrKey">ASR API 密钥</label>
+          <input class="ai-input" id="podcastAsrKey" type="password" maxlength="4096" autocomplete="new-password">
+        </div>
+      </div>
+      <p class="ai-hint" id="podcastAsrHint"></p>
+      <div class="tts-config-actions">
+        <button class="ai-save-btn" type="submit">保存识别设置</button>
+        <button class="ai-save-btn" type="button" id="podcastAsrTest">测试 ASR</button>
+        <button class="ai-save-btn" type="button" id="podcastAsrReset">清除配置</button>
+      </div>
+    </fieldset>
+    <p class="tts-config-status" role="status" id="podcastAsrStatus"></p>
   </form>
 </div></div>
   <div id="adminTabSources" style="display:none">
@@ -3609,6 +3636,7 @@ function switchAdminAiTab(tab) {
     loadPodcastSchedule();
     window.RayNewsTTS?.loadPodcastConfig();
     loadPodcastDistribution();
+    loadPodcastAsr();
   } else window.RayNewsTTS?.stopPodcastTest();
   if (tab === 'tts') window.RayNewsTTS?.loadConfig();
 }
@@ -4884,10 +4912,122 @@ todayButton.addEventListener('click', () => {
   void requestPodcastToday(true);
 });
 
+const podcastSpeechTuning = document.getElementById('podcastSpeechTuning');
+const podcastSpeechStatus = document.getElementById('podcastSpeechStatus');
+const asrFields = document.getElementById('podcastAsrFields');
+const asrEndpoint = document.getElementById('podcastAsrEndpoint');
+const asrKey = document.getElementById('podcastAsrKey');
+const asrStatus = document.getElementById('podcastAsrStatus');
+const asrReset = document.getElementById('podcastAsrReset');
+let asrSaving = false;
+async function loadPodcastAsr(update) {
+  if (asrSaving) return;
+  const token = authToken;
+  asrSaving = !!update;
+  asrFields.disabled = true;
+  asrStatus.textContent = update ? '正在保存…' : '';
+  if (!update) {
+    asrKey.value = asrEndpoint.defaultValue = asrEndpoint.value = '';
+    refreshTuningSwitch();
+  }
+  try {
+    const data = await apiFetch('/admin/podcast/asr-config', update ? {
+      method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(update)
+    } : {});
+    if (token !== authToken) return;
+    if (typeof data?.endpoint !== 'string') throw new Error(data?.error || '无法读取识别设置');
+    asrEndpoint.defaultValue = asrEndpoint.value = data.endpoint;
+    asrKey.value = '';
+    asrKey.placeholder = data.has_api_key ? '已保存，留空保留' : '填写 API 密钥';
+    asrReset.hidden = !data.has_api_key;
+    document.getElementById('podcastAsrTest').disabled = !data.has_api_key;
+    if (update?.clear) {
+      podcastSpeechTuning.checked = false;
+      podcastSpeechStatus.textContent = '';
+    }
+    refreshTuningSwitch();
+    document.getElementById('podcastAsrHint').textContent = data.has_api_key
+      ? '当前使用独立识别服务。更换地址时请重新填写密钥。'
+      : '请先保存 ASR 服务地址和 API 密钥，再测试或开启调优。';
+    if (update && podcastSpeechStatus.textContent === '请先保存识别设置') podcastSpeechStatus.textContent = '';
+    asrStatus.textContent = update?.clear ? '已清除配置并关闭调优' : update ? '识别设置已保存' : '';
+    asrFields.disabled = false;
+  } catch (error) {
+    if (token !== authToken) return;
+    asrStatus.textContent = error.message;
+    asrFields.disabled = !update;
+  } finally {
+    asrSaving = false;
+  }
+}
+document.getElementById('podcastAsrForm').addEventListener('submit', event => {
+  event.preventDefault();
+  void loadPodcastAsr({endpoint:asrEndpoint.value.trim(), api_key:asrKey.value.trim()});
+});
+function asrChanged() {
+  return asrEndpoint.value !== asrEndpoint.defaultValue || !!asrKey.value;
+}
+asrFields.addEventListener('input', () => { asrStatus.textContent = ''; });
+document.getElementById('podcastAsrTest').addEventListener('click', async () => {
+  if (asrChanged()) {
+    asrStatus.textContent = '请先保存识别设置，再测试 ASR。';
+    return;
+  }
+  const token = authToken;
+  asrSaving = asrFields.disabled = true;
+  asrStatus.textContent = '正在合成测试短句并检查识别结果和时间戳…';
+  try {
+    const data = await apiFetch('/admin/podcast/asr-config/test', {method:'POST'});
+    if (token !== authToken) return;
+    if (!data?.ok) throw new Error(data?.error || 'ASR 测试失败');
+    asrStatus.textContent = 'ASR 测试通过，短句识别正常，已返回 ' + data.timestamps + ' 个时间戳。';
+  } catch (error) {
+    if (token === authToken) asrStatus.textContent = error.message;
+  } finally {
+    asrSaving = false;
+    if (token === authToken) asrFields.disabled = false;
+  }
+});
+asrReset.addEventListener('click', () => {
+  if (confirm('清除 ASR 地址和密钥，并关闭语音识别调优？')) void loadPodcastAsr({clear:true});
+});
+let tuningSaving = false, scheduleLoaded = false;
+function refreshTuningSwitch() {
+  podcastSpeechTuning.disabled = !scheduleLoaded || tuningSaving || !asrEndpoint.defaultValue;
+  asrReset.disabled = tuningSaving;
+}
+podcastSpeechTuning.addEventListener('change', async () => {
+  const enabled = podcastSpeechTuning.checked, token = authToken;
+  if (enabled && (asrFields.disabled || asrChanged())) {
+    podcastSpeechTuning.checked = false;
+    podcastSpeechStatus.textContent = asrFields.disabled ? '请等识别设置加载完成' : '请先保存识别设置';
+    return;
+  }
+  tuningSaving = podcastSpeechTuning.disabled = true;
+  podcastSpeechStatus.textContent = '正在保存…';
+  try {
+    const data = await apiFetch('/admin/podcast/settings', {
+      method:'PATCH', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({speech_tuning:enabled})
+    });
+    if (token !== authToken) return;
+    if (data?.settings?.speech_tuning !== enabled) throw new Error(data?.error || '保存失败');
+    podcastSpeechStatus.textContent = enabled ? '已开启，下次生成时生效。' : '已关闭。';
+  } catch (error) {
+    if (token !== authToken) return;
+    podcastSpeechTuning.checked = !enabled;
+    podcastSpeechStatus.textContent = error.message;
+  } finally {
+    tuningSaving = false;
+    if (token === authToken) refreshTuningSwitch();
+  }
+});
+
 async function loadPodcastSchedule(updates) {
   const request = ++podcastScheduleRequest, token = authToken;
   const current = () => request === podcastScheduleRequest && token === authToken && podcastTabVisible();
   podcastScheduleFields.disabled = true;
+  if (!updates) { scheduleLoaded = false; refreshTuningSwitch(); }
   todayButton.disabled = true;
   clearTimeout(todayTimer);
   podcastScheduleStatus.textContent = updates ? '正在保存…' : '正在读取定时设置…';
@@ -4900,6 +5040,12 @@ async function loadPodcastSchedule(updates) {
     ++todaySequence;
     displayPodcastToday(data.latest_digest_day, data.today);
     podcastEnabled.checked = data.settings.enabled;
+    if (!updates && !tuningSaving) {
+      podcastSpeechTuning.checked = data.settings.speech_tuning === true;
+      scheduleLoaded = true;
+      refreshTuningSwitch();
+      podcastSpeechStatus.textContent = '';
+    }
     podcastGenerateAt.value = data.generate_at;
     document.getElementById('podcastTimezone').textContent = data.timezone;
     podcastScheduleStatus.textContent = updates ? '定时设置已保存。' : '';

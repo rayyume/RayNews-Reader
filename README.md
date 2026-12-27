@@ -89,7 +89,7 @@ docker compose up -d
 | `DATA_DIR` | `/app/data` | 数据目录 |
 | `RESEND_API_KEY` | 空 | 邮件服务，配置后才启用邀请码、注册和每日总结邮件 |
 | `RAYNEWS_ADMIN_EMAIL` | 首个管理员邮箱 | 接收邀请码申请、注册通知和清理结果 |
-| `RAYNEWS_FROM_EMAIL` | `onboarding@resend.dev` | 发件人地址，正式使用建议换成已验证域名 |
+| `RAYNEWS_FROM_EMAIL` | 空 | 发送邮件时必填，请使用已验证域名 |
 | `IMAGE_CACHE_MAX_MB` | `5120` | 图片缓存容量上限，收藏文章的图片不计入 |
 | `TTS_WORKERS` | `2` | 同时生成的语音数量（1–8） |
 | `TTS_CACHE_MAX_MB` | `256` | 语音临时文件容量上限（64–2048） |

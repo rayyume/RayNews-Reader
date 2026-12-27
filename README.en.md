@@ -87,7 +87,7 @@ The two values above are required; everything else is optional.
 | `DATA_DIR` | `/app/data` | Data directory |
 | `RESEND_API_KEY` | empty | Enables email: invite codes, signup notices and daily digest mail |
 | `RAYNEWS_ADMIN_EMAIL` | first admin's email | Receives invite requests, signup notices and cleanup results |
-| `RAYNEWS_FROM_EMAIL` | `onboarding@resend.dev` | Sender address; use a verified domain in production |
+| `RAYNEWS_FROM_EMAIL` | Empty | Required for email delivery. Use a verified domain |
 | `IMAGE_CACHE_MAX_MB` | `5120` | Image cache size limit; favorited articles' images are excluded |
 | `TTS_WORKERS` | `2` | Number of simultaneous speech jobs (1–8) |
 | `TTS_CACHE_MAX_MB` | `256` | Temporary audio size limit (64–2048) |

@@ -1260,3 +1260,53 @@ def test_unsupported_english_brand_voice_uses_saved_profile(tmp_path, monkeypatc
     audio = PodcastAudio(tmp_path, DEFAULT_SETTINGS, {"model": "kokoro", "lang_code": "z", "voice": "zf_001"})
     audio.segments(tmp_path / "segments", [{"key": "brand", "spoken": BRAND_SPOKEN}], lambda *_: None)
     assert calls == [("a", "af_maple"), ("a", "zf_001")]
+
+
+def test_asr_admin_credentials_do_not_enter_episode_settings(tmp_path, monkeypatch):
+    monkeypatch.setattr(auth, "SECRET_KEY", "local-test-secret-podcast-1234567890")
+    monkeypatch.setattr(models, "get_user", lambda uid: {"role": "admin" if uid == 1 else "user", "token_version": 0})
+    monkeypatch.setattr(models, "record_access", lambda _: None)
+    monkeypatch.setattr("podcast_jobs.assert_ai_endpoint_url", lambda url: url)
+    queue = PodcastJobs(tmp_path, lambda: "UTC", lambda day: None, lambda _: None, lambda: {})
+    app = Flask(__name__)
+    register_podcast_routes(app, lambda: queue)
+    client = app.test_client()
+    admin = {"Authorization": "Bearer " + auth.create_token(1, "admin")}
+    reader = {"Authorization": "Bearer " + auth.create_token(2, "user")}
+    path = "/admin/podcast/asr-config"
+    assert client.get(path, headers=reader).status_code == 403
+    assert client.put(path, headers=reader, json={"clear": True}).status_code == 403
+    assert client.put(path, headers=admin, json=[]).status_code == 400
+    endpoint = "https://asr.example.test/v1"
+    public = {"endpoint": endpoint, "has_api_key": True}
+    assert client.put(path, headers=admin, json={"endpoint": endpoint + "/audio/transcriptions",
+                                                "api_key": "Bearer example-secret"}).json == public
+    assert client.get(path, headers=admin).json == public
+    assert client.put(path, headers=admin, json={"endpoint": endpoint, "api_key": ""}).json == public
+    for data in ({"endpoint": endpoint + "/other"}, {"endpoint": endpoint + "?token=x", "api_key": "a"},
+                 {"endpoint": endpoint, "api_key": "key\nheader"}):
+        assert client.put(path, headers=admin, json=data).status_code == 400
+    assert queue._asr_config()["authorization"] == "Bearer example-secret"
+    assert "example-secret" not in json.dumps(queue.settings())
+    probe = path + "/test"
+    assert client.post(probe, headers=reader).status_code == 403
+    monkeypatch.setattr("podcast_routes.get_podcast_config", lambda: {})
+    assert client.post(probe, headers=admin).status_code == 409
+    voice = dict(enabled=True, endpoint="https://tts.example.test", model="kokoro", voice="zf_001",
+                 authorization="Bearer tts")
+    monkeypatch.setattr("podcast_routes.get_podcast_config", lambda: voice)
+    from test_podcast_followup import gap_file
+    monkeypatch.setattr(PodcastAudio, "_speech", lambda self, root, text, attempts: gap_file(root / "test.wav"))
+
+    def recognize(config, path, seconds, timeout):
+        assert config == queue._asr_config()
+        return [{"word": c, "start": i / 20, "end": (i+1) / 20} for i, c in enumerate("大家好欢迎收听今天的新闻")]
+
+    monkeypatch.setattr("podcast_tuning._recognize", recognize)
+    assert client.post(probe, headers=admin).json == {"ok": True, "timestamps": 12}
+    assert not queue.settings()["speech_tuning"]
+    queue.settings({"speech_tuning": True}, partial=True)
+    assert client.put(path, headers=admin, json={"clear": True}).status_code == 200
+    assert not queue.settings()["speech_tuning"]
+    assert client.post(probe, headers=admin).status_code == 409
+    assert queue._asr_config() is None

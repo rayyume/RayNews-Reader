@@ -142,7 +142,7 @@ class EmailPushRequiresAnAddressTests(unittest.TestCase):
             self.user_id,
             notification_config=json.dumps({"resend": {"to_email": "not-an-email"}}),
         )
-        with patch.dict(os.environ, {"RESEND_API_KEY": "test-key"}):
+        with patch.dict(os.environ, {"RESEND_API_KEY": "test-key", "RAYNEWS_FROM_EMAIL": "sender@example.com"}):
             with web_server.app.test_request_context("/settings/test-notification", method="POST"):
                 from flask import g
 
@@ -169,7 +169,7 @@ class EmailPushRequiresAnAddressTests(unittest.TestCase):
             notification_config=json.dumps({"resend": {"to_email": "valid@example.com"}}),
         )
 
-        with patch.dict(os.environ, {"RESEND_API_KEY": "test-key"}):
+        with patch.dict(os.environ, {"RESEND_API_KEY": "test-key", "RAYNEWS_FROM_EMAIL": "sender@example.com"}):
             with patch("notifier.send_daily_summary_email") as send:
                 outcome = web_server._deliver_daily_summary_email(
                     "2026-07-10", {"summary": "summary", "stats": {}}, force=True

@@ -17,6 +17,8 @@ import time
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from ai_service import validate_ai_endpoint_base_url
+from network_safety import assert_ai_endpoint_url
 from auth_validation import is_valid_email
 from daily_summary_config import scheduled_ai_retry_delay
 from podcast_audio import (
@@ -43,7 +45,7 @@ DEFAULT_SETTINGS = {
     "section_order": ["News", "Tech", "Biz", "Info"], "category_map": {},
     "section_weights": {"News": 4, "Tech": 3, "Biz": 3, "Info": 1},
     "lexicon": {}, "assets": {}, "number_mode": "expand",
-    "background_music": True, "background_volume": 12,
+    "background_music": True, "background_volume": 12, "speech_tuning": False,
 }
 MAX_ATTEMPTS = 3
 MAX_REVISIONS_PER_RUN = 5
@@ -96,7 +98,7 @@ def validate_settings(data):
     if not isinstance(data, dict) or set(data) - set(DEFAULT_SETTINGS):
         raise PodcastError("节目设置包含无效字段")
     settings = {**DEFAULT_SETTINGS, **data}
-    for key in ("enabled", "auto_publish", "background_music"):
+    for key in ("enabled", "auto_publish", "background_music", "speech_tuning"):
         if type(settings[key]) is not bool:
             raise PodcastError("启用选项需要布尔值")
     if settings["use_admin_email"] is not None and type(settings["use_admin_email"]) is not bool:
@@ -169,6 +171,10 @@ class PodcastJobs:
                     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                     value TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS asr_settings (
+                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                    endpoint TEXT NOT NULL, api_key TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS r2_settings (
                     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                     value TEXT NOT NULL
@@ -232,12 +238,14 @@ class PodcastJobs:
 
     def settings(self, data=None, *, partial=False):
         with self.database() as db:
-            if data is not None and partial:
+            if data is not None:
                 db.execute("BEGIN IMMEDIATE")
             previous = self._saved_settings(db)
             if data is None:
                 return validate_settings(previous)
             config = validate_settings({**previous, **data} if partial else data)
+            if config["speech_tuning"] and not db.execute("SELECT 1 FROM asr_settings").fetchone():
+                raise PodcastError("请先保存 ASR 服务地址和 API 密钥")
             db.execute("INSERT INTO settings VALUES (1, ?) ON CONFLICT(singleton) "
                        "DO UPDATE SET value=excluded.value", (_dump(config),))
             return config
@@ -245,7 +253,56 @@ class PodcastJobs:
     @staticmethod
     def _saved_settings(db):
         row = db.execute("SELECT value FROM settings WHERE singleton=1").fetchone()
-        return json.loads(row[0]) if row else {}
+        settings = json.loads(row[0]) if row else {}
+        if settings.get("speech_tuning") and not db.execute("SELECT 1 FROM asr_settings").fetchone():
+            settings["speech_tuning"] = False
+        return settings
+
+    def _asr_config(self):
+        # Credentials stay out of episode drafts and TTS cache keys.
+        with self.database() as db:
+            row = db.execute("SELECT endpoint, api_key FROM asr_settings WHERE singleton=1").fetchone()
+        if row:
+            return {"endpoint": row["endpoint"], "auth_type": "authorization",
+                    "authorization": "Bearer " + row["api_key"]}
+
+    def asr_settings(self, data=None):
+        if data is None:
+            config = self._asr_config()
+            return {"endpoint": config["endpoint"] if config else "", "has_api_key": bool(config)}
+        if data == {"clear": True} and data["clear"] is True:
+            with self.database() as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("DELETE FROM asr_settings")
+                settings = self._saved_settings(db)
+                if settings:
+                    settings["speech_tuning"] = False
+                    db.execute("UPDATE settings SET value=? WHERE singleton=1", (_dump(settings),))
+            return {"endpoint": "", "has_api_key": False}
+        if (not isinstance(data, dict) or set(data) - {"endpoint", "api_key"}
+                or not all(isinstance(value, str) for value in data.values())):
+            raise PodcastError("语音识别设置格式无效")
+        endpoint = data.get("endpoint", "").strip().rstrip("/").removesuffix("/audio/transcriptions")
+        key = data.get("api_key", "").strip()
+        if key.lower().startswith("bearer "):
+            key = key[7:].strip()
+        if len(key) > 4096 or key.lower() == "bearer" or re.search(r"[^!-~]", key):
+            raise PodcastError("ASR API 密钥格式无效")
+        if not endpoint or len(endpoint) > 2048:
+            raise PodcastError("请填写 ASR 服务地址")
+        try:
+            endpoint = assert_ai_endpoint_url(validate_ai_endpoint_base_url(endpoint)).rstrip("/")
+        except ValueError:
+            raise PodcastError("ASR 服务地址无效或无法访问") from None
+        with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not key:
+                row = db.execute("SELECT api_key FROM asr_settings WHERE endpoint=?", (endpoint,)).fetchone()
+                if not row:
+                    raise PodcastError("首次设置或更换 ASR 地址时，请填写 API 密钥")
+                key = row["api_key"]
+            db.execute("INSERT OR REPLACE INTO asr_settings VALUES (1, ?, ?)", (endpoint, key))
+        return {"endpoint": endpoint, "has_api_key": True}
 
     def distribution(self, data=None):
         channel_fields = ("cover_url", "owner_email", "use_admin_email")
@@ -600,6 +657,11 @@ class PodcastJobs:
         tts_config = self.tts_config()
         audio = self.audio_class(self.root, settings, tts_config)
         if isinstance(audio, PodcastAudio):
+            if settings.get("speech_tuning"):
+                asr = self._asr_config()
+                if asr:
+                    audio.enable_review(asr)
+
             def checkpoint():
                 self._require_ai()
                 with self.database() as db:
@@ -628,8 +690,12 @@ class PodcastJobs:
             if not draft.get("script"):
                 self._require_ai()
                 try:
+                    hints = {} if settings.get("speech_tuning") else None
                     raw, validated, summaries = request_script(
-                        self.ai_service(settings["model"]), ordered, count, estimated, rate, digest_sections)
+                        self.ai_service(settings["model"]), ordered, count, estimated, rate, digest_sections,
+                        phrasing=hints)
+                    if hints is not None:
+                        draft["phrasing"] = hints
                 except Exception as exc:
                     raise ScriptGenerationError(f"播客 AI 写稿失败（{type(exc).__name__}）") from exc
                 self._require_ai()
@@ -703,6 +769,9 @@ class PodcastJobs:
                          segments=list(segment_records.values()))
             self._save(episode, "running")
             self._require_ai()
+            if settings.get("speech_tuning"):
+                for segment in segments:
+                    segment["phrasing"] = draft.get("phrasing", {}).get(segment["key"], [])
             try:
                 paths = audio.segments(directory, segments, progress)
             except SegmentError as exc:

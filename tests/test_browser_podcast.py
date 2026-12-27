@@ -16,6 +16,8 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
     if width == 390:
         page.set_viewport_size({"width": width, "height": 844})
     schedule = {"enabled": False, "generate_at": "08:15"}
+    asr = {"endpoint": "", "has_api_key": False}
+    reject_tuning = False
     voice = {**DEFAULT_CONFIG, "has_authorization": False, "has_password": False, "available": False}
     voice_writes, test_requests, episodes = [], [], []
     release = {"endpoint": "", "bucket": "", "public_origin": "", "cover_url": "", "owner_email": "",
@@ -32,9 +34,25 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
     def route(handler):
         request = handler.request
         assert request.headers["authorization"] == "Bearer mock"
-        if request.url.endswith("/settings"):
+        if request.url.endswith("/asr-config/test"):
+            assert request.method == "POST" and not request.post_data
+            handler.fulfill(json={"ok": True, "timestamps": 12})
+        elif request.url.endswith("/asr-config"):
+            if request.method == "PUT":
+                body = request.post_data_json
+                if body == {"clear": True}:
+                    asr.update(endpoint="", has_api_key=False)
+                    schedule["speech_tuning"] = False
+                else:
+                    assert body == {"endpoint": "https://asr.example.test/v1", "api_key": "test-key"}
+                    asr.update(endpoint=body["endpoint"], has_api_key=True)
+            handler.fulfill(json=asr)
+        elif request.url.endswith("/settings"):
             if request.method == "PATCH":
-                assert set(request.post_data_json) == {"enabled", "generate_at"}
+                assert set(request.post_data_json) in ({"enabled", "generate_at"}, {"speech_tuning"})
+                if reject_tuning and "speech_tuning" in request.post_data_json:
+                    handler.fulfill(json={"error": "保存失败"})
+                    return
                 schedule.update(request.post_data_json)
             handler.fulfill(json={"settings": schedule, "timezone": "Asia/Shanghai",
                                   "latest_digest_day": "2026-12-22",
@@ -106,6 +124,43 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
         page.get_by_role("button", name="保存定时设置").click()
         expect(page.locator("#podcastScheduleStatus")).to_have_text("定时设置已保存。")
         assert schedule == {"enabled": True, "generate_at": "09:05"}
+
+        tuning = page.get_by_role("checkbox", name="语音识别调优")
+        expect(tuning).not_to_be_checked()
+        expect(page.locator("#adminTabPodcast .podcast-config-section").last).to_have_id("podcastAsrForm")
+        endpoint = page.locator("#podcastAsrEndpoint")
+        key = page.locator("#podcastAsrKey")
+        endpoint.fill("https://asr.example.test/v1")
+        key.fill("test-key")
+        test_asr = page.get_by_role("button", name="测试 ASR")
+        expect(test_asr).to_be_disabled()
+        expect(tuning).to_be_disabled()
+        page.get_by_role("button", name="保存识别设置").click()
+        expect(key).to_have_value("")
+        expect(key).to_have_attribute("placeholder", "已保存，留空保留")
+        test_asr.click()
+        expect(page.locator("#podcastAsrStatus")).to_contain_text("12 个时间戳")
+        expect(tuning).not_to_be_checked()
+        tuning.check()
+        expect(page.locator("#podcastSpeechStatus")).to_contain_text("已开启")
+        assert schedule["speech_tuning"] is True
+        tuning.uncheck()
+        expect(page.locator("#podcastSpeechStatus")).to_contain_text("已关闭")
+        assert schedule == {"enabled": True, "generate_at": "09:05", "speech_tuning": False}
+        reject_tuning = True
+        tuning.check()
+        expect(page.locator("#podcastSpeechStatus")).to_contain_text("保存失败")
+        expect(tuning).not_to_be_checked()
+        expect(tuning).to_be_enabled()
+        reject_tuning = False
+        tuning.check()
+        expect(page.locator("#podcastSpeechStatus")).to_contain_text("已开启")
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.locator("#podcastAsrReset").click()
+        expect(endpoint).to_have_value("")
+        expect(tuning).not_to_be_checked()
+        expect(tuning).to_be_disabled()
+        expect(test_asr).to_be_disabled()
 
         expect(page.locator("#podcastTtsModel")).to_have_value("kokoro")
         page.locator("#podcastTtsEndpoint").fill("https://podcast-tts.example.test/v1")

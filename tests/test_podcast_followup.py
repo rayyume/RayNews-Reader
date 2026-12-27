@@ -120,7 +120,7 @@ def gap_file(path):
 
 
 @pytest.mark.parametrize("speed", [1., 1.23, 1.3])
-def test_only_isolated_groups_trim_internal_pause(tmp_path, speed):
+def test_isolated_groups_trim_internal_pause_but_sentence_breaks_remain(tmp_path, speed):
     audio = PodcastAudio(tmp_path, {}, {"speed": speed, "lang_code": "z", "model": "kokoro"})
     raw = gap_file(tmp_path / "input.wav")
     original = raw.read_bytes()
@@ -132,20 +132,54 @@ def test_only_isolated_groups_trim_internal_pause(tmp_path, speed):
     assert stats["shortened"] == 1
 
 
-def test_optional_resynthesis_fails_open_and_is_not_repeated(tmp_path, monkeypatch):
+@pytest.mark.parametrize("text", ["报告评估了多家企业在中国的业务。", "居民要求叫停原高尔夫球场建设。",
+                                  "经营范围涵盖人工智能基础资源。", "二零二六年前三季度。"])
+def test_sentence_interior_silence_without_resynthesis(tmp_path, monkeypatch, text):
     audio = PodcastAudio(tmp_path, {}, {"speed": 1.23, "lang_code": "z", "model": "kokoro"})
     raw = gap_file(tmp_path / "input.wav")
-    calls = []
+    monkeypatch.setattr(audio, "_speech", lambda *a, **k: pytest.fail("unexpected new synthesis"))
+    stats = dict(candidates=0, shortened=0)
+    result = audio._review_timing(tmp_path, tmp_path, text, raw, stats)
+    assert .04 <= _duration(result) - 2/3 <= .07
+    assert stats["shortened"] == 1
 
-    def fail(directory, text, attempts):
-        calls.append((text, attempts))
-        raise AudioError("voice error")
 
-    monkeypatch.setattr(audio, "_speech", fail)
-    stats = dict(candidates=0, fallbacks=0)
-    for _ in range(2):
-        assert audio._review_timing(tmp_path, tmp_path, "中国机器人实验室加速癌症药物筛选。", raw, stats) == raw
-    assert calls == [("中国机器人实验室，加速癌症药物筛选。", 1)]
+def test_intro_preserves_comma_and_shortens_only_extra_pause(tmp_path):
+    audio = PodcastAudio(tmp_path, {}, {"speed": 1.23, "lang_code": "z", "model": "kokoro"})
+    raw = tmp_path / "intro.wav"
+    tone = b"\xe8\x03" * RATE
+    with wave.open(str(raw), "wb") as out:
+        out.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
+        out.writeframes(tone + bytes(RATE // 2) + tone + bytes(RATE) + tone)
+    text = "接下来一起回顾过去二十四小时全球新闻资讯，听听过去一天发生了什么。"
+    stats = dict(candidates=0, shortened=0)
+    result = audio._review_timing(tmp_path, tmp_path, text, raw, stats)
+    assert stats["shortened"] == 1
+    assert 3.54 <= _duration(result) <= 3.57
+    assert len(_quiet_intervals(result, 1.23)) == 1
+    assert _duration(raw) == 3.75
+
+
+def test_broadcast_units_and_financial_pronunciation():
+    text = "连续4年年每年受训14天天，5项项补偿措施。连续第三年年保持，2026年年前三季度。"
+    assert prepare_spoken(text) == "连续四年每年受训十四天，五项补偿措施。连续第三年保持，二零二六年前三季度。"
+    assert prepare_spoken("连续4年年，每年14天天。") == "连续四年，每年十四天。"
+    assert prepare_spoken("28.6万名，3.6万亿参数。") == "二十八万六千名，三万六千亿参数。"
+    assert prepare_spoken("2021–2024款汽车，取消发卡与受理。") == "二零二一到二零二四款汽车，取消发行卡片与受理。"
+    keep = "三项项目，五天天气，年年增长，人人受益，二零二六年年初，头上的发卡。"
+    assert prepare_spoken(keep) == keep
+
+
+def test_ai_reviews_low_overlap_when_specific_place_and_count_match():
+    data = snapshot()
+    data["editorial_review"] = [{"state": "complete"}]
+    a, b = data["events"]
+    a.update(headline="军方发布边境遇袭通报", summary="乍得湖地区发生交火，56名士兵阵亡，逾百人受伤。")
+    b.update(headline="武装人员发动跨境突袭", summary="靠近尼日尔的乍得湖地区有56名军人死亡，另有145人送医。")
+    assert review(data, [])[0] is data
+    result, audit = review(data, [{"ids": [1, 2], "relation": "complementary"}])
+    assert audit["candidates"] == 2 and audit["merges"] == 1
+    assert result["events"][0]["supplements"][0]["summary"] == b["summary"]
 
 
 def test_unit_rejected_by_provider_reverts_to_original_group(tmp_path, monkeypatch):
@@ -191,3 +225,41 @@ def test_repeated_candidate_on_reviewed_digest_retains_evidence():
     result, audit = review(data, [{"ids": [1, 2], "relation": "complementary"}])
     assert audit["candidates"] == 2 and audit["merges"] == 1
     assert len(result["events"][0]["sources"]) == 2
+
+
+@pytest.mark.parametrize("detail,merged", [
+    ("145人受伤", True), ("100人受伤", False), ("80人受伤", False),
+    ("145人失踪", False), ("不足145人受伤", False),
+])
+def test_review_does_not_confuse_lower_bound_with_exact_count(detail, merged):
+    from digest_facts import article_facts
+
+    data = snapshot()
+    for row, count in zip(data["events"], ["逾百人受伤", detail]):
+        row["headline"] = "乍得湖袭击造成56人死亡，" + count
+        row["facts"] = article_facts({"id": row["position"], "title": row["headline"]})
+    original = deepcopy(data)
+    result, audit = review(data, [{"ids": [1, 2], "relation": "complementary"}])
+    assert data == original
+    assert audit["merges"] == int(merged)
+    if merged:
+        event, = result["events"]
+        assert {f["value"] for f in event["facts"]} == {"56", "145"}
+        assert event["headline"] == data["events"][0]["headline"]
+
+
+def test_kokoro_soft_boundary_only_at_end_of_term(tmp_path, monkeypatch):
+    cfg = {"speed": 1.23, "lang_code": "z", "model": "kokoro"}
+    audio = PodcastAudio(tmp_path, {}, cfg)
+    calls = []
+
+    def capture(config, text, target):
+        calls.append(text)
+        raise AudioError("stop after capturing input")
+
+    monkeypatch.setattr("podcast_audio.synthesize", capture)
+    for lang in ("z", "a"):
+        with pytest.raises(AudioError):
+            audio._speech(tmp_path, "二零二六年前三季度，人工智能医疗与人工智能。", lang, attempts=1)
+    assert calls[0] == "二零二六年 前三季度，人工智能 医疗与人工智能。"
+    assert all(text == "二零二六年前三季度，人工智能医疗与人工智能。" for text in calls[1:])

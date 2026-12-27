@@ -167,7 +167,9 @@ def send_email(api_key: str, to_email: str, subject: str,
     replays the original send instead of delivering a second copy. Resend keys
     are honoured for 24h — long enough to cover the daily-summary send window.
     """
-    from_email = (from_email or os.environ.get("RAYNEWS_FROM_EMAIL") or "onboarding@resend.dev").strip()
+    from_email = (from_email or os.environ.get("RAYNEWS_FROM_EMAIL") or "").strip()
+    if not from_email or not api_key:
+        raise EmailDeliveryRejected("请配置 RESEND_API_KEY 和 RAYNEWS_FROM_EMAIL")
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",

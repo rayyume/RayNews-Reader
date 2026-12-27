@@ -20,7 +20,8 @@ The complete list of environment variables. In most deployments only the require
 |----------|---------|-------------|
 | `RESEND_API_KEY` | empty | Resend API key for invite codes, signup notices, test mail, daily digest and cleanup results |
 | `RAYNEWS_ADMIN_EMAIL` | first admin's email | Receives invite requests, signup notices and cleanup results |
-| `RAYNEWS_FROM_EMAIL` | `onboarding@resend.dev` | Sender address; use a verified Resend domain in production |
+| `RAYNEWS_WSRV_FALLBACK` | Empty | Set to `true` to send image URLs to wsrv.nl if direct retrieval fails |
+| `RAYNEWS_FROM_EMAIL` | Empty | Required for email delivery. Use a verified Resend domain |
 
 ## AI and background jobs
 

@@ -179,6 +179,12 @@ def collect_facts(articles: list[dict]) -> tuple[list[dict], list[dict]]:
 
 def normalize_repeated_units(text: str) -> str:
     """Repair duplicated units without changing words such as 年年 or 人人."""
+    # Only collapse a unit where the following words disambiguate it from
+    # a new noun (年度、天气、项目) or a genuine reduplication (年年增长).
+    digit = r"[0-9零〇一二两三四五六七八九十百千万亿]"
+    text = re.sub(rf"({digit}年)\s*年(?=每年|保持|前[一二三四1234]季度|$|[，。！？；、,.!?])", r"\1", text)
+    text = re.sub(rf"({digit}天)\s*天(?=$|[，。！？；、,.!?])", r"\1", text)
+    text = re.sub(rf"({digit}项)\s*项(?=补偿|措施|政策|计划|规定|改革|任务|建议)", r"\1", text)
     text = re.sub(r"((?:19\d{2}|20\d{2}|[一二][零〇一二三四五六七八九]{3})年)\s*年(?!度|底|初|末|中|内|前|后|会|报|份|龄|薪)", r"\1", text)
     return re.sub(r"([0-9零〇一二两三四五六七八九十百千万亿]人)\s*人(?=失踪|死亡|遇难|受伤|获救|被困|被捕)", r"\1", text)
 
