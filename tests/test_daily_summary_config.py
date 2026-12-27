@@ -19,7 +19,9 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(web_server, 'NEWS_DB', str(tmp_path/'news.db'))
     monkeypatch.setenv('TZ', 'Asia/Shanghai')
     monkeypatch.delenv('RESEND_API_KEY', raising=False)
-    sqlite3.connect(web_server.NEWS_DB).close()
+    with sqlite3.connect(web_server.NEWS_DB) as conn:
+        web_server.init_source_categories(conn)
+        conn.execute("UPDATE source_category_definitions SET digest_weight=25 WHERE is_system=0")
     admin = models.create_user('admin@digest.test', 'pw', 'Admin', 'admin')['id']
     user = models.create_user('reader@digest.test', 'pw', 'Reader')['id']
     ai_access.set_permissions(user, {'daily_digest':True})
@@ -40,7 +42,9 @@ def test_settings_are_admin_only_persistent_and_follow_deployment_timezone(app, 
     assert client.put(path, headers=reader, json={'enabled':False}).status_code == 403
     response = client.get(path, headers=admin)
     assert response.headers['Cache-Control'] == 'private, no-store'
-    assert response.json == {'enabled':True, 'generate_at':'21:00', 'delivery_method':'both',
+    settings = response.json
+    assert settings.pop('weights_ready') is True
+    assert settings == {'enabled':True, 'generate_at':'21:00', 'delivery_method':'both',
                              'timezone':'Asia/Shanghai', 'email_configured':False}
     payload = {'enabled':False, 'generate_at':'08:45', 'delivery_method':'inapp'}
     assert client.put(path, headers=admin, json=payload).status_code == 200
@@ -509,3 +513,79 @@ def test_admin_regeneration_updates_today_notification_and_email(app, monkeypatc
     assert web_server._get_daily_summary_failure(day) is None
     web_server._broadcast_daily_summary(bypass_window=True, date_str=day)
     assert len(sent) == len({key for _, key in sent}) == 2 + int(scheduled_first)
+
+
+def test_fresh_install_blocks_daily_summary_until_template_saved(app, tmp_path, monkeypatch):
+    client, admin, reader = app
+    monkeypatch.setattr(web_server, 'NEWS_DB', str(tmp_path/'fresh.db'))
+    sqlite3.connect(web_server.NEWS_DB).close()
+    path = '/admin/daily-summary-config'
+    source_path = '/sources/categories'
+    config = client.get(path, headers=admin).json
+    assert not config['weights_ready'] and not config['enabled']
+    assert not web_server.get_daily_summary_config()['enabled']
+    error = client.put(path, headers=admin, json={'enabled':True})
+    assert error.status_code == 400 and '订阅源' in error.json['error']
+    assert client.put(path, headers=admin, json={'category_weights':{'Tech':100}}).status_code == 400
+    rows = [row for row in web_server._digest_category_definitions() if not row['is_system']]
+    assert all(row['digest_weight'] == 0 for row in rows)
+    rows.append({'category':'Space', 'label':'航天', 'digest_weight':0})
+    assert client.put(source_path, headers=reader, json={'categories':rows}).status_code == 403
+    for bad in (0, 99, 101, True, 1.5, -1):
+        rows[-1]['digest_weight'] = bad
+        assert client.put(source_path, headers=admin, json={'categories':rows}).status_code == 400
+    assert not any(row['category']=='Space' for row in web_server._digest_category_definitions())
+    rows[-1]['digest_weight'] = 100
+    assert client.put(source_path, headers=admin, json={'categories':rows}).status_code == 200
+    assert not client.get(path, headers=admin).json['enabled']
+    assert client.put(path, headers=admin, json={'enabled':True}).json['enabled']
+    assert client.delete(source_path, headers=admin, json={'category':'Space','target':'Tech'}).status_code == 400
+    rows[-1].update(deleted=True, migration_target='Tech')
+    rows[0]['digest_weight'] = 100
+    assert client.put(source_path, headers=admin, json={'categories':rows}).status_code == 200
+    assert not any(row['category']=='Space' for row in web_server._digest_category_definitions())
+
+
+def test_manual_digest_reclassifies_on_category_changes_only(app, monkeypatch):
+    import fetcher
+    from pathlib import Path
+    client, admin, _ = app
+    monkeypatch.setattr(fetcher, 'DB_FILE', Path(web_server.NEWS_DB))
+    conn = fetcher.init_db()
+    day = '2026-10-21'
+    start, _ = web_server._digest_window(day)
+    conn.execute("INSERT INTO articles(id,title,source,group_source,date,timestamp,ingested_at,summary) "
+                 "VALUES(1,'卫星升空','甲报','甲报',?,?,?,'卫星升空')", (day, start+1, start+1))
+    conn.commit()
+    conn.close()
+    calls = []
+
+    class Service:
+        def batch_digest_signals(self, articles):
+            calls.append(self.digest_categories)
+            key = 'space' if 'space' in self.digest_categories else 'Tech'
+            return {1: {'event': '卫星升空', 'primary_category': key}}
+
+        def write_digest_events(self, events):
+            return {1: {'headline': '卫星升空', 'sentence': '卫星发射成功。'}}
+
+    monkeypatch.setattr(web_server, '_digest_ai_service', lambda *_: Service())
+    monkeypatch.setattr(web_server, 'get_system_ai_config', lambda: {'enabled': True, 'api_key': 'test'})
+
+    def generate():
+        result = web_server._generate_daily_summary_global(day, regenerate=True)
+        assert result, web_server._daily_summary_last_error
+        return result
+
+    assert '## 科技动态' in generate()['summary']
+    rows = [row for row in web_server._digest_category_definitions() if not row['is_system']]
+    rows[0]['digest_weight'] = 15
+    rows.append({'category':'space', 'label':'航天', 'digest_weight':10})
+    assert client.put('/sources/categories', headers=admin, json={'categories':rows}).status_code == 200
+    assert '## 航天' in generate()['summary']
+    assert len(calls) == 2
+    for row in rows:
+        row['digest_weight'] = 100 if row['category'] == 'space' else 0
+    assert client.put('/sources/categories', headers=admin, json={'categories':rows}).status_code == 200
+    assert generate()['stats']['snapshot']['category_quotas']['space'] == 60
+    assert len(calls) == 2

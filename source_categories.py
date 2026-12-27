@@ -254,6 +254,9 @@ def local_short_source_name(source: str) -> str:
 
 def init_source_categories(conn: sqlite3.Connection) -> None:
     ensure_article_source_columns(conn)
+    # Serialize first creation and the one-time upgrade across fetcher/web workers.
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
     definitions_existed = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' "
         "AND name = 'source_category_definitions'"
@@ -265,9 +268,21 @@ def init_source_categories(conn: sqlite3.Connection) -> None:
             sort_order INTEGER NOT NULL DEFAULT 0,
             enabled INTEGER NOT NULL DEFAULT 1,
             is_system INTEGER NOT NULL DEFAULT 0,
+            digest_weight INTEGER NOT NULL DEFAULT 0 CHECK(digest_weight BETWEEN 0 AND 100),
             updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )
     """)
+    if not _has_digest_weights(conn):
+        conn.execute("ALTER TABLE source_category_definitions ADD COLUMN digest_weight "
+                     "INTEGER NOT NULL DEFAULT 0 CHECK(digest_weight BETWEEN 0 AND 100)")
+        keys = [row[0] for row in conn.execute(
+            "SELECT category FROM source_category_definitions WHERE enabled=1 AND is_system=0 "
+            "AND category<>? ORDER BY sort_order, category", (UNCATEGORIZED,)
+        )]
+        if keys:
+            base, extra = divmod(100, len(keys))
+            conn.executemany("UPDATE source_category_definitions SET digest_weight=? WHERE category=?",
+                             [(base + int(i < extra), key) for i, key in enumerate(keys)])
     if not definitions_existed:
         for index, (category, label) in enumerate(DEFAULT_CATEGORIES):
             conn.execute(
@@ -356,11 +371,15 @@ def init_source_categories(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def _has_digest_weights(conn):
+    return any(row[1] == "digest_weight" for row in conn.execute("PRAGMA table_info(source_category_definitions)"))
+
+
 def category_definitions(conn: sqlite3.Connection, include_disabled: bool = False) -> list[dict]:
     _ensure_source_tables(conn)
     where = "" if include_disabled else "WHERE enabled = 1"
     rows = conn.execute(
-        f"SELECT category, label, sort_order, enabled, is_system "
+        f"SELECT category, label, sort_order, enabled, is_system, digest_weight "
         f"FROM source_category_definitions {where} ORDER BY sort_order, category"
     ).fetchall()
     return [dict(row) for row in rows]
@@ -377,6 +396,7 @@ def save_category_definition(
     sort_order: int,
     enabled: bool = True,
     migration_target: str | None = None,
+    *, commit: bool = True,
 ) -> dict:
     category = (category or "").strip()
     label = (label or "").strip()
@@ -413,7 +433,8 @@ def save_category_definition(
         "updated_at=datetime('now')",
         (category, label, int(sort_order), 1 if enabled else 0),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
     row = conn.execute(
         "SELECT category, label, sort_order, enabled, is_system "
         "FROM source_category_definitions WHERE category = ?", (category,)
@@ -421,7 +442,7 @@ def save_category_definition(
     return dict(row)
 
 
-def delete_category_definition(conn: sqlite3.Connection, category: str, target: str) -> int:
+def delete_category_definition(conn: sqlite3.Connection, category: str, target: str, *, commit: bool = True) -> int:
     if category == UNCATEGORIZED:
         raise ValueError("system category cannot be deleted")
     if category == target or not valid_category(conn, target):
@@ -436,8 +457,66 @@ def delete_category_definition(conn: sqlite3.Connection, category: str, target: 
     conn.execute("UPDATE source_categories SET category = ? WHERE category = ?", (target, category))
     conn.execute("UPDATE user_source_categories SET category = ? WHERE category = ?", (target, category))
     conn.execute("DELETE FROM source_category_definitions WHERE category = ?", (category,))
-    conn.commit()
+    if commit:
+        conn.commit()
     return conn.total_changes
+
+
+def save_category_template(conn, changes, *, complete=True):
+    """Validate the final template before migrating sources or writing any rows."""
+    if not isinstance(changes, list) or not changes:
+        raise ValueError("请提供分类模板")
+    _ensure_source_tables(conn)
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current = {row["category"]: row for row in category_definitions(conn, True)}
+        editable = {key for key, row in current.items() if not row["is_system"] and key != UNCATEGORIZED}
+        rows = {}
+        for change in changes:
+            if not isinstance(change, dict) or not isinstance(change.get("category"), str):
+                raise ValueError("分类键无效")
+            key = change["category"].strip()
+            if not key or len(key) > 40 or key in rows or key == UNCATEGORIZED or current.get(key, {}).get("is_system"):
+                raise ValueError("分类键无效、重复或属于系统分类")
+            if type(change.get("deleted", False)) is not bool:
+                raise ValueError("删除状态无效")
+            if change.get("deleted"):
+                if key not in editable:
+                    raise ValueError("待删除的分类不存在")
+                rows[key] = change
+                continue
+            row = {**current.get(key, {}), **change}
+            if not isinstance(row.get("label"), str) or not 0 < len(row["label"].strip()) <= 40:
+                raise ValueError("分类名称应为 1 至 40 个字符")
+            if type(row.get("sort_order", 0)) is not int or not 0 <= row.get("sort_order", 0) <= 2147483647:
+                raise ValueError("排序应为非负整数")
+            if type(row.get("enabled", True)) not in (int, bool) or row.get("enabled", True) not in (0, 1):
+                raise ValueError("启用状态无效")
+            weight = row.get("digest_weight", 0)
+            if type(weight) is not int or not 0 <= weight <= 100:
+                raise ValueError("日报权重应为 0 至 100 的整数")
+            rows[key] = {**row, "digest_weight": weight if row.get("enabled", True) else 0}
+        if complete and not editable.issubset(rows):
+            raise ValueError("分类已变化，请刷新后重试")
+        final = {**current, **rows}
+        active = {key for key, row in final.items() if row.get("enabled", True) and not row.get("deleted")}
+        total = sum(final[key]["digest_weight"] for key in active if key != UNCATEGORIZED)
+        if total != 100:
+            raise ValueError(f"启用分类的日报权重合计为 {total}%，必须等于 100% 才能保存")
+        # Create/enable migration destinations before moving their sources.
+        for key, row in sorted(rows.items(), key=lambda pair: pair[0] not in active):
+            target = row.get("migration_target")
+            if row.get("deleted") or (key not in active and current.get(key, {}).get("enabled")):
+                if not isinstance(target, str) or target not in active:
+                    raise ValueError("请为删除或停用的分类选择有效的迁移目标")
+            if row.get("deleted"):
+                delete_category_definition(conn, key, target, commit=False)
+                continue
+            save_category_definition(conn, key, row["label"], row.get("sort_order", 0),
+                                     key in active, target, commit=False)
+            conn.execute("UPDATE source_category_definitions SET digest_weight=? WHERE category=?",
+                         (row["digest_weight"], key))
+    return category_definitions(conn, True)
 
 
 def save_publisher_domain(conn: sqlite3.Connection, domain: str, group_source: str, enabled: bool = True) -> dict:
@@ -522,7 +601,7 @@ def _ensure_source_tables(conn: sqlite3.Connection) -> None:
             "SELECT name FROM sqlite_master WHERE type = 'table'"
         ).fetchall()
     }
-    if not required.issubset(tables):
+    if not required.issubset(tables) or not _has_digest_weights(conn):
         init_source_categories(conn)
 
 

@@ -22,7 +22,6 @@ SNAPSHOT_VERSION = 1
 SIGNAL_VERSION = 2
 MIN_EVENT_SCORE = 55
 MAX_DIGEST_EVENTS = 60
-DIGEST_QUOTAS = {"News": 24, "Tech": 24, "Biz": 12}
 SEMANTIC_CANDIDATE_LIMIT = 90
 
 
@@ -53,7 +52,7 @@ def normalize_signals(article: dict, raw: dict | None) -> dict:
         "object": _plain(raw.get("object"), 70),
         "location": _plain(raw.get("location"), 45),
         "stage": _plain(raw.get("stage"), 35),
-        "primary_category": _plain(raw.get("primary_category"), 40),
+        "primary_category": raw["primary_category"] if isinstance(raw.get("primary_category"), str) else "",
         "topics": [_plain(item, 30) for item in topics[:3] if _plain(item, 30)],
         "impact": _bounded(raw.get("impact"), 5, 2),
         "novelty": _bounded(raw.get("novelty"), 3, 1),
@@ -216,10 +215,22 @@ def merge_event_groups(groups: list[dict], clusters: list[list[int]]) -> list[di
     return [group for key, group in by_id.items() if key not in absorbed]
 
 
+def digest_quotas(weights: dict[str, int], limit: int = MAX_DIGEST_EVENTS) -> dict[str, int]:
+    """Largest remainder allocation, breaking ties in the administrator's sort order."""
+    total = sum(weights.values())
+    if not total:
+        return dict.fromkeys(weights, 0)
+    quotas = {key: value * limit // total for key, value in weights.items()}
+    order = sorted(weights, key=lambda key: weights[key] * limit % total, reverse=True)
+    for key in order[:limit - sum(quotas.values())]:
+        quotas[key] += 1
+    return quotas
+
+
 def rank_events(groups: list[dict], previous: list[dict], *, cutoff: int,
                 max_events: int = MAX_DIGEST_EVENTS, min_score: int = MIN_EVENT_SCORE,
                 min_events: int = 0, candidate_ids: set[int] | None = None,
-                edition_categories: set[str] | None = None) -> list[dict]:
+                edition_quotas: dict[str, int] | None = None) -> list[dict]:
     for group in groups:
         group.pop("selection_basis", None)
         signal = group["signal"].copy()
@@ -253,22 +264,24 @@ def rank_events(groups: list[dict], previous: list[dict], *, cutoff: int,
                 -int(group["representative"].get("ingested_at") or 0), group["anchor_id"])
 
     eligible = sorted((group for group in groups if not group["reason"]), key=rank_key)
-    if edition_categories is not None:
+    if edition_quotas is not None:
         # Apply the same caps to threshold picks and lower-scoring replacements.
         # Semantic review still sees the unrestricted shortlist.
-        remaining = DIGEST_QUOTAS.copy()
+        remaining = edition_quotas.copy()
         relative = sorted((g for g in groups if g["reason"] == "below importance threshold"),
                           key=rank_key)
         selected = []
         for group in eligible + relative:
             topic = group["signal"].get("primary_category")
             inherited = group["representative"].get("category")
-            category = topic if topic in (*DIGEST_QUOTAS, "Info") else inherited
+            category = topic if topic in remaining else inherited
             group["primary_category"] = category
             group["category_source"] = "ai" if category == topic else "inherited"
-            if category not in edition_categories or category not in remaining:
+            if not edition_quotas.get(category):
                 group["reason"] = "outside digest categories"
-            elif not remaining[category] or len(selected) >= max_events:
+            elif len(selected) >= max_events:
+                group["reason"] = "daily limit"
+            elif not remaining[category]:
                 group["reason"] = "daily category limit"
             elif not group["reason"] or len(selected) < min_events:
                 if group["reason"]:

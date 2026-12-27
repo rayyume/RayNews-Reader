@@ -39,7 +39,12 @@ def setup_page(browser, width):
             data = {'access':{'permissions':{'daily_digest':True},'services':{},'view_daily_digest':True},
                     'notification_config':{},'theme_preference':'dark'}
         elif path == '/api/news':data = {'items':[],'total':0,'total_pages':1}
-        elif path in ('/sources','/api/sources'):data = {'sources':[],'categories':[]}
+        elif path in ('/sources','/api/sources'):
+            data = {'sources':[], 'categories':[], 'category_definitions':state.get('template', [])}
+        elif path == '/sources/categories':
+            state['template'] = r.request.post_data_json['categories']
+            state['config']['weights_ready'] = True
+            data = {'ok':True}
         elif path == '/notifications':data = {'items':[],'unread':0}
         elif path == '/auth/users':data = {'users':[USER]}
         elif path == '/admin/daily-summary-config':
@@ -176,6 +181,43 @@ def test_admin_regenerate_shows_delivery_and_ai_errors(browser):
         button.click()
         expect(status).to_have_text('AI 生成失败')
         expect(button).to_be_enabled()
+        assert not errors
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize('width', [390, 1280])
+def test_source_template_and_digest_activation(browser, width):
+    context, page, state, errors, _ = setup_page(browser, width)
+    try:
+        state['config'].update(weights_ready=False, enabled=False)
+        state['template'] = [{'category':name,'label':name,'enabled':1,'sort_order':i,'digest_weight':0}
+                             for i, name in enumerate(['航天','商业'])]
+        open_config(page)
+        page.locator('#adminDigestEnabled').click()
+        expect(page.locator('#adminDigestEnabled')).not_to_be_checked()
+        expect(page.locator('#adminDigestStatus')).to_contain_text('订阅源')
+        page.evaluate("switchAdminTab('sources')")
+        button = page.locator('#saveCategoryTemplate')
+        expect(page.locator('#sourceWeightTotal')).to_contain_text('还需分配 100%')
+        expect(button).to_be_disabled()
+        answers = iter(['Science', '科学'])
+        page.on('dialog', lambda dialog: dialog.accept(next(answers)))
+        page.get_by_text('新增分类', exact=True).click()
+        page.get_by_label('科学日报权重').fill('10')
+        expect(page.locator('#sourceWeightTotal')).to_contain_text('还需分配 90%')
+        page.get_by_text('均分权重', exact=True).click()
+        expect(page.get_by_label('航天日报权重')).to_have_value('34')
+        expect(page.get_by_label('科学日报权重')).to_have_value('33')
+        page.get_by_label('科学日报权重').fill('34')
+        expect(button).to_be_disabled()
+        page.get_by_label('科学日报权重').fill('33')
+        button.click()
+        expect(page.locator('#categoryTemplateStatus')).to_contain_text('已保存')
+        assert [item['digest_weight'] for item in state['template']] == [34,33,33]
+        page.evaluate("switchAdminTab('ai');switchAdminAiTab('digest')")
+        expect(page.locator('#adminDigestEnabled')).to_be_enabled()
+        page.locator('#adminDigestEnabled').check()
         assert not errors
     finally:
         context.close()

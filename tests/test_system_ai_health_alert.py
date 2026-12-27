@@ -1209,6 +1209,9 @@ def test_generation_failure_feeds_the_streak(news_db_free, monkeypatch, alerts):
 def news_db_free(monkeypatch, tmp_path):
     """Point NEWS_DB at a path with no database, so the cache helpers no-op."""
     monkeypatch.setattr(web_server, "NEWS_DB", str(tmp_path / "absent.db"))
+    monkeypatch.setattr(web_server, "_digest_category_definitions", lambda: [
+        {"category": "News", "label": "政经", "digest_weight": 100},
+    ])
 
 
 def test_admin_connection_test_arms_time_based_recovery_without_waiting_for_a_job(

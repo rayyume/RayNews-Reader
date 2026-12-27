@@ -5,6 +5,7 @@ import os
 import re
 import sys
 import json
+import hashlib
 import math
 import shutil
 import sqlite3
@@ -66,13 +67,13 @@ from auth_validation import is_valid_email
 from image_validation import detect_image_content_type
 from ai_service import AIService, _redact_api_error, validate_ai_endpoint_base_url
 from digest_engine import (MAX_DIGEST_EVENTS, SEMANTIC_CANDIDATE_LIMIT, SIGNAL_VERSION,
-                           SNAPSHOT_VERSION, normalize_signals, group_events, rank_events,
+                           SNAPSHOT_VERSION, digest_quotas, normalize_signals, group_events, rank_events,
                            render_digest, prepare_digest_copy, finish_digest_copy, event_record)
 from digest_review import review_digest_selection, review_events
 from daily_summary_config import (
     DAILY_SUMMARY_MAX_RETRIES, DAILY_SUMMARY_RETRY_INTERVAL_SECONDS, scheduled_ai_retry_delay,
     DEFAULT_HOUR as DAILY_SUMMARY_HOUR, DEFAULT_MINUTE as DAILY_SUMMARY_MINUTE,
-    get_config as get_daily_summary_config, save_config as save_daily_summary_config,
+    get_config as _stored_daily_summary_config, save_config as save_daily_summary_config,
 )
 from network_safety import UnsafeUrlError, assert_ai_endpoint_url, assert_public_http_url
 from image_cache import (
@@ -85,7 +86,7 @@ from public_urls import article_permalink, public_site_origin
 from runtime_memory import runtime_memory_snapshot
 from source_categories import (
     CATEGORY_NAMES, CATEGORY_ORDER, cleanup_stale_source_categories,
-    category_definitions, delete_category_definition, save_category_definition,
+    category_definitions, save_category_template,
     save_publisher_domain, UNCATEGORIZED, valid_category,
     clamp_weighted, ensure_article_source_columns, ensure_article_sources,
     delete_source_metadata, init_source_categories,
@@ -1153,6 +1154,7 @@ def _generate_article_summary(article_id: int, config: dict,
     text = article.get("body_html") or article.get("summary") or ""
     title = article.get("title", "")
     if hasattr(getattr(svc, "_svc", svc), "summarize_with_signals"):
+        svc.digest_categories = _digest_categories(_digest_category_definitions())
         summary, signals = svc.summarize_with_signals(article_text=text, title=title)
     else:
         summary, signals = svc.summarize(article_text=text, title=title), None
@@ -1167,7 +1169,9 @@ def _generate_article_summary(article_id: int, config: dict,
         if not saved:
             raise RuntimeError("Could not save article AI summary")
         if signals:
-            _save_digest_signals(article_id, normalize_signals(article, signals))
+            normalized = normalize_signals(article, signals)
+            normalized["category_schema"] = _digest_category_schema(svc.digest_categories)
+            _save_digest_signals(article_id, normalized)
     return summary, False
 
 
@@ -1844,16 +1848,43 @@ def ai_daily_summary():
     }), 403
 
 
+DIGEST_WEIGHT_ERROR = "请先前往「订阅源 → 分类模板」设置日报权重，启用分类的权重合计必须为 100%"
+
+
+def _digest_weights(definitions):
+    return {row["category"]: row["digest_weight"] for row in definitions
+            if row.get("enabled", True) and not row.get("is_system") and row["category"] != UNCATEGORIZED}
+
+
+def get_daily_summary_config():
+    config = _stored_daily_summary_config()
+    if config["enabled"] and os.path.exists(NEWS_DB):
+        # Before the first fetch the category table may not exist yet. Older
+        # installations get their percentages on the first category read.
+        with _news_db_conn() as conn:
+            if any(row[1] == "digest_weight" for row in conn.execute("PRAGMA table_info(source_category_definitions)")):
+                total = conn.execute("SELECT SUM(digest_weight) FROM source_category_definitions "
+                                     "WHERE enabled=1 AND is_system=0 AND category<>?", (UNCATEGORIZED,)).fetchone()[0]
+                config["enabled"] = total == 100
+    return config
+
+
 @app.route("/admin/daily-summary-config", methods=["GET", "PUT"])
 @require_role("admin")
 def admin_daily_summary_config():
+    ready = sum(_digest_weights(_digest_category_definitions()).values()) == 100
     try:
-        config = (save_daily_summary_config(request.get_json(silent=True))
-                  if request.method == "PUT" else get_daily_summary_config())
+        if request.method == "PUT":
+            data = request.get_json(silent=True)
+            if isinstance(data, dict) and data.get("enabled") is True and not ready:
+                raise ValueError(DIGEST_WEIGHT_ERROR)
+            save_daily_summary_config(data)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
-    return jsonify({**config, "email_configured": bool(os.environ.get("RESEND_API_KEY", "").strip() and
-                                                         os.environ.get("RAYNEWS_FROM_EMAIL", "").strip())})
+    config = get_daily_summary_config()
+    return jsonify({**config, "enabled": ready and config["enabled"], "weights_ready": ready,
+                    "email_configured": bool(os.environ.get("RESEND_API_KEY", "").strip() and
+                                             os.environ.get("RAYNEWS_FROM_EMAIL", "").strip())})
 
 
 @app.route("/ai/daily-summary/today", methods=["GET"])
@@ -2087,10 +2118,20 @@ def _digest_window(date_str: str, config=None) -> tuple[int, int]:
 
 def _digest_category_definitions() -> list[dict]:
     if not os.path.exists(NEWS_DB):
-        return [{"category": UNCATEGORIZED, "label": "待分类"}]
+        return [{"category": key, "label": label, "digest_weight": 0} for key, label in CATEGORY_NAMES.items()]
     with _news_db_conn() as conn:
         conn.row_factory = sqlite3.Row
         return category_definitions(conn)
+
+
+def _digest_categories(definitions):
+    return {row["category"]: row["label"] for row in definitions
+            if row["category"] != UNCATEGORIZED and not row.get("is_system") and row.get("enabled", True)}
+
+
+def _digest_category_schema(categories):
+    # A weight or sort change only affects selection. Label/key changes require reclassification.
+    return hashlib.sha256(json.dumps(categories, sort_keys=True).encode()).hexdigest()
 
 
 def _previous_digest_signals(date_str: str) -> list[dict]:
@@ -2336,7 +2377,16 @@ def _generate_daily_summary_global(date_str: str, *, regenerate: bool = False) -
         generation_started = time.monotonic()
         svc = _digest_ai_service("每日总结", sys_config)
         definitions = _digest_category_definitions()
-        missing = [article for article in articles if not article.get("digest_signals")]
+        categories = _digest_categories(definitions)
+        weights = _digest_weights(definitions)
+        if sum(weights.values()) != 100:
+            _set_daily_summary_error(DIGEST_WEIGHT_ERROR)
+            return None
+        quotas = digest_quotas(weights)
+        svc.digest_categories = categories
+        schema = _digest_category_schema(categories)
+        missing = [article for article in articles if not article.get("digest_signals") or
+                   article["digest_signals"].get("category_schema", schema) != schema]
         signal_failures = 0
         for offset in range(0, len(missing), 20):
             batch = missing[offset:offset + 20]
@@ -2355,7 +2405,7 @@ def _generate_daily_summary_global(date_str: str, *, regenerate: bool = False) -
                     signal_failures += 1
                 article["digest_signals"] = normalize_signals(article, raw)
                 if raw is not None:
-                    updates.append((article["id"], article["digest_signals"]))
+                    updates.append((article["id"], {**article["digest_signals"], "category_schema": schema}))
             _save_digest_signals_batch(updates)
         for article in articles:
             if article.get("digest_signals"):
@@ -2416,7 +2466,7 @@ def _generate_daily_summary_global(date_str: str, *, regenerate: bool = False) -
 
         def select_edition():
             return rank_events(groups, [], cutoff=cutoff, min_events=MAX_DIGEST_EVENTS,
-                               edition_categories={item["category"] for item in definitions})
+                               edition_quotas=quotas)
 
         selected = select_edition()
         write_selection(selected)
@@ -2434,7 +2484,7 @@ def _generate_daily_summary_global(date_str: str, *, regenerate: bool = False) -
             selected = select_edition()
             write_selection(selected)
         if not any(not group.get("no_chinese_copy") for group in selected):
-            raise RuntimeError("没有可发布的政经、科技或商业新闻")
+            raise RuntimeError("当前参与日报的栏目没有可发布的新闻")
         summary = render_digest(selected, definitions, written)
         snapshot = {
             "version": SNAPSHOT_VERSION, "generation_id": uuid.uuid4().hex,
@@ -2442,6 +2492,7 @@ def _generate_daily_summary_global(date_str: str, *, regenerate: bool = False) -
             "timezone": get_daily_summary_config()["timezone"], "window_start": start, "window_end": cutoff,
             "event_ids": [group["event_id"] for group in selected],
             "visible_event_ids": [group["event_id"] for group in selected if not group.get("no_chinese_copy")],
+            "category_quotas": quotas,
             "categories": {item["category"]: item["label"] for item in definitions},
         }
         if regenerate:
@@ -2947,7 +2998,7 @@ def _deliver_daily_summary_email(date_str: str, result: dict, force: bool = Fals
 
     sent = 0
     for user_id, to_email in pending.items():
-        config = get_daily_summary_config()
+        config = _stored_daily_summary_config()
         if not config["enabled"] or config["delivery_method"] not in {"email", "both"}:
             break
         if not daily_enabled(user_id):
@@ -4552,12 +4603,17 @@ def _fetch_articles_by_date(date_str: str, include_ai_summary: bool = True, *, w
                 (UNCATEGORIZED, start, cutoff),
             ).fetchall()
         article_origin = public_site_origin() or ""
+        legacy_schema = _digest_category_schema(CATEGORY_NAMES)
         result = []
         for row in rows:
             article = dict(row)
             try:
                 article["digest_signals"] = (json.loads(article["digest_signals_json"])
                     if article["digest_signals_version"] == SIGNAL_VERSION else None)
+                if isinstance(article["digest_signals"], dict) and article["digest_signals"]:
+                    article["digest_signals"].setdefault("category_schema", legacy_schema)
+                else:
+                    article["digest_signals"] = None
             except (TypeError, json.JSONDecodeError):
                 article["digest_signals"] = None
             article["original_title"] = source_article_title(article)
@@ -5309,22 +5365,26 @@ def manage_source_categories():
     conn = _get_news_db()
     if not conn:
         return jsonify({"error": "news db not found"}), 404
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="请提供分类模板"), 400
     try:
-        if request.method == "PUT":
-            result = save_category_definition(
-                conn,
-                data.get("category", ""),
-                data.get("label", ""),
-                data.get("sort_order", 0),
-                data.get("enabled", True),
-                data.get("migration_target"),
-            )
-            return jsonify({"ok": True, "category": result, "categories": category_definitions(conn)})
-        deleted = delete_category_definition(
-            conn, str(data.get("category", "")), str(data.get("target", ""))
-        )
-        return jsonify({"ok": True, "changed": deleted, "categories": category_definitions(conn)})
+        previous = category_definitions(conn)
+        complete = request.method == "PUT" and "categories" in data
+        if request.method == "DELETE":
+            data = {"category": data.get("category"), "deleted": True, "migration_target": data.get("target")}
+        elif not complete and data.get("deleted"):
+            raise ValueError("请使用删除分类接口")
+        rows = save_category_template(conn, data["categories"] if complete else [data], complete=complete)
+        if not sum(_digest_weights(previous).values()):
+            # Completing first setup must not silently start scheduled delivery.
+            save_daily_summary_config({"enabled": False})
+        result = {"ok": True, "categories": [row for row in rows if row["enabled"]], "category_definitions": rows}
+        if not complete and request.method == "PUT":
+            result["category"] = next(row for row in rows if row["category"] == data["category"].strip())
+        if request.method == "DELETE":
+            result["changed"] = 1
+        return jsonify(result)
     except (ValueError, TypeError) as exc:
         return jsonify({"error": str(exc)}), 400
 
