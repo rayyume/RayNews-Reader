@@ -492,7 +492,12 @@ def test_private_preview_release_rss_range_and_revision(tmp_path, monkeypatch, r
     assert revised.find("enclosure").get("url").endswith("/2.mp3")
     assert revised.findtext("description") == item.findtext("description")
     assert "更正节目说明" in client.get(path, headers=admin).json["show_notes"]
-    assert client.head(release_path).status_code == 200
+    folder = tmp_path / "episodes" / DAY
+    assert not (folder / "revision-1.mp3").exists()
+    assert (folder / "revision-2.mp3").is_file()
+    assert queue.release(DAY, 1) is None
+    assert client.head(release_path).location == f"/podcast/audio/{DAY}/2.mp3"
+    assert client.head(release_path, follow_redirects=True).status_code == 200
     today = "/admin/podcast/today"
     assert client.post(today, headers=reader, json={"digest_date": DAY}).status_code == 403
     assert client.post(today, headers=admin, json={"digest_date": "2026-12-21"}).status_code == 409
@@ -501,9 +506,32 @@ def test_private_preview_release_rss_range_and_revision(tmp_path, monkeypatch, r
         queued = client.post(today, headers=admin, json={"digest_date": DAY})
         assert queued.status_code == 202 and queued.json["today"]["revision"] == revision
         assert queue.get(DAY)["published"]["revision"] == 2
-    queue.tick(public_origin="https://podcast.example.test")
+    old_path = folder / "revision-2.mp3"
+    unrelated = folder.parent / "2026-01-01" / "revision-2.mp3"
+    unrelated.parent.mkdir()
+    unrelated.write_bytes(b"other day")
+    original_unlink = type(old_path).unlink
+
+    def fail_old_file(file, *args, **kwargs):
+        if file == old_path:
+            raise PermissionError("busy")
+        return original_unlink(file, *args, **kwargs)
+
+    with monkeypatch.context() as busy:
+        busy.setattr(type(old_path), "unlink", fail_old_file)
+        queue.tick(public_origin="https://podcast.example.test")
     assert len(calls) == 3
     assert queue.get(DAY)["published"]["revision"] == 4
+    assert queue.release(DAY, 2) is None
+    assert old_path.is_file()
+    restarted = PodcastJobs(tmp_path, queue.settings_timezone, queue.read_digest, queue.ai_service,
+                            queue.tts_config, clock=lambda: queue.clock() + R2_RELEASE_RETRY_SECONDS)
+    restarted.tick(public_origin="https://podcast.example.test")
+    assert not old_path.exists()
+    assert (folder / "revision-4.mp3").is_file()
+    assert unrelated.read_bytes() == b"other day"
+    assert client.get(release_path).location == f"/podcast/audio/{DAY}/4.mp3"
+    assert client.get(f"/podcast/audio/{DAY}/5.mp3").status_code == 404
     items = ET.fromstring(client.get("/podcast/feed.xml").data).findall("./channel/item")
     assert len(items) == 1 and items[0].findtext("guid") == first.json["guid"]
     assert items[0].find("enclosure").get("url").endswith("/4.mp3")
@@ -611,8 +639,16 @@ def test_automatic_r2_release_verifies_public_audio_before_removing_local_files(
     rss_reachable = [False]
     rss_uploads = []
     samples = real_mp3["episode"].read_bytes()
+    deletes = []
 
     class FakeBucket:
+        def delete_object(self, Bucket, Key):
+            assert Bucket == "example-podcast" and Key == uploaded[0]
+            deletes.append(Key)
+            if len(deletes) == 1:
+                raise podcast_storage.PodcastStorageError("temporary outage")
+            objects.pop(Key, None)
+
         def close(self):
             pass
 
@@ -719,17 +755,39 @@ def test_automatic_r2_release_verifies_public_audio_before_removing_local_files(
     queue.tick(public_origin=site)
     assert queue.get(DAY)["state"] == "ready" and queue.get(DAY)["published"]["revision"] == 1
     assert ET.fromstring(objects[feed_key]).find("./channel/item/enclosure").get("url") == audio_url
+    rss_reachable[0] = False
     reachable[0] = True
     current[0] += R2_RELEASE_RETRY_SECONDS
     queue = PodcastJobs(tmp_path, queue.settings_timezone, queue.read_digest, queue.ai_service,
                         queue.tts_config, audio_class=Audio, clock=lambda: current[0])
     queue.tick(public_origin=site)
     assert queue.get(DAY)["published"]["revision"] == 2
+    assert not deletes and objects[uploaded[0]] == samples
+    assert queue.release(DAY, 1)["audio_url"] == audio_url
+    assert client.get(config_url, headers=admin).json["feed_sync"]["state"] == "retry"
+    rss_reachable[0] = True
+    current[0] += R2_RELEASE_RETRY_SECONDS
+    queue = PodcastJobs(tmp_path, queue.settings_timezone, queue.read_digest, queue.ai_service,
+                        queue.tts_config, audio_class=Audio, clock=lambda: current[0])
+    queue.tick(public_origin=site)
+    assert queue.release(DAY, 1) is None
+    assert queue.release(DAY, 2)["revision"] == 2
     latest = ET.fromstring(objects[feed_key]).findall("./channel/item")
     assert len(latest) == 1 and latest[0].findtext("guid") == original_guid
     new_url = latest[0].find("enclosure").get("url")
     assert new_url != audio_url and new_url == queue.get(DAY)["published"]["audio_url"]
-    assert client.get(f"/podcast/audio/{DAY}/1.mp3").location == audio_url
+    assert client.get(f"/podcast/audio/{DAY}/1.mp3").location == new_url
+    assert deletes == [uploaded[0]] and objects[uploaded[0]] == samples
+    assert queue.get(DAY)["state"] == "published"
+    queue.tick(public_origin=site)
+    assert len(deletes) == 1
+    current[0] += R2_RELEASE_RETRY_SECONDS
+    queue = PodcastJobs(tmp_path, queue.settings_timezone, queue.read_digest, queue.ai_service,
+                        queue.tts_config, audio_class=Audio, clock=lambda: current[0])
+    queue.tick(public_origin=site)
+    assert deletes == [uploaded[0]] * 2
+    assert uploaded[0] not in objects and objects[uploaded[-1]] == samples
+    assert feed_key in objects
     audio_url = new_url
 
     updated = client.put(config_url, headers=admin, json={
@@ -1278,14 +1336,34 @@ def test_asr_admin_credentials_do_not_enter_episode_settings(tmp_path, monkeypat
     assert client.put(path, headers=reader, json={"clear": True}).status_code == 403
     assert client.put(path, headers=admin, json=[]).status_code == 400
     endpoint = "https://asr.example.test/v1"
-    public = {"endpoint": endpoint, "has_api_key": True}
+    public = {"endpoint": endpoint, "has_api_key": True, "model": "gateway/asr"}
+    assert client.put(path, headers=admin, json={"endpoint": endpoint, "api_key": "test"}).status_code == 400
+    assert client.post(path + "/models", headers=reader, json={}).status_code == 403
+    assert client.post(path + "/models", headers=admin, json={"endpoint": endpoint}).status_code == 400
+
+    def list_models(url, **kwargs):
+        assert url == endpoint + "/models"
+        assert kwargs["headers"]["Authorization"] == "Bearer example-secret"
+        assert kwargs["max_redirects"] == 0
+        result = Response()
+        result.status_code = 200
+        result._content = b'{"data":[{"id":"gateway/asr"},{"id":"gateway/asr"},{},{"id":"sensevoice"}]}'
+        result._content_consumed = True
+        return result
+
+    monkeypatch.setattr("model_catalog.safe_get", list_models)
+    listing = client.post(path + "/models", headers=admin, json={"endpoint": endpoint, "api_key": "example-secret"})
+    assert listing.json == {"models": ["gateway/asr", "sensevoice"]}
+    assert queue._asr_config() is None
     assert client.put(path, headers=admin, json={"endpoint": endpoint + "/audio/transcriptions",
-                                                "api_key": "Bearer example-secret"}).json == public
+                                                "api_key": "Bearer example-secret", "model": "gateway/asr"}).json == public
     assert client.get(path, headers=admin).json == public
-    assert client.put(path, headers=admin, json={"endpoint": endpoint, "api_key": ""}).json == public
+    assert client.put(path, headers=admin, json={"endpoint": endpoint, "api_key": "", "model": "gateway/asr"}).json == public
+    assert client.post(path + "/models", headers=admin, json={"endpoint": endpoint}).json == listing.json
+    assert client.post(path + "/models", headers=admin, json={"endpoint": endpoint + "/other"}).status_code == 400
     for data in ({"endpoint": endpoint + "/other"}, {"endpoint": endpoint + "?token=x", "api_key": "a"},
                  {"endpoint": endpoint, "api_key": "key\nheader"}):
-        assert client.put(path, headers=admin, json=data).status_code == 400
+        assert client.put(path, headers=admin, json={**data, "model": "gateway/asr"}).status_code == 400
     assert queue._asr_config()["authorization"] == "Bearer example-secret"
     assert "example-secret" not in json.dumps(queue.settings())
     probe = path + "/test"
@@ -1299,7 +1377,7 @@ def test_asr_admin_credentials_do_not_enter_episode_settings(tmp_path, monkeypat
     monkeypatch.setattr(PodcastAudio, "_speech", lambda self, root, text, attempts: gap_file(root / "test.wav"))
 
     def recognize(config, path, seconds, timeout):
-        assert config == queue._asr_config()
+        assert config == queue._asr_config() and config["model"] == "gateway/asr"
         return [{"word": c, "start": i / 20, "end": (i+1) / 20} for i, c in enumerate("大家好欢迎收听今天的新闻")]
 
     monkeypatch.setattr("podcast_tuning._recognize", recognize)
@@ -1310,3 +1388,17 @@ def test_asr_admin_credentials_do_not_enter_episode_settings(tmp_path, monkeypat
     assert not queue.settings()["speech_tuning"]
     assert client.post(probe, headers=admin).status_code == 409
     assert queue._asr_config() is None
+
+
+def test_retired_r2_audio_requires_matching_bucket_guid_and_revision(monkeypatch):
+    cfg = dict(endpoint="https://example.test", bucket="podcast", public_origin="https://audio.example.test",
+               access_key_id="key", secret_access_key="secret")
+    guid = "urn:uuid:00000000-0000-0000-0000-000000000001"
+    url = cfg["public_origin"] + "/podcast/" + "0"*31 + "1/1-" + "a"*64 + ".mp3"
+    destination = podcast_storage.r2_destination(cfg)
+    monkeypatch.setattr(podcast_storage, "_r2_client", lambda *a, **kw: pytest.fail("wrong object"))
+    for target, original in [(url, destination + "-other"), (url.replace("audio.", "other."), ""),
+                             (url.replace("/1-", "/2-"), destination), (url.replace("01/", "02/"), destination),
+                             (cfg["public_origin"] + "/podcast/feed.xml", destination)]:
+        with pytest.raises(podcast_storage.PodcastStorageError):
+            podcast_storage.delete_replaced_episode(cfg, guid, 1, target, original)

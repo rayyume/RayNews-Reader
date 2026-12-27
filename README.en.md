@@ -161,7 +161,7 @@ volumes:
 
 - Before upgrading, set both RESEND_API_KEY and RAYNEWS_FROM_EMAIL for email delivery. A missing sender stops all email, including invitation requests and daily summaries.
 - If direct image retrieval fails, RayNews sends the image URL to wsrv.nl by default. Set RAYNEWS_WSRV_FALLBACK=false to disable this fallback.
-- Podcast speech recognition tuning defaults to off. Save a separate ASR endpoint and key, then test for SenseVoice word timestamps before enabling it.
+- Podcast speech recognition tuning defaults to off. Save a separate ASR endpoint, key and model, then test word timestamps before enabling it. Existing ASR profiles keep `sensevoice` on upgrade.
 
 ## Upgrading from v5
 

@@ -32,7 +32,8 @@ from podcast_script import (
     episode_summary, episode_title, request_script, selection, speech_units, story_copy,
 )
 from podcast_storage import (
-    PodcastStorageError, R2_FIELDS, r2_configured, r2_feed_url, upload_episode, upload_rss, validate_r2_config,
+    PodcastStorageError, R2_FIELDS, delete_replaced_episode, r2_configured, r2_destination, r2_feed_url,
+    upload_episode, upload_rss, validate_r2_config,
 )
 from public_urls import safe_absolute_http_url
 
@@ -173,7 +174,7 @@ class PodcastJobs:
                 );
                 CREATE TABLE IF NOT EXISTS asr_settings (
                     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                    endpoint TEXT NOT NULL, api_key TEXT NOT NULL
+                    endpoint TEXT NOT NULL, api_key TEXT NOT NULL, model TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS r2_settings (
                     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -206,6 +207,14 @@ class PodcastJobs:
                     published TEXT NOT NULL,
                     PRIMARY KEY (digest_date, revision)
                 );
+                CREATE TABLE IF NOT EXISTS retired_audio (
+                    digest_date TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    audio_url TEXT NOT NULL,
+                    destination TEXT NOT NULL,
+                    retry_at INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (digest_date, revision)
+                );
                 CREATE TABLE IF NOT EXISTS r2_local_cleanup (
                     digest_date TEXT NOT NULL,
                     revision INTEGER NOT NULL,
@@ -219,6 +228,11 @@ class PodcastJobs:
                     retry_at INTEGER NOT NULL
                 );
             """)
+            if "model" not in {row["name"] for row in db.execute("PRAGMA table_info(asr_settings)")}:
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if "model" not in {row["name"] for row in db.execute("PRAGMA table_info(asr_settings)")}:
+                        db.execute("ALTER TABLE asr_settings ADD COLUMN model TEXT NOT NULL DEFAULT 'sensevoice'")
             with db:
                 yield db
 
@@ -261,15 +275,16 @@ class PodcastJobs:
     def _asr_config(self):
         # Credentials stay out of episode drafts and TTS cache keys.
         with self.database() as db:
-            row = db.execute("SELECT endpoint, api_key FROM asr_settings WHERE singleton=1").fetchone()
+            row = db.execute("SELECT endpoint, api_key, model FROM asr_settings WHERE singleton=1").fetchone()
         if row:
-            return {"endpoint": row["endpoint"], "auth_type": "authorization",
+            return {"endpoint": row["endpoint"], "model": row["model"], "auth_type": "authorization",
                     "authorization": "Bearer " + row["api_key"]}
 
     def asr_settings(self, data=None):
         if data is None:
             config = self._asr_config()
-            return {"endpoint": config["endpoint"] if config else "", "has_api_key": bool(config)}
+            return {"endpoint": config["endpoint"] if config else "", "has_api_key": bool(config),
+                    "model": config["model"] if config else ""}
         if data == {"clear": True} and data["clear"] is True:
             with self.database() as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -278,8 +293,21 @@ class PodcastJobs:
                 if settings:
                     settings["speech_tuning"] = False
                     db.execute("UPDATE settings SET value=? WHERE singleton=1", (_dump(settings),))
-            return {"endpoint": "", "has_api_key": False}
-        if (not isinstance(data, dict) or set(data) - {"endpoint", "api_key"}
+            return {"endpoint": "", "model": "", "has_api_key": False}
+        endpoint, key = self._asr_credentials(data)
+        model = data.get("model", "").strip()
+        if not model or len(model) > 256 or re.search(r"[\x00-\x1f\x7f]", model):
+            raise PodcastError("请填写有效的 ASR 模型名称")
+        with self.database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            key = self._resolve_asr_key(db, endpoint, key)
+            db.execute("INSERT OR REPLACE INTO asr_settings (singleton, endpoint, api_key, model) "
+                       "VALUES (1, ?, ?, ?)", (endpoint, key, model))
+        return {"endpoint": endpoint, "model": model, "has_api_key": True}
+
+    @staticmethod
+    def _asr_credentials(data):
+        if (not isinstance(data, dict) or set(data) - {"endpoint", "api_key", "model"}
                 or not all(isinstance(value, str) for value in data.values())):
             raise PodcastError("语音识别设置格式无效")
         endpoint = data.get("endpoint", "").strip().rstrip("/").removesuffix("/audio/transcriptions")
@@ -294,15 +322,23 @@ class PodcastJobs:
             endpoint = assert_ai_endpoint_url(validate_ai_endpoint_base_url(endpoint)).rstrip("/")
         except ValueError:
             raise PodcastError("ASR 服务地址无效或无法访问") from None
+        return endpoint, key
+
+    @staticmethod
+    def _resolve_asr_key(db, endpoint, key):
+        if key:
+            return key
+        row = db.execute("SELECT api_key FROM asr_settings WHERE endpoint=?", (endpoint,)).fetchone()
+        if not row:
+            raise PodcastError("首次设置或更换 ASR 地址时，请填写 API 密钥")
+        return row["api_key"]
+
+    def asr_models(self, data):
+        from model_catalog import fetch_models
+        endpoint, key = self._asr_credentials(data)
         with self.database() as db:
-            db.execute("BEGIN IMMEDIATE")
-            if not key:
-                row = db.execute("SELECT api_key FROM asr_settings WHERE endpoint=?", (endpoint,)).fetchone()
-                if not row:
-                    raise PodcastError("首次设置或更换 ASR 地址时，请填写 API 密钥")
-                key = row["api_key"]
-            db.execute("INSERT OR REPLACE INTO asr_settings VALUES (1, ?, ?)", (endpoint, key))
-        return {"endpoint": endpoint, "has_api_key": True}
+            key = self._resolve_asr_key(db, endpoint, key)
+        return fetch_models(endpoint, {"Authorization": "Bearer " + key})
 
     def distribution(self, data=None):
         channel_fields = ("cover_url", "owner_email", "use_admin_email")
@@ -456,10 +492,14 @@ class PodcastJobs:
                 "SELECT * FROM episodes ORDER BY digest_date DESC LIMIT 60"
             )]
 
-    def release(self, digest_date, revision):
+    def release(self, digest_date, revision, *, allow_newer=False):
         with self.database() as db:
             row = db.execute("SELECT published FROM releases WHERE digest_date=? AND revision=?",
                              (digest_date, revision)).fetchone()
+            if not row and allow_newer and revision > 0:
+                # Clients may still have an older feed cached. Never serve a draft.
+                row = db.execute("SELECT published FROM releases WHERE digest_date=? AND revision>? "
+                                 "ORDER BY revision DESC LIMIT 1", (digest_date, revision)).fetchone()
         return json.loads(row[0]) if row else None
 
     def _save(self, episode, state, *, error="", delay=0):
@@ -540,6 +580,7 @@ class PodcastJobs:
 
     def _run_pending(self, settings, public_origin):
         distribution = self.distribution()
+        self._clean_retired_audio(distribution)
         self._sync_r2_feed(distribution, public_origin)
         auto_r2 = settings["enabled"] and r2_configured(distribution)
         # Claim rows atomically with respect to admin requests. A stale
@@ -965,6 +1006,7 @@ class PodcastJobs:
         self._require_ai()
         if upload:
             published["audio_url"] = upload_episode(distribution, episode, path, audio["size"])
+            published["r2_destination"] = r2_destination(distribution)
         published.update(revision_note=draft.get("revision_note", ""),
                          audio={**draft["audio"], **audio}, revision=episode["revision"],
                          digest_snapshot={key: draft["snapshot"].get(key) for key in (
@@ -983,8 +1025,13 @@ class PodcastJobs:
                        (episode["digest_date"], episode["revision"], encoded))
             if upload:
                 db.execute("INSERT INTO r2_local_cleanup VALUES (?, ?)", (episode["digest_date"], episode["revision"]))
+            else:
+                # Local RSS reads the new publication in this same transaction.
+                self._retire_releases(db, episode["digest_date"], episode["revision"])
         if upload:
             self._sync_r2_feed(distribution, public_origin)
+        else:
+            self._clean_retired_audio(distribution)
 
     def _sync_r2_feed(self, distribution, public_origin):
         """Called under the worker lock so an older feed cannot overwrite a newer one."""
@@ -997,7 +1044,7 @@ class PodcastJobs:
         settings = self.settings()
         settings.update({key: distribution[key] for key in ("cover_url", "owner_email", "use_admin_email")})
         body = rss_feed(settings, releases, public_origin, feed_url=url)
-        destination = f"{distribution['endpoint']}/{distribution['bucket']}".encode()
+        destination = r2_destination(distribution).encode()
         digest = hashlib.sha256(destination + b"\n" + body).hexdigest()
         with self.database() as db:
             previous = db.execute("SELECT digest, error, retry_at FROM r2_feed_sync WHERE singleton=1").fetchone()
@@ -1019,8 +1066,56 @@ class PodcastJobs:
             db.execute("INSERT INTO r2_feed_sync VALUES (1, ?, ?, ?, ?) ON CONFLICT(singleton) DO UPDATE SET "
                        "url=excluded.url, digest=excluded.digest, error=excluded.error, retry_at=excluded.retry_at",
                        (url, digest, error, int(self.clock()) + R2_RELEASE_RETRY_SECONDS if error else 0))
+            if not error:
+                # Only retire revisions superseded by a verified RSS upload.
+                # The pending cleanup rows survive restarts and failed feed checks.
+                pending = db.execute("SELECT digest_date, MAX(revision) FROM r2_local_cleanup "
+                                     "GROUP BY digest_date").fetchall()
+                for day, revision in pending:
+                    self._retire_releases(db, day, revision)
         if not error:
             self._clean_uploaded_audio()
+            self._clean_retired_audio(distribution)
+
+    @staticmethod
+    def _retire_releases(db, day, revision):
+        # Enqueue in the publication transaction. Only touch files after commit.
+        db.execute("""
+            INSERT OR IGNORE INTO retired_audio (digest_date, revision, audio_url, destination)
+            SELECT digest_date, revision, COALESCE(json_extract(published, '$.audio_url'), ''),
+                   COALESCE(json_extract(published, '$.r2_destination'), '')
+            FROM releases WHERE digest_date=? AND revision<?
+        """, (day, revision))
+        db.execute("DELETE FROM releases WHERE digest_date=? AND revision<?", (day, revision))
+
+    def _clean_retired_audio(self, distribution):
+        # Do not hold a database write lock during R2 I/O.
+        with self.database() as db:
+            rows = db.execute("""
+                SELECT r.*, e.guid FROM retired_audio r JOIN episodes e USING (digest_date)
+                WHERE r.retry_at<=? AND r.revision < json_extract(e.published, '$.revision')
+                ORDER BY r.retry_at, r.digest_date LIMIT 10
+            """, (int(self.clock()),)).fetchall()
+        for row in rows:
+            day, revision = row["digest_date"], row["revision"]
+            try:
+                if date.fromisoformat(day).isoformat() != day or revision < 1:
+                    raise ValueError("invalid revision")
+                folder = self.root / "episodes" / day
+                if folder.is_symlink():
+                    raise OSError("unsafe episode directory")
+                (folder / f"revision-{revision}.mp3").unlink(missing_ok=True)
+                if row["audio_url"]:
+                    delete_replaced_episode(distribution, row["guid"], revision,
+                                            row["audio_url"], row["destination"])
+            except (OSError, PodcastStorageError, ValueError) as error:
+                logger.warning("Podcast %s revision %s cleanup pending: %s", day, revision, error)
+                with self.database() as db:
+                    db.execute("UPDATE retired_audio SET retry_at=? WHERE digest_date=? AND revision=?",
+                               (int(self.clock()) + R2_RELEASE_RETRY_SECONDS, day, revision))
+            else:
+                with self.database() as db:
+                    db.execute("DELETE FROM retired_audio WHERE digest_date=? AND revision=?", (day, revision))
 
     def _clean_uploaded_audio(self):
         with self.database() as db:

@@ -1,19 +1,18 @@
 """Authenticated TTS APIs; browser requests never carry provider credentials."""
 import hashlib
 import re
-import tempfile
 from datetime import date
 from itertools import chain
-from pathlib import Path
 
 from flask import Blueprint, Response, g, jsonify, request, send_file
 
 from ai_access import access
+from model_catalog import tts_models
 from auth import require_role
 from models import get_system_ai_config
 from tts_cache import cache
 from tts_service import (TTSError, configured, digest_listening_text, get_config,
-                         listening_text, public_config, reading_content, save_config, synthesize)
+                         listening_text, public_config, reading_content, save_config, preview_speech)
 
 
 def register_tts_routes(app, load_article, load_result, namespace, load_digest):
@@ -107,6 +106,14 @@ def register_tts_routes(app, load_article, load_result, namespace, load_digest):
         value = request.headers.get("X-TTS-Listener")
         return listener_id(value) if value is not None else None
 
+    @bp.post("/admin/tts-config/models")
+    @require_role("admin")
+    def tts_config_models():
+        try:
+            return jsonify({"models": tts_models(request.get_json(silent=True), get_config())})
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
     @bp.route("/admin/tts-config", methods=["GET", "PUT"])
     @require_role("admin")
     def config():
@@ -120,12 +127,12 @@ def register_tts_routes(app, load_article, load_result, namespace, load_digest):
     @bp.route("/admin/tts-test", methods=["POST"])
     @require_role("admin")
     def test():
-        settings = {**get_config(), "enabled": True}
-        # Test uses saved credentials but can run before enabling the service.
-        with tempfile.TemporaryDirectory(prefix="raynews-tts-test-") as directory:
-            target = Path(directory) / "test.mp3"
-            synthesize(settings, "你好，欢迎使用 RayNews。语音阅读服务连接正常。", target, max_bytes=2 * 1024 * 1024)
-            return Response(target.read_bytes(), mimetype="audio/mpeg")
+        data = request.get_json(silent=True) if request.get_data() else {}
+        try:
+            audio = preview_speech(data, "你好，欢迎使用 RayNews。语音阅读服务连接正常。")
+            return Response(audio, mimetype="audio/mpeg")
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
 
     @bp.route("/ai/tts/<int:article_id>", methods=["POST"])
     @require_role("user", "admin")

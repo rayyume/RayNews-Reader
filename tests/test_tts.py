@@ -2,6 +2,8 @@
 import base64
 import json
 import sqlite3
+import subprocess
+import shutil
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -61,8 +63,17 @@ def enable(client, admin, user):
     models.set_user_settings(user, view_tts=1)
 
 
-def test_podcast_voice_is_independent_and_test_never_creates_an_episode(app, monkeypatch, tmp_path):
-    import podcast_routes
+@pytest.fixture(scope="module")
+def preview_mp3(tmp_path_factory):
+    if not shutil.which("ffmpeg"):
+        pytest.skip("FFmpeg required for voice preview")
+    path = tmp_path_factory.mktemp("preview") / "sample.mp3"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.4",
+                    "-c:a", "libmp3lame", str(path)], check=True)
+    return path.read_bytes()
+
+
+def test_podcast_voice_is_independent_and_test_never_creates_an_episode(app, monkeypatch, tmp_path, preview_mp3):
     client, admin, reader, user, _ = app
     monkeypatch.setattr(web_server, 'DATA_DIR', str(tmp_path))
     enable(client, admin, user)
@@ -92,11 +103,11 @@ def test_podcast_voice_is_independent_and_test_never_creates_an_episode(app, mon
         assert config['authorization'] == 'Bearer podcast-test'
         assert config['speed'] == 1.25 and '测试' in text
         assert text.endswith("接下来一起回顾过去二十四小时全球新闻资讯，听听过去一天发生了什么。")
-        target.write_bytes(MP3)
+        target.write_bytes(preview_mp3)
 
-    monkeypatch.setattr(podcast_routes, 'synthesize', sample)
+    monkeypatch.setattr(tts_service, 'synthesize', sample)
     response = client.post(test, headers=admin)
-    assert response.data == MP3 and response.mimetype == 'audio/mpeg'
+    assert response.data == preview_mp3 and response.mimetype == 'audio/mpeg'
     assert response.headers['Cache-Control'] == 'private, no-store'
     assert client.get('/admin/podcast/episodes', headers=admin).json == {'episodes': []}
 
@@ -938,7 +949,8 @@ def test_admin_can_configure_optional_kokoro_parameters(app, tmp_path, monkeypat
 
 
 @pytest.mark.parametrize('legacy_format', ['opus','flac','wav','pcm'])
-def test_legacy_audio_formats_fall_back_to_mp3(app, monkeypatch, legacy_format):
+def test_legacy_audio_formats_fall_back_to_mp3(app, monkeypatch, legacy_format, preview_mp3):
+    monkeypatch.setitem(globals(), "MP3", preview_mp3)
     client, admin, user_headers, user, cache = app
     enable(client, admin, user)
     legacy_config = {**tts_service.get_config(), 'response_format':legacy_format,
@@ -1013,3 +1025,101 @@ def test_mixed_article_switches_voice_without_ai_and_falls_back_once(app, monkey
     assert attempts == (list("zazzzz") if rejected else list("zazaz"))
     assert "".join(completed) == listening_text("原始标题", body)[0].replace("2.8%", "百分之二点八")
     assert client.post("/ai/tts/1", headers=headers).json["id"] == result["id"]
+
+
+def test_model_catalogs_are_admin_only_and_keep_credentials_scoped(app, monkeypatch):
+    client, admin, reader, _, _ = app
+    base = "https://gateway.example.test/v1"
+    models.set_system_ai_config(endpoint=base, api_key="chat-secret")
+    tts_service.save_config(dict(endpoint=base, username="reader", password="reader-secret"))
+    tts_service.save_podcast_config(dict(endpoint=base, auth_type="authorization", authorization="Bearer show-secret"))
+    calls = []
+
+    def get(url, **options):
+        assert url == base + "/models" and options["max_redirects"] == 0
+        calls.append(options["headers"])
+        result = requests.Response()
+        result.status_code = 200
+        result._content = b'{"data":[{"id":"voice-custom"},{"id":"chat-pro"},{"id":"voice-custom"}]}'
+        result._content_consumed = True
+        return result
+
+    monkeypatch.setattr("model_catalog.safe_get", get)
+    for path, auth, expected in (
+        ("system-ai-config", {"provider_type": "openai"}, {"Authorization": "Bearer chat-secret"}),
+        ("system-ai-config", {"provider_type": "claude", "api_key": "fresh-key"},
+         {"x-api-key": "fresh-key", "anthropic-version": "2023-06-01"}),
+        ("tts-config", {"auth_type": "basic", "username": "reader"},
+         {"Authorization": "Basic " + base64.b64encode(b"reader:reader-secret").decode()}),
+        ("podcast/tts-config", {"auth_type": "authorization"}, {"Authorization": "Bearer show-secret"}),
+    ):
+        url = "/admin/" + path + "/models"
+        data = {"endpoint": base, **auth}
+        before = len(calls)
+        assert client.post(url, headers=reader, json=data).status_code == 403
+        changed = {**data, "endpoint": "https://elsewhere.example.test/v1", "api_key": ""}
+        assert client.post(url, headers=admin, json=changed).status_code == 400
+        assert client.post(url, headers=admin, json=[]).status_code == 400
+        assert len(calls) == before
+        response = client.post(url, headers=admin, json=data)
+        assert response.json == {"models": ["chat-pro", "voice-custom"]}
+        assert "no-store" in response.headers["Cache-Control"]
+        assert calls[-1] == expected
+    assert models.get_system_ai_config()["api_key"] == "chat-secret"
+    for path in ("/admin/tts-config", "/admin/podcast/tts-config"):
+        assert client.put(path, headers=admin, json={"model": "voice-custom"}).json["model"] == "voice-custom"
+        assert client.get(path, headers=admin).json["model"] == "voice-custom"
+
+
+def test_catalog_failure_does_not_echo_provider_response(app, monkeypatch):
+    client, admin, *_ = app
+    def fail(*args, **kwargs):
+        raise requests.ConnectionError("secret in provider response")
+    monkeypatch.setattr("model_catalog.safe_get", fail)
+    result = client.post("/admin/system-ai-config/models", headers=admin,
+                         json={"endpoint": "https://gateway.example.test", "api_key": "test-key"})
+    assert "手动填写" in result.json["error"] and "secret" not in result.json["error"]
+
+
+@pytest.mark.parametrize("url, config_key", [
+    ("/admin/tts-test", tts_service.CONFIG_KEY),
+    ("/admin/podcast/test", tts_service.PODCAST_CONFIG_KEY),
+])
+def test_preview_uses_draft_without_persisting_secrets(app, monkeypatch, preview_mp3, url, config_key):
+    client, admin, reader, *_ = app
+    base = "https://voice.example.test/v1"
+    before = tts_service.save_config(dict(endpoint=base, auth_type="authorization", authorization="Bearer old"),
+                                     config_key=config_key)
+    calls = []
+
+    def post(endpoint, **kwargs):
+        calls.append((endpoint, kwargs))
+        result = ProviderResponse()
+        result.iter_content = lambda size: [preview_mp3]
+        return result
+
+    monkeypatch.setattr(tts_service, "safe_post", post)
+    draft = dict(model="gateway/custom", speed=1.5, voice="new", authorization="")
+    assert client.post(url, json=draft, headers=reader).status_code == 403
+    assert client.post(url, json={**draft, "speed": 5}, headers=admin).status_code == 400
+    assert client.post(url, json={**draft, "clear_authorization": True}, headers=admin).status_code == 400
+    other = "https://other.example.test/v1"
+    assert client.post(url, json={**draft, "endpoint": other}, headers=admin).status_code == 400
+    assert not calls
+    result = client.post(url, json=draft, headers=admin)
+    assert result.data == preview_mp3 and "no-store" in result.headers["Cache-Control"]
+    endpoint, req = calls.pop()
+    assert endpoint == base + "/audio/speech"
+    assert req["json"]["model"] == draft["model"] and req["json"]["speed"] == 1.5
+    assert req["json"]["voice"] == "new" and req["headers"]["Authorization"] == "Bearer old"
+    draft.update(endpoint=other, authorization="Bearer temp")
+    assert client.post(url, json=draft, headers=admin).status_code == 200
+    endpoint, req = calls.pop()
+    assert endpoint == other + "/audio/speech" and req["headers"]["Authorization"] == "Bearer temp"
+    monkeypatch.setattr(tts_service, "safe_post", lambda *args, **kwargs: ProviderResponse())
+    assert client.post(url, json=draft, headers=admin).json["code"] == "TTS_INVALID_AUDIO"
+    monkeypatch.setattr(ProviderResponse, "status_code", 422)
+    error = client.post(url, json=draft, headers=admin)
+    assert error.status_code == 502 and error.json["code"] == "TTS_INCOMPATIBLE"
+    assert "Bearer" not in error.get_data(as_text=True)
+    assert before == tts_service.get_config(config_key=config_key)

@@ -16,7 +16,7 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
     if width == 390:
         page.set_viewport_size({"width": width, "height": 844})
     schedule = {"enabled": False, "generate_at": "08:15"}
-    asr = {"endpoint": "", "has_api_key": False}
+    asr = {"endpoint": "", "has_api_key": False, "model": ""}
     reject_tuning = False
     voice = {**DEFAULT_CONFIG, "has_authorization": False, "has_password": False, "available": False}
     voice_writes, test_requests, episodes = [], [], []
@@ -34,18 +34,21 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
     def route(handler):
         request = handler.request
         assert request.headers["authorization"] == "Bearer mock"
-        if request.url.endswith("/asr-config/test"):
+        if request.url.endswith("/asr-config/models"):
+            assert request.method == "POST"
+            handler.fulfill(json={"models": ["sensevoice", "whisper-1"]})
+        elif request.url.endswith("/asr-config/test"):
             assert request.method == "POST" and not request.post_data
             handler.fulfill(json={"ok": True, "timestamps": 12})
         elif request.url.endswith("/asr-config"):
             if request.method == "PUT":
                 body = request.post_data_json
                 if body == {"clear": True}:
-                    asr.update(endpoint="", has_api_key=False)
+                    asr.update(endpoint="", has_api_key=False, model="")
                     schedule["speech_tuning"] = False
                 else:
-                    assert body == {"endpoint": "https://asr.example.test/v1", "api_key": "test-key"}
-                    asr.update(endpoint=body["endpoint"], has_api_key=True)
+                    assert body == {"endpoint": "https://asr.example.test/v1", "api_key": "test-key", "model": "sensevoice"}
+                    asr.update(endpoint=body["endpoint"], has_api_key=True, model=body["model"])
             handler.fulfill(json=asr)
         elif request.url.endswith("/settings"):
             if request.method == "PATCH":
@@ -88,8 +91,8 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
             release_tests.append(request.url)
             handler.fulfill(json={"ok": True, "public_verified": True})
         elif request.url.endswith("/test"):
-            assert request.method == "POST" and not request.post_data
-            test_requests.append(dict(voice))
+            assert request.method == "POST"
+            test_requests.append(request.post_data_json)
             handler.fulfill(body=wave_bytes.getvalue(), content_type="audio/wav")
         else:
             episodes.append(request.url)
@@ -132,6 +135,11 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
         key = page.locator("#podcastAsrKey")
         endpoint.fill("https://asr.example.test/v1")
         key.fill("test-key")
+        model = page.locator("#podcastAsrModel")
+        expect(model).to_have_value("")
+        page.locator("#podcastAsrForm").get_by_role("button", name="获取模型列表").click()
+        page.locator("#podcastAsrChoices").select_option("sensevoice")
+        expect(model).to_have_value("sensevoice")
         test_asr = page.get_by_role("button", name="测试 ASR")
         expect(test_asr).to_be_disabled()
         expect(tuning).to_be_disabled()
@@ -158,6 +166,7 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
         page.once("dialog", lambda dialog: dialog.accept())
         page.locator("#podcastAsrReset").click()
         expect(endpoint).to_have_value("")
+        expect(model).to_have_value("")
         expect(tuning).not_to_be_checked()
         expect(tuning).to_be_disabled()
         expect(test_asr).to_be_disabled()
@@ -176,6 +185,15 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
         page.locator("#podcastTtsInputs .tts-normalization summary").click()
         page.locator("#podcastTtsNormalizationDefault").uncheck()
         page.locator("#podcastTtsUnitNormalization").check()
+        page.locator("#podcastTtsModel").fill("custom-voice")
+        expect(page.locator("#podcastTtsCompatibility")).to_be_visible()
+        page.locator("#podcastTtsTest").click()
+        expect(page.locator("#podcastTtsStatus")).to_have_text("测试成功。")
+        assert not voice_writes and test_requests[0]["model"] == "custom-voice"
+        assert test_requests[0]["authorization"] == "Bearer test-token"
+        assert test_requests[0]["speed"] == 1.23
+        page.locator("#podcastTtsModel").fill("kokoro")
+        expect(page.locator("#podcastTtsCompatibility")).to_be_hidden()
         page.get_by_role("button", name="保存语音设置").click()
         expect(page.locator("#podcastTtsStatus")).to_have_text("Podcast 语音设置已保存。")
         expect(page.locator("#podcastTtsAuthorization")).to_have_value("")

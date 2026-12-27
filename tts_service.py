@@ -7,6 +7,9 @@ import math
 import os
 import re
 import socket
+import subprocess
+import tempfile
+import wave
 import time
 import uuid
 from contextlib import ExitStack, nullcontext
@@ -80,8 +83,7 @@ def public_config(config):
             "has_authorization": bool(config.get("authorization")), "available": configured(config)}
 
 
-def save_config(data, *, config_key=CONFIG_KEY):
-    from models import get_db
+def _merge_config(data, saved):
     allowed = set(DEFAULT_CONFIG) - {"revision"}
     clears = {"clear_password", "clear_authorization"}
     if not isinstance(data, dict) or set(data) - allowed - clears:
@@ -107,41 +109,52 @@ def save_config(data, *, config_key=CONFIG_KEY):
             type(value) is not bool for value in options.values()
         ):
             raise ValueError("文本规范化选项无效")
+    config = saved.copy()
+    for key, value in data.items():
+        if key in allowed and (key not in {"password", "authorization"} or value):
+            config[key] = value.strip() if isinstance(value, str) and key != "password" else value
+    for key in ("password", "authorization"):
+        if data.get("clear_" + key):
+            config[key] = ""
+    if config["auth_type"] not in {"basic", "authorization"}:
+        raise ValueError("请选择 Basic Auth 或自定义 Authorization")
+    if ":" in config["username"]:
+        raise ValueError("Basic Auth 用户名不能包含冒号")
+    speed = config["speed"]
+    if type(speed) not in {int, float} or not math.isfinite(speed) or not 0.25 <= speed <= 4:
+        raise ValueError("合成语速应在 0.25 到 4 之间")
+    volume = config["volume_multiplier"]
+    if volume is not None and (type(volume) not in {int, float} or not math.isfinite(volume) or volume < 0):
+        raise ValueError("音量倍数必须是非负数字")
+    if config["response_format"] != "mp3":
+        raise ValueError("语音播放仅支持 MP3 格式")
+    if config["download_format"] not in {None, "mp3"}:
+        raise ValueError("语音下载仅支持 MP3 格式")
+    for key in ("endpoint", "model", "voice"):
+        if len(config[key]) > 512 or (config["enabled"] and not config[key]):
+            raise ValueError("请填写服务地址、模型和音色")
+    if config["endpoint"]:
+        config["endpoint"] = validate_ai_endpoint_base_url(assert_ai_endpoint_url(config["endpoint"])).rstrip("/")
+    # Never carry a stored secret to a new endpoint or Basic Auth username.
+    if config["endpoint"] != saved["endpoint"].rstrip("/"):
+        for key in ("password", "authorization"):
+            if not data.get(key):
+                config[key] = ""
+    if config["username"] != saved["username"] and not data.get("password"):
+        config["password"] = ""
+    if config["enabled"] and not configured(config):
+        raise ValueError("启用语音服务前请填写完整的鉴权信息")
+    return config
+
+
+def save_config(data, *, config_key=CONFIG_KEY):
+    from models import get_db
     # Serialize read/merge/write so saving unrelated fields cannot overwrite a
     # concurrent credential rotation. Empty secret fields preserve saved values.
     db = get_db()
     db.execute("BEGIN IMMEDIATE")
     try:
-        config = get_config(config_key=config_key)
-        for key, value in data.items():
-            if key in allowed and (key not in {"password", "authorization"} or value):
-                config[key] = value.strip() if isinstance(value, str) and key != "password" else value
-        for key in ("password", "authorization"):
-            if data.get("clear_" + key):
-                config[key] = ""
-        if config["auth_type"] not in {"basic", "authorization"}:
-            raise ValueError("请选择 Basic Auth 或自定义 Authorization")
-        if ":" in config["username"]:
-            raise ValueError("Basic Auth 用户名不能包含冒号")
-        speed = config["speed"]
-        if type(speed) not in {int, float} or not math.isfinite(speed) or not 0.25 <= speed <= 4:
-            raise ValueError("合成语速应在 0.25 到 4 之间")
-        volume = config["volume_multiplier"]
-        if volume is not None and (type(volume) not in {int, float} or not math.isfinite(volume) or volume < 0):
-            raise ValueError("音量倍数必须是非负数字")
-        if config["model"] not in {"kokoro", "tts-1", "tts-1-hd"}:
-            raise ValueError("不支持的语音模型")
-        if config["response_format"] != "mp3":
-            raise ValueError("语音播放仅支持 MP3 格式")
-        if config["download_format"] not in {None, "mp3"}:
-            raise ValueError("语音下载仅支持 MP3 格式")
-        for key in ("endpoint", "model", "voice"):
-            if len(config[key]) > 512 or (config["enabled"] and not config[key]):
-                raise ValueError("请填写服务地址、模型和音色")
-        if config["endpoint"]:
-            config["endpoint"] = validate_ai_endpoint_base_url(assert_ai_endpoint_url(config["endpoint"])).rstrip("/")
-        if config["enabled"] and not configured(config):
-            raise ValueError("启用语音服务前请填写完整的鉴权信息")
+        config = _merge_config(data, get_config(config_key=config_key))
         config["revision"] = uuid.uuid4().hex
         db.execute("INSERT INTO app_state(key,value,updated_at) VALUES(?,?,datetime('now')) "
                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
@@ -401,3 +414,38 @@ def synthesize(config, text, target: Path | None, *, max_bytes=64 * 1024 * 1024,
         raise
     except (requests.RequestException, ValueError, OSError):
         raise TTSError("TTS_UPSTREAM_ERROR", "语音服务暂时不可用，请稍后重试", 502) from None
+
+
+def preview_speech(data, text, *, config_key=CONFIG_KEY):
+    """Validate and render a fixed sample without modifying the saved profile."""
+    saved = get_config(config_key=config_key)
+    if data == {} and not configured({**saved, "enabled": True}):
+        raise TTSError("TTS_UNAVAILABLE", "请填写服务地址、模型、音色和鉴权信息", 409)
+    if not isinstance(data, dict) or "enabled" in data:
+        raise ValueError("试听配置格式无效")
+    config = _merge_config({**data, "enabled": True}, saved)
+    with tempfile.TemporaryDirectory(prefix="raynews-voice-test-") as folder:
+        mp3 = Path(folder) / "test.mp3"
+        try:
+            synthesize(config, text, mp3, max_bytes=2 * 1024 * 1024)
+        except TTSError as exc:
+            if exc.upstream_status in (400, 404, 405, 415, 422):
+                raise TTSError("TTS_INCOMPATIBLE", "请检查模型、音色和服务地址是否支持 /audio/speech",
+                               502, exc.admin_detail) from None
+            raise
+        # Force the MP3 demuxer and a local input. A success status and ID3
+        # header alone do not establish that the returned audio can be played.
+        decoded = Path(folder) / "test.wav"
+        try:
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+                            "-f", "mp3", "-i", str(mp3), "-map", "0:a:0", "-ac", "1", "-ar", "16000",
+                            "-c:a", "pcm_s16le", "-t", "90", str(decoded)],
+                           check=True, capture_output=True, timeout=15)
+            with wave.open(str(decoded), "rb") as wav:
+                if wav.getnframes() < 1600 or not any(wav.readframes(wav.getnframes())):
+                    raise ValueError
+        except FileNotFoundError:
+            raise TTSError("TTS_PREVIEW_UNAVAILABLE", "服务器缺少 FFmpeg，无法验证测试音频", 503) from None
+        except (subprocess.SubprocessError, wave.Error, EOFError, ValueError):
+            raise TTSError("TTS_INVALID_AUDIO", "测试音频无法解码或没有声音，请检查模型和 MP3 输出设置") from None
+        return mp3.read_bytes()
