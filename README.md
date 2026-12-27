@@ -89,7 +89,7 @@ docker compose up -d
 | `DATA_DIR` | `/app/data` | 数据目录 |
 | `RESEND_API_KEY` | 空 | 邮件服务，配置后才启用邀请码、注册和每日总结邮件 |
 | `RAYNEWS_ADMIN_EMAIL` | 首个管理员邮箱 | 接收邀请码申请、注册通知和清理结果 |
-| `RAYNEWS_FROM_EMAIL` | `onboarding@resend.dev` | 发件人地址，正式使用建议换成已验证域名 |
+| `RAYNEWS_FROM_EMAIL` | 空 | 发送邮件时必填，请使用已验证域名 |
 | `IMAGE_CACHE_MAX_MB` | `5120` | 图片缓存容量上限，收藏文章的图片不计入 |
 | `TTS_WORKERS` | `2` | 同时生成的语音数量（1–8） |
 | `TTS_CACHE_MAX_MB` | `256` | 语音临时文件容量上限（64–2048） |
@@ -158,6 +158,12 @@ volumes:
 ```
 
 `/app/data` 里是文章数据库、用户与 AI 设置、登录密钥、头像、图片缓存和抓取状态。**升级或重建容器必须保留整个目录**，备份也是备份这一个目录。语音临时文件存放在容器内的临时路径，不进入 `/app/data`，不需要备份。
+
+## 升级到 6.3.1
+
+- 使用邮件通知的部署请在升级前确认已设置 RESEND_API_KEY 和 RAYNEWS_FROM_EMAIL。缺少发件人会停止发送邮件，包括邀请申请和每日总结。
+- 图片直连失败后默认继续使用 wsrv.nl，原图 URL 会发送给该服务。设置 RAYNEWS_WSRV_FALLBACK=false 可关闭。
+- Podcast 语音识别调优默认关闭。启用前请单独配置 ASR 地址和密钥，点击「测试 ASR」确认支持 SenseVoice 逐字时间戳。
 
 ## 从 v5 升级
 

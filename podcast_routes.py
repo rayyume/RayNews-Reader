@@ -8,11 +8,12 @@ from tempfile import TemporaryDirectory
 from flask import Response, jsonify, redirect, request, send_file, url_for
 
 from auth import require_role
-from podcast_audio import AUDIO_MIME, AudioError, storage_probe_audio
+from podcast_audio import AUDIO_MIME, AudioError, PodcastAudio, storage_probe_audio
 from podcast_feed import rss_feed, rss_owner_email, show_notes
 from podcast_jobs import PodcastError, generate_at
 from podcast_script import INTRO_TRANSITION
 from podcast_storage import PodcastStorageError, r2_configured, r2_credentials_configured, r2_feed_url, test_bucket
+from podcast_tuning import probe_recognition
 from public_urls import public_site_origin
 from tts_service import TTSError, configured, get_podcast_config, public_config, save_podcast_config, synthesize
 
@@ -104,6 +105,39 @@ def register_podcast_routes(app, jobs):
             return response(public_config(config))
         except ValueError as exc:
             return response({"error": str(exc)}, 400)
+
+    @app.route("/admin/podcast/asr-config", methods=["GET", "PUT"])
+    @require_role("admin")
+    def podcast_asr_config():
+        updates = request.get_json(silent=True) if request.method == "PUT" else None
+        if request.method == "PUT" and not isinstance(updates, dict):
+            return response({"error": "语音识别设置格式无效"}, 400)
+        try:
+            return response(jobs().asr_settings(updates))
+        except PodcastError as exc:
+            return response({"error": str(exc)}, 400)
+
+    @app.post("/admin/podcast/asr-config/test")
+    @require_role("admin")
+    def podcast_asr_test():
+        service = jobs()
+        asr = service._asr_config()
+        if not asr:
+            return response({"error": "请先保存 ASR 服务地址和 API 密钥"}, 409)
+        voice = get_podcast_config()
+        if not configured(voice):
+            return response({"error": "请先保存并启用 Podcast 语音设置，用于合成测试短句"}, 409)
+        text = "大家好，欢迎收听今天的新闻。"
+        try:
+            with TemporaryDirectory(prefix="raynews-asr-test-") as folder:
+                root = Path(folder)
+                path = PodcastAudio(root, {}, voice)._speech(root, text, attempts=1)
+                count = probe_recognition(asr, path, text)
+                return response({"ok": True, "timestamps": count})
+        except (AudioError, OSError):
+            return response({"error": "测试短句合成失败，请先测试 Podcast 语音服务"}, 502)
+        except ValueError as exc:
+            return response({"error": str(exc)}, 502)
 
     @app.route("/admin/podcast/distribution", methods=["GET", "PUT"])
     @require_role("admin")

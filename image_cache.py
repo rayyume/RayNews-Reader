@@ -212,7 +212,7 @@ def _remote_image_candidates(url: str) -> list[str]:
                 rss_parsed = inner_parsed._replace(netloc="rssfile.sspai.com")
                 candidates.append(urllib.parse.urlunparse(rss_parsed))
             candidates.append(inner_url)
-    elif hostname:
+    elif hostname and os.environ.get("RAYNEWS_WSRV_FALLBACK", "").strip().lower() in {"", "1", "true", "yes", "on"}:
         candidates.append("https://wsrv.nl/?url=" + urllib.parse.quote(url, safe=""))
     return list(dict.fromkeys(candidates))
 

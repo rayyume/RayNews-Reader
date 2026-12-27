@@ -9,7 +9,7 @@ from typing import NamedTuple
 from digest_facts import normalize_repeated_units
 from tts_service import _plain_line
 from speech_rules import (
-    _ALIASES, _CURRENCIES, _DATE, _DIGITS, _DIGIT_MAP, _NUMBER, _SIGNED, _TIME,
+    PROTECTED_NAME, _ALIASES, _CURRENCIES, _DATE, _DIGITS, _DIGIT_MAP, _NUMBER, _SIGNED, _TIME,
     _UNITS, _date, _number, _ratio, _time,
 )
 
@@ -32,7 +32,7 @@ def _lexicon(text: str, aliases: dict[str, str]) -> str:
 
 
 _DECIMAL = rf"[正负]?(?:[百千万]分之)?[{_DIGITS}十百千万亿]+点[{_DIGITS}]+"
-_MEASURE = r"(?:个百分点|个基点|(?:万亿|亿|万)?(?:美元|港元|日元|欧元|英镑|元)|公里|千克|吉瓦|摄氏度)"
+_MEASURE = r"(?:个百分点|个基点|(?:万亿|亿|万)?(?:美元|港元|日元|欧元|英镑|元)|公里|千克|吉瓦|摄氏度|公顷|平方米|平方公里|号线)"
 _CHANGE = r"(?:回升|回落|上升|下降|上涨|下跌|增长|减少|提高|降低|提升|下调|上调|增加|下滑|扩大|收窄|升|降)"
 
 
@@ -52,7 +52,7 @@ def _decimal_phrasing(text: str) -> str:
 
 def _large_amount(m: re.Match) -> str:
     # One decimal place is exactly thousands of the next smaller unit.
-    scale = "万" if m[3] == "亿" else "亿"
+    scale = {"万": "", "亿": "万", "万亿": "亿"}[m[3]]
     digit = "两" if m[2] == "2" else m[2].translate(_DIGIT_MAP)
     return _number(m[1]) + m[3][0] + digit + "千" + scale
 
@@ -70,11 +70,21 @@ def prepare_spoken(text: str, aliases: dict[str, str] | None = None, *, number_m
     text = re.sub(r"(歼|轰|运|直|歼轰)[-‐‑](?=\d)", r"\1", text)
     text = _DATE.sub(_date, text)
     text = re.sub(r"(?<![\d.])((?:19|20)\d{2})(?=\s*(?:财)?年)", lambda m: m[1].translate(_DIGIT_MAP), text)
+    text = re.sub(r"(?<![\d.])((?:19|20)\d{2})(?:\s*[-–—~至到]\s*((?:19|20)\d{2}))?(?=\s*款)",
+                  lambda m: m[1].translate(_DIGIT_MAP) + ("到" + m[2].translate(_DIGIT_MAP) if m[2] else ""), text)
+    if "发卡" not in (aliases or {}):
+        text = re.sub(r"发卡(?=与受理|和受理)", "发行卡片", text)
+        text = re.sub(r"发卡(?=机构|银行|业务)", "卡片发行", text)
     text = _TIME.sub(_time, text)
     text = re.sub(rf"({_SIGNED})\s*[%‰‱]?\s*[-–—~至到]\s*({_SIGNED})\s*([%‰‱])",
                   lambda m: f"{_ratio(m[1], m[3])}到{_ratio(m[2], m[3])}", text)
     text = re.sub(rf"({_SIGNED})\s*([%‰‱])", lambda m: _ratio(m[1], m[2]), text)
     if number_mode == "expand":
+        text = re.sub(
+            r"(?<!\d,)(?<![\d.到至~–—-])([1-9][0-9]{0,3})\.([1-9])\s*(万亿|亿|万)"
+            r"(?=(?:名|人|个?参数|个?词元)(?!\s*[到至~–—-]))",
+            _large_amount, text,
+        )
         text = re.sub(
             r"(?<!\d,)(?<![\d.到至~–—-])([1-9][0-9]{0,3})\.([1-9])\s*(万亿|亿)"
             r"(?=(?:美元|港元|日元|欧元|英镑|元)(?!\s*[到至~–—-]))",
@@ -127,10 +137,26 @@ def prepare_spoken(text: str, aliases: dict[str, str] | None = None, *, number_m
     text = re.sub(r"[,，]+(?=[。！？.!?])|(?<=[。！？.!?])[,，]+", "", text)
     text = re.sub(r"[,，]+", "，", text)
     text = re.sub(r"(?<=[\u3400-\u9fff]) +(?=[\u3400-\u9fff])", "", text)
-    return _decimal_phrasing(text.strip(" ,，"))
+    return _decimal_phrasing(normalize_repeated_units(text.strip(" ,，")))
+
+
+# A request containing only one of these units can be timed without guessing
+# word positions from character counts. Do not isolate ordinary short numbers.
+_CONTIGUOUS = re.compile(
+    rf"(?:{_DECIMAL}|[0-9]+\.[0-9]+){_MEASURE}"
+    rf"|[正负]?(?:[百千万]分之)[{_DIGITS}十百千万亿]+点[{_DIGITS}]+"
+    rf"|(?:[\u3400-\u9fff]{{2,3}}地铁|地铁|轨道交通)?[{_DIGITS}十百0-9]+号线"
+    r"|全国社会保障基金(?:境内投资管理办法)?"
+    r"|(?:[A-Z] ){2,4}[A-Z] [一二三四五六七八九十零]+(?:点[一二三四五六七八九零]+)*"
+)
+
+
+def contiguous(text):
+    return bool(_CONTIGUOUS.fullmatch(text.rstrip("。，！？；")))
 
 
 _SPOKEN_GROUP = re.compile(
+    _CONTIGUOUS.pattern + "|" + PROTECTED_NAME + "|" +
     rf"[正负]?(?:[百千万]分之)?[零〇一二两三四五六七八九十百千万亿点\d]+(?:\.\d+)*(?:{_MEASURE}|财年|年|月|日|人民币|票|家|人)?"
     r"|人工智能|半导体制造设备|[A-Za-z]+(?: +[A-Za-z]+)*"
 )
@@ -141,7 +167,12 @@ class SpeechPhrase(NamedTuple):
     boundary: str
 
 
-def speech_phrases(text: str, maximum: int = 340) -> list[SpeechPhrase]:
+def _linked_spans(text, hints):
+    return [(m.start(), m.end()) for phrase in hints if phrase
+            for m in re.finditer(re.escape(phrase), text)]
+
+
+def speech_phrases(text: str, maximum: int = 340, hints=()) -> list[SpeechPhrase]:
     """Group complete sentences and split an oversized sentence at a clause."""
     text = text.strip()
     chunks = []
@@ -165,11 +196,17 @@ def speech_phrases(text: str, maximum: int = 340) -> list[SpeechPhrase]:
             boundary = "forced"
             words = [m.end() for m in re.finditer(r"\s+", text[:maximum])]
             cut = words[-1] if words and words[-1] >= maximum // 2 else maximum
-            for group in _SPOKEN_GROUP.finditer(text):
-                if group.start() >= cut:
-                    break
-                if group.end() > cut and group.start() > 0:
-                    cut = group.start()
+            spans = _linked_spans(text, hints)
+            spans.extend(m.span() for m in _SPOKEN_GROUP.finditer(text))
+            merged = []
+            for start, end in sorted(spans):
+                if merged and start < merged[-1][1]:
+                    merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+                else:
+                    merged.append((start, end))
+            for start, end in merged:
+                if start < cut < end:
+                    cut = start or end
                     break
         chunk, text = text[:cut].strip(), text[cut:].lstrip()
         if chunk.endswith("；"):
@@ -178,6 +215,43 @@ def speech_phrases(text: str, maximum: int = 340) -> list[SpeechPhrase]:
     if text:
         chunks.append(SpeechPhrase(text if text[-1] in _FINAL else text + "。", "sentence"))
     return chunks
+
+
+def _boundary(text):
+    if text[-1] in "。！？":
+        return "sentence"
+    if text[-1] == "；":
+        return "semicolon"
+    return "clause" if text[-1] in _FINAL else "forced"
+
+
+def broadcast_phrases(text, maximum, hints=()):
+    """Anchor a few high-risk units to their own WAV. Never strand punctuation or a short suffix."""
+    result = []
+    for phrase in speech_phrases(text, maximum, hints):
+        start = 0
+        linked = _linked_spans(phrase.text, hints)
+        for match in _CONTIGUOUS.finditer(phrase.text):
+            if any(l < match.start() < r or l < match.end() < r for l, r in linked):
+                continue
+            before = phrase.text[start:match.start()].rstrip()
+            end = match.end()
+            while end < len(phrase.text) and phrase.text[end] in _FINAL:
+                end += 1
+            rest = phrase.text[end:].strip()
+            if (before and len(before) < 4) or (rest and len(rest) < 4):
+                continue
+            # Keep baselines with their predicate, even if their unit is long.
+            if before.endswith(("比", "从", "由", "与", "的", "至", "为")) or rest.startswith(("相比", "升至", "降至")):
+                continue
+            if before:
+                result.append(SpeechPhrase(before, _boundary(before)))
+            unit = phrase.text[match.start():end]
+            result.append(SpeechPhrase(unit, _boundary(unit) if rest else phrase.boundary))
+            start = end
+        if tail := phrase.text[start:].strip():
+            result.append(SpeechPhrase(tail, phrase.boundary))
+    return result
 
 
 def speech_chunks(text: str, maximum: int = 340) -> list[str]:

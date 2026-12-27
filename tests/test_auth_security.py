@@ -21,6 +21,7 @@ def auth_env(tmp_path, monkeypatch):
     models.DB_FILE = tmp_path / "auth-security.db"
     models.get_db()
     monkeypatch.setenv("RESEND_API_KEY", "test-key")
+    monkeypatch.setenv("RAYNEWS_FROM_EMAIL", "sender@example.com")
     monkeypatch.setenv("RAYNEWS_ADMIN_EMAIL", "admin@example.com")
     client = web_server.app.test_client()
     try:
@@ -880,7 +881,7 @@ def test_notifier_marks_provider_rejection_as_definitive(monkeypatch):
     )
 
     with pytest.raises(notifier.EmailDeliveryRejected):
-        notifier.send_email("bad-key", "admin@example.com", "subject", "body")
+        notifier.send_email("bad-key", "admin@example.com", "subject", "body", from_email="sender@example.com")
 
 
 def test_notifier_marks_lost_response_as_uncertain(monkeypatch):
@@ -890,7 +891,7 @@ def test_notifier_marks_lost_response_as_uncertain(monkeypatch):
     monkeypatch.setattr(notifier.requests, "post", timeout)
 
     with pytest.raises(notifier.EmailDeliveryUncertain):
-        notifier.send_email("key", "admin@example.com", "subject", "body")
+        notifier.send_email("key", "admin@example.com", "subject", "body", from_email="sender@example.com")
 
 
 def test_scheduler_status_requires_admin_and_alias_preserves_payload_shape(auth_env):
@@ -1089,3 +1090,10 @@ def test_invitation_batches_preserve_callers_transaction(auth_env, monkeypatch):
     assert {row["code"] for row in models.list_unused_invitation_codes()} == {"OUTER", *codes}
     db.rollback()
     assert models.list_unused_invitation_codes() == []
+
+
+def test_notifier_requires_explicit_sender(monkeypatch):
+    monkeypatch.delenv("RAYNEWS_FROM_EMAIL", raising=False)
+    monkeypatch.setattr(notifier.requests, "post", lambda *a, **k: pytest.fail("unexpected request"))
+    with pytest.raises(notifier.EmailDeliveryRejected, match="RAYNEWS_FROM_EMAIL"):
+        notifier.send_email("key", "admin@example.com", "subject", "body")

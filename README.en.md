@@ -87,7 +87,7 @@ The two values above are required; everything else is optional.
 | `DATA_DIR` | `/app/data` | Data directory |
 | `RESEND_API_KEY` | empty | Enables email: invite codes, signup notices and daily digest mail |
 | `RAYNEWS_ADMIN_EMAIL` | first admin's email | Receives invite requests, signup notices and cleanup results |
-| `RAYNEWS_FROM_EMAIL` | `onboarding@resend.dev` | Sender address; use a verified domain in production |
+| `RAYNEWS_FROM_EMAIL` | Empty | Required for email delivery. Use a verified domain |
 | `IMAGE_CACHE_MAX_MB` | `5120` | Image cache size limit; favorited articles' images are excluded |
 | `TTS_WORKERS` | `2` | Number of simultaneous speech jobs (1–8) |
 | `TTS_CACHE_MAX_MB` | `256` | Temporary audio size limit (64–2048) |
@@ -156,6 +156,12 @@ volumes:
 ```
 
 `/app/data` holds the article database, users and AI settings, the login secret, avatars, the image cache and fetch state. **Keep the whole directory when upgrading or recreating the container** — backing it up is backing up RayNews. Temporary audio lives inside the container, never in `/app/data`, and needs no backup.
+
+## Upgrading to 6.3.1
+
+- Before upgrading, set both RESEND_API_KEY and RAYNEWS_FROM_EMAIL for email delivery. A missing sender stops all email, including invitation requests and daily summaries.
+- If direct image retrieval fails, RayNews sends the image URL to wsrv.nl by default. Set RAYNEWS_WSRV_FALLBACK=false to disable this fallback.
+- Podcast speech recognition tuning defaults to off. Save a separate ASR endpoint and key, then test for SenseVoice word timestamps before enabling it.
 
 ## Upgrading from v5
 

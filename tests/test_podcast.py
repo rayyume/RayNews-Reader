@@ -179,7 +179,7 @@ def test_broadcast_template_and_pronunciation_preserve_mandarin_narration():
     assert segments[1]["text"].endswith("接下来一起回顾过去二十四小时全球新闻资讯，听听过去一天发生了什么。")
     section_lines = [s["text"] for s in segments if s.get("chapter")]
     assert section_lines == ["首先来看政经。", "接下来，关注科技。", "最后，来看商业新闻。"]
-    assert any(s["text"] == "签约手续已经办妥。" for s in segments)
+    assert any(s["text"] == "示例选题3。签约手续已经办妥。" for s in segments)
     assert segments[-1]["text"] == "以上就是今天的全球新闻总结。感谢收听。我们明天见。"
     intro_parts = podcast_audio._speech_parts(segments[1])
     assert intro_parts[0].endswith("二零二六年十二月二十三日，星期三。")
@@ -444,15 +444,15 @@ def test_private_preview_release_rss_range_and_revision(tmp_path, monkeypatch, r
     assert date_line == "2026年12月22日每日总结。"
     assert politics.startswith("【政经】\n区域贸易协定待审；")
     assert technology.startswith("【科技】\n航企公布发射计划；企业公布芯片投资；")
-    assert technology.endswith("；开源库增向量检索。")
+    assert technology.endswith("；其余见当日日报。") and "开源库增向量检索" not in technology
     assert business.startswith("【市场与商业】\n大韩航空完成合并；")
     assert business.endswith("；其余见当日日报。")
-    assert "亚洲多家航空公司调整国际航线" not in business
+    assert "亚洲多家航空公司调整国际航线" in business
     assert "无关短语" not in preview["description"]
     for paragraph in (politics, technology, business):
-        assert all(0 < len(item) <= 10 for item in paragraph.split("\n")[1].rstrip("。").split("；"))
+        assert all(0 < len(item) <= 28 for item in paragraph.split("\n")[1].rstrip("。").split("；"))
     assert len(calls) == 1
-    assert "标题融入首句" in prompts[0] and "禁止复读标题" not in prompts[0]
+    assert "逐字播报 headline" in prompts[0] and "只写紧接标题的新增信息" in prompts[0]
     assert "占位符已带的单位不要重复写" in prompts[0]
     sections = calls[0]["daily_digest_sections"]
     assert list(sections) == ["News", "Tech", "Biz"]
@@ -1260,3 +1260,53 @@ def test_unsupported_english_brand_voice_uses_saved_profile(tmp_path, monkeypatc
     audio = PodcastAudio(tmp_path, DEFAULT_SETTINGS, {"model": "kokoro", "lang_code": "z", "voice": "zf_001"})
     audio.segments(tmp_path / "segments", [{"key": "brand", "spoken": BRAND_SPOKEN}], lambda *_: None)
     assert calls == [("a", "af_maple"), ("a", "zf_001")]
+
+
+def test_asr_admin_credentials_do_not_enter_episode_settings(tmp_path, monkeypatch):
+    monkeypatch.setattr(auth, "SECRET_KEY", "local-test-secret-podcast-1234567890")
+    monkeypatch.setattr(models, "get_user", lambda uid: {"role": "admin" if uid == 1 else "user", "token_version": 0})
+    monkeypatch.setattr(models, "record_access", lambda _: None)
+    monkeypatch.setattr("podcast_jobs.assert_ai_endpoint_url", lambda url: url)
+    queue = PodcastJobs(tmp_path, lambda: "UTC", lambda day: None, lambda _: None, lambda: {})
+    app = Flask(__name__)
+    register_podcast_routes(app, lambda: queue)
+    client = app.test_client()
+    admin = {"Authorization": "Bearer " + auth.create_token(1, "admin")}
+    reader = {"Authorization": "Bearer " + auth.create_token(2, "user")}
+    path = "/admin/podcast/asr-config"
+    assert client.get(path, headers=reader).status_code == 403
+    assert client.put(path, headers=reader, json={"clear": True}).status_code == 403
+    assert client.put(path, headers=admin, json=[]).status_code == 400
+    endpoint = "https://asr.example.test/v1"
+    public = {"endpoint": endpoint, "has_api_key": True}
+    assert client.put(path, headers=admin, json={"endpoint": endpoint + "/audio/transcriptions",
+                                                "api_key": "Bearer example-secret"}).json == public
+    assert client.get(path, headers=admin).json == public
+    assert client.put(path, headers=admin, json={"endpoint": endpoint, "api_key": ""}).json == public
+    for data in ({"endpoint": endpoint + "/other"}, {"endpoint": endpoint + "?token=x", "api_key": "a"},
+                 {"endpoint": endpoint, "api_key": "key\nheader"}):
+        assert client.put(path, headers=admin, json=data).status_code == 400
+    assert queue._asr_config()["authorization"] == "Bearer example-secret"
+    assert "example-secret" not in json.dumps(queue.settings())
+    probe = path + "/test"
+    assert client.post(probe, headers=reader).status_code == 403
+    monkeypatch.setattr("podcast_routes.get_podcast_config", lambda: {})
+    assert client.post(probe, headers=admin).status_code == 409
+    voice = dict(enabled=True, endpoint="https://tts.example.test", model="kokoro", voice="zf_001",
+                 authorization="Bearer tts")
+    monkeypatch.setattr("podcast_routes.get_podcast_config", lambda: voice)
+    from test_podcast_followup import gap_file
+    monkeypatch.setattr(PodcastAudio, "_speech", lambda self, root, text, attempts: gap_file(root / "test.wav"))
+
+    def recognize(config, path, seconds, timeout):
+        assert config == queue._asr_config()
+        return [{"word": c, "start": i / 20, "end": (i+1) / 20} for i, c in enumerate("大家好欢迎收听今天的新闻")]
+
+    monkeypatch.setattr("podcast_tuning._recognize", recognize)
+    assert client.post(probe, headers=admin).json == {"ok": True, "timestamps": 12}
+    assert not queue.settings()["speech_tuning"]
+    queue.settings({"speech_tuning": True}, partial=True)
+    assert client.put(path, headers=admin, json={"clear": True}).status_code == 200
+    assert not queue.settings()["speech_tuning"]
+    assert client.post(probe, headers=admin).status_code == 409
+    assert queue._asr_config() is None

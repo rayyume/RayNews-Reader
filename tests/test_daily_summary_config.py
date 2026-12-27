@@ -49,6 +49,9 @@ def test_settings_are_admin_only_persistent_and_follow_deployment_timezone(app, 
     assert all(saved[key] == value for key, value in payload.items())
     monkeypatch.setenv('TZ', 'Pacific/Auckland')
     monkeypatch.setenv('RESEND_API_KEY', 'test-key')
+    monkeypatch.delenv("RAYNEWS_FROM_EMAIL", raising=False)
+    assert not client.get(path, headers=admin).json["email_configured"]
+    monkeypatch.setenv("RAYNEWS_FROM_EMAIL", "sender@example.com")
     saved = client.get(path, headers=admin).json
     assert saved['timezone'] == 'Pacific/Auckland' and saved['email_configured']
     assert 'test-key' not in str(saved)
@@ -129,6 +132,7 @@ def test_real_delivery_helpers_apply_global_channels_and_user_subscriptions(app,
     models.set_user_settings(user, daily_summary_enabled=1, daily_summary_inapp_enabled=1,
                              notification_config=json.dumps({'resend':{'to_email':'reader@digest.test'}}))
     monkeypatch.setenv('RESEND_API_KEY', 'test-key')
+    monkeypatch.setenv("RAYNEWS_FROM_EMAIL", "sender@example.com")
     sent = []
     monkeypatch.setattr(notifier, 'send_daily_summary_email', lambda *args, **kw:sent.append((args, kw)))
     daily_summary_config.save_config({'delivery_method':method})

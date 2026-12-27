@@ -95,10 +95,10 @@ CREATE TABLE IF NOT EXISTS invite_request_limits (
 
 CREATE TABLE IF NOT EXISTS system_ai_config (
     id          INTEGER PRIMARY KEY CHECK(id = 1),
-    provider    TEXT    NOT NULL DEFAULT 'openai',
+    provider    TEXT    NOT NULL DEFAULT '',
     api_key     TEXT    NOT NULL DEFAULT '',
-    endpoint    TEXT    NOT NULL DEFAULT 'https://api.openai.com/v1',
-    model       TEXT    NOT NULL DEFAULT 'gpt-4o-mini',
+    endpoint    TEXT    NOT NULL DEFAULT '',
+    model       TEXT    NOT NULL DEFAULT '',
     provider_type TEXT NOT NULL DEFAULT 'openai'
                     CHECK(provider_type IN ('openai', 'claude')),
     enabled     INTEGER NOT NULL DEFAULT 0
@@ -937,8 +937,8 @@ def get_system_ai_config() -> dict:
     if row:
         return dict(row)
     return {
-        "provider": "openai", "api_key": "", "endpoint": "https://api.openai.com/v1",
-        "model": "gpt-4o-mini", "provider_type": "openai", "enabled": 0,
+        "provider": "", "api_key": "", "endpoint": "",
+        "model": "", "provider_type": "openai", "enabled": 0,
     }
 
 
@@ -949,7 +949,7 @@ def set_system_ai_config(**kwargs) -> dict:
     if not updates:
         return get_system_ai_config()
     db = get_db()
-    db.execute("INSERT OR IGNORE INTO system_ai_config (id) VALUES (1)")
+    db.execute("INSERT OR IGNORE INTO system_ai_config (id, provider, endpoint, model) VALUES (1, '', '', '')")
     sets = ", ".join(f"{k} = ?" for k in updates)
     vals = list(updates.values())
     db.execute(f"UPDATE system_ai_config SET {sets} WHERE id = 1", vals)

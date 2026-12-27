@@ -277,6 +277,7 @@ def test_notification_send_failure_is_generic_and_logged(
     monkeypatch, caplog, authenticated_request
 ):
     monkeypatch.setenv("RESEND_API_KEY", "server-key")
+    monkeypatch.setenv("RAYNEWS_FROM_EMAIL", "sender@example.com")
     monkeypatch.setattr(
         web_server,
         "get_user_settings",
@@ -434,6 +435,7 @@ def _setup_daily_summary_test(monkeypatch, db_path, subscriber_rows, send_result
     """send_results: dict to_email -> True (succeeds) | Exception (raises)."""
     sqlite3.connect(str(db_path)).close()  # the sends helpers no-op unless NEWS_DB exists
     monkeypatch.setenv("RESEND_API_KEY", "test-key")
+    monkeypatch.setenv("RAYNEWS_FROM_EMAIL", "sender@example.com")
     monkeypatch.setattr(web_server, "NEWS_DB", str(db_path))
     monkeypatch.setattr(web_server, "get_db", lambda: FakeUserSettingsDb(subscriber_rows))
     monkeypatch.setattr(web_server, "get_daily_summary_config", lambda:{

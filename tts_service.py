@@ -313,6 +313,13 @@ def listening_text(title, body, summary="", *, title_aliases=()):
     return text, bool(summary_lines)
 
 
+def voice_authorization(config):
+    if config["auth_type"] == "basic":
+        credentials = base64.b64encode((config["username"] + ":" + config["password"]).encode()).decode()
+        return "Basic " + credentials
+    return config["authorization"]
+
+
 def synthesize(config, text, target: Path | None, *, max_bytes=64 * 1024 * 1024,
                on_progress=None, write_audio=None, cancel_scope=None):
     """Spool validated MP3 bytes and publish flushed progress to live listeners."""
@@ -320,12 +327,8 @@ def synthesize(config, text, target: Path | None, *, max_bytes=64 * 1024 * 1024,
         raise TTSError("TTS_UNAVAILABLE", "语音服务暂未开放", 409)
     if config.get("response_format", "mp3") != "mp3" or config.get("download_format") not in {None, "mp3"}:
         raise TTSError("TTS_INVALID_FORMAT", "语音仅支持 MP3 格式", 400)
-    headers = {"Content-Type": "application/json", "Accept": "audio/mpeg"}
-    if config["auth_type"] == "basic":
-        credentials = base64.b64encode((config["username"] + ":" + config["password"]).encode()).decode()
-        headers["Authorization"] = "Basic " + credentials
-    else:
-        headers["Authorization"] = config["authorization"]
+    headers = {"Content-Type": "application/json", "Accept": "audio/mpeg",
+               "Authorization": voice_authorization(config)}
     started = time.monotonic()
     try:
         timeout = max(10, min(600, int(os.environ.get("TTS_REQUEST_TIMEOUT_SECONDS", "300"))))

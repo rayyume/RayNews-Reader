@@ -301,7 +301,7 @@ def _send_registration_notice(user: dict) -> bool:
     admin_email = _admin_email_address()
     if not api_key or not admin_email:
         return False
-    from_email = os.environ.get("RAYNEWS_FROM_EMAIL") or "onboarding@resend.dev"
+    from_email = os.environ.get("RAYNEWS_FROM_EMAIL") or ""
     try:
         from notifier import send_email
         html = email_templates.registration(user)
@@ -387,12 +387,12 @@ def request_invite():
     # so a config problem never leaves a valid-but-undelivered invitation
     # sitting in the pending-review list.
     api_key = os.environ.get("RESEND_API_KEY", "")
-    if not api_key:
+    if not api_key or not os.environ.get("RAYNEWS_FROM_EMAIL", "").strip():
         return jsonify({"error": "email service not configured. Contact admin."}), 500
     admin_email = (os.environ.get("RAYNEWS_ADMIN_EMAIL") or get_first_admin_email() or "").strip()
     if not admin_email:
         return jsonify({"error": "admin email is not configured."}), 500
-    from_email = os.environ.get("RAYNEWS_FROM_EMAIL") or "onboarding@resend.dev"
+    from_email = os.environ.get("RAYNEWS_FROM_EMAIL") or ""
 
     reservation_token, retry_after = claim_invite_request(email)
     if reservation_token is None:
@@ -657,11 +657,13 @@ def admin_set_system_ai_config():
             else:
                 data.pop("api_key", None)
         try:
-            effective_endpoint = data.get(
-                "endpoint", existing.get("endpoint", "https://api.openai.com/v1")
-            )
-            assert_ai_endpoint_url(effective_endpoint)
-            validate_ai_endpoint_base_url(effective_endpoint)
+            effective_endpoint = data.get("endpoint", existing.get("endpoint", ""))
+            enabled = data.get("enabled", existing.get("enabled"))
+            if effective_endpoint != "" or enabled:
+                assert_ai_endpoint_url(effective_endpoint)
+                validate_ai_endpoint_base_url(effective_endpoint)
+            if enabled and not all(str(data.get(k, existing.get(k)) or "").strip() for k in ("model", "api_key")):
+                return jsonify({"error": "启用 AI 前请填写模型和 API 密钥"}), 400
         except (UnsafeUrlError, ValueError):
             return jsonify({"error": "AI endpoint must be a public HTTP(S) URL"}), 400
         config = set_system_ai_config(**data)
@@ -1269,7 +1271,7 @@ def _send_notification_email(user_id: int, title: str, body: str,
         return False
     if not to_email:
         return False
-    from_email = os.environ.get("RAYNEWS_FROM_EMAIL") or "onboarding@resend.dev"
+    from_email = os.environ.get("RAYNEWS_FROM_EMAIL") or ""
 
     try:
         html = email_templates.notification(title, render_notification_email_body(body, fmt))
@@ -1849,7 +1851,8 @@ def admin_daily_summary_config():
                   if request.method == "PUT" else get_daily_summary_config())
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
-    return jsonify({**config, "email_configured": bool(os.environ.get("RESEND_API_KEY", ""))})
+    return jsonify({**config, "email_configured": bool(os.environ.get("RESEND_API_KEY", "").strip() and
+                                                         os.environ.get("RAYNEWS_FROM_EMAIL", "").strip())})
 
 
 @app.route("/ai/daily-summary/today", methods=["GET"])
@@ -2135,7 +2138,8 @@ def _load_finalized_digest(date_str: str) -> dict | None:
             by_id = {event["event_id"]: event for event in events}
             if set(by_id) != set(snapshot["event_ids"]) or len(events) != len(snapshot["event_ids"]):
                 return None
-            return {**snapshot, "digest_date": date_str, "events": [by_id[key] for key in snapshot["event_ids"]]}
+            return {**snapshot, "digest_date": date_str, "editorial_review": stats.get("editorial_review", []),
+                    "events": [by_id[key] for key in snapshot["event_ids"]]}
         except (KeyError, TypeError, ValueError, AttributeError):
             return None
         except sqlite3.OperationalError as exc:
@@ -2866,6 +2870,8 @@ def _deliver_daily_summary_email(date_str: str, result: dict, force: bool = Fals
         return {"status": "skipped", "reason": "email delivery disabled"}
     today_str = date_str
     resend_api_key = os.environ.get("RESEND_API_KEY", "")
+    if resend_api_key and not os.environ.get("RAYNEWS_FROM_EMAIL", "").strip():
+        return {"status": "skipped", "reason": "RAYNEWS_FROM_EMAIL not set"}
     if not resend_api_key:
         print("[scheduler] RESEND_API_KEY not set, skipping")
         return {"status": "skipped", "reason": "RESEND_API_KEY not set"}
@@ -6853,10 +6859,12 @@ def test_notification():
         return jsonify({"error": "notification not configured. Set recipient email in Settings."}), 400
     if not is_valid_email(to_email):
         return jsonify({"error": "接收邮箱格式不正确"}), 400
+    if not os.environ.get("RAYNEWS_FROM_EMAIL", "").strip():
+        return jsonify({"error": "服务器未配置发件人 RAYNEWS_FROM_EMAIL"}), 400
 
     try:
         from notifier import send_email
-        from_email = os.environ.get("RAYNEWS_FROM_EMAIL") or "onboarding@resend.dev"
+        from_email = os.environ.get("RAYNEWS_FROM_EMAIL") or ""
         result = send_email(api_key, to_email,
                             "RayNews 测试通知",
                             email_templates.test_message(),
