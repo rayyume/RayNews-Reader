@@ -16,7 +16,8 @@ from podcast_script import INTRO_TRANSITION
 from podcast_storage import PodcastStorageError, r2_configured, r2_credentials_configured, r2_feed_url, test_bucket
 from podcast_tuning import probe_recognition
 from public_urls import public_site_origin
-from tts_service import TTSError, configured, get_podcast_config, public_config, save_podcast_config, synthesize
+from tts_service import (PODCAST_CONFIG_KEY, TTSError, configured, get_podcast_config, preview_speech,
+                         public_config, save_podcast_config)
 
 
 def register_podcast_routes(app, jobs):
@@ -198,15 +199,13 @@ def register_podcast_routes(app, jobs):
     @app.post("/admin/podcast/test")
     @require_role("admin")
     def podcast_test_audio():
-        config = get_podcast_config()
-        if not configured(config):
-            return response({"error": "请先保存完整的 Podcast 语音设置"}, 409)
+        data = request.get_json(silent=True) if request.get_data() else {}
         try:
-            with TemporaryDirectory(prefix="raynews-podcast-test-") as folder:
-                path = Path(folder) / "test.mp3"
-                synthesize(config, "你好。这里是全球每日新闻总结，正在测试播客语音。"
-                           + INTRO_TRANSITION, path, max_bytes=2 * 1024 * 1024)
-                return Response(path.read_bytes(), mimetype=AUDIO_MIME, headers={"Cache-Control": "private, no-store"})
+            audio = preview_speech(data, "你好。这里是全球每日新闻总结，正在测试播客语音。" + INTRO_TRANSITION,
+                                   config_key=PODCAST_CONFIG_KEY)
+            return Response(audio, mimetype=AUDIO_MIME, headers={"Cache-Control": "private, no-store"})
+        except ValueError as exc:
+            return response({"error": str(exc)}, 400)
         except TTSError as exc:
             return response({"error": str(exc), "code": exc.code, "detail": exc.admin_detail}, exc.status)
         except OSError:

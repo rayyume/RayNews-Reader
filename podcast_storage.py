@@ -107,6 +107,28 @@ def upload_episode(config, episode, path, size):
     return _verify_public_audio(f"{config['public_origin']}/{key}", prefix, size)
 
 
+def r2_destination(config):
+    return f"{config['endpoint']}/{config['bucket']}"
+
+
+def delete_replaced_episode(config, guid, revision, url, destination):
+    """Only delete the versioned MP3 for this item in the original bucket."""
+    if not r2_credentials_configured(config):
+        raise PodcastStorageError("R2 清理缺少凭据")
+    if destination:
+        if destination != r2_destination(config):
+            raise PodcastStorageError("R2 存储桶已更换，旧版音频等待清理")
+    elif not config.get("public_origin") or not url.startswith(config["public_origin"] + "/"):
+        # Legacy releases recorded only the public URL.
+        raise PodcastStorageError("无法确认旧版音频的公开域名")
+    episode_id = UUID(guid.removeprefix("urn:uuid:")).hex
+    key = urlsplit(url).path.removeprefix("/")
+    if not re.fullmatch(rf"podcast/{episode_id}/{revision}-[0-9a-f]{{64}}\.mp3", key):
+        raise PodcastStorageError("旧版音频路径与节目版本不符")
+    with _r2_client(config, "R2 旧版音频删除失败", read_timeout=8) as client:
+        client.delete_object(Bucket=config["bucket"], Key=key)
+
+
 def upload_rss(config, body):
     url = r2_feed_url(config)
     with _r2_client(config, "R2 RSS 上传失败") as client:

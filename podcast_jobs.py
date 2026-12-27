@@ -32,7 +32,8 @@ from podcast_script import (
     episode_summary, episode_title, request_script, selection, speech_units, story_copy,
 )
 from podcast_storage import (
-    PodcastStorageError, R2_FIELDS, r2_configured, r2_feed_url, upload_episode, upload_rss, validate_r2_config,
+    PodcastStorageError, R2_FIELDS, delete_replaced_episode, r2_configured, r2_destination, r2_feed_url,
+    upload_episode, upload_rss, validate_r2_config,
 )
 from public_urls import safe_absolute_http_url
 
@@ -204,6 +205,14 @@ class PodcastJobs:
                     digest_date TEXT NOT NULL,
                     revision INTEGER NOT NULL,
                     published TEXT NOT NULL,
+                    PRIMARY KEY (digest_date, revision)
+                );
+                CREATE TABLE IF NOT EXISTS retired_audio (
+                    digest_date TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    audio_url TEXT NOT NULL,
+                    destination TEXT NOT NULL,
+                    retry_at INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (digest_date, revision)
                 );
                 CREATE TABLE IF NOT EXISTS r2_local_cleanup (
@@ -571,6 +580,7 @@ class PodcastJobs:
 
     def _run_pending(self, settings, public_origin):
         distribution = self.distribution()
+        self._clean_retired_audio(distribution)
         self._sync_r2_feed(distribution, public_origin)
         auto_r2 = settings["enabled"] and r2_configured(distribution)
         # Claim rows atomically with respect to admin requests. A stale
@@ -996,6 +1006,7 @@ class PodcastJobs:
         self._require_ai()
         if upload:
             published["audio_url"] = upload_episode(distribution, episode, path, audio["size"])
+            published["r2_destination"] = r2_destination(distribution)
         published.update(revision_note=draft.get("revision_note", ""),
                          audio={**draft["audio"], **audio}, revision=episode["revision"],
                          digest_snapshot={key: draft["snapshot"].get(key) for key in (
@@ -1016,10 +1027,11 @@ class PodcastJobs:
                 db.execute("INSERT INTO r2_local_cleanup VALUES (?, ?)", (episode["digest_date"], episode["revision"]))
             else:
                 # Local RSS reads the new publication in this same transaction.
-                db.execute("DELETE FROM releases WHERE digest_date=? AND revision<?",
-                           (episode["digest_date"], episode["revision"]))
+                self._retire_releases(db, episode["digest_date"], episode["revision"])
         if upload:
             self._sync_r2_feed(distribution, public_origin)
+        else:
+            self._clean_retired_audio(distribution)
 
     def _sync_r2_feed(self, distribution, public_origin):
         """Called under the worker lock so an older feed cannot overwrite a newer one."""
@@ -1032,7 +1044,7 @@ class PodcastJobs:
         settings = self.settings()
         settings.update({key: distribution[key] for key in ("cover_url", "owner_email", "use_admin_email")})
         body = rss_feed(settings, releases, public_origin, feed_url=url)
-        destination = f"{distribution['endpoint']}/{distribution['bucket']}".encode()
+        destination = r2_destination(distribution).encode()
         digest = hashlib.sha256(destination + b"\n" + body).hexdigest()
         with self.database() as db:
             previous = db.execute("SELECT digest, error, retry_at FROM r2_feed_sync WHERE singleton=1").fetchone()
@@ -1057,12 +1069,53 @@ class PodcastJobs:
             if not error:
                 # Only retire revisions superseded by a verified RSS upload.
                 # The pending cleanup rows survive restarts and failed feed checks.
-                db.execute("DELETE FROM releases WHERE EXISTS ("
-                           "SELECT 1 FROM r2_local_cleanup AS pending "
-                           "WHERE pending.digest_date=releases.digest_date "
-                           "AND pending.revision>releases.revision)")
+                pending = db.execute("SELECT digest_date, MAX(revision) FROM r2_local_cleanup "
+                                     "GROUP BY digest_date").fetchall()
+                for day, revision in pending:
+                    self._retire_releases(db, day, revision)
         if not error:
             self._clean_uploaded_audio()
+            self._clean_retired_audio(distribution)
+
+    @staticmethod
+    def _retire_releases(db, day, revision):
+        # Enqueue in the publication transaction. Only touch files after commit.
+        db.execute("""
+            INSERT OR IGNORE INTO retired_audio (digest_date, revision, audio_url, destination)
+            SELECT digest_date, revision, COALESCE(json_extract(published, '$.audio_url'), ''),
+                   COALESCE(json_extract(published, '$.r2_destination'), '')
+            FROM releases WHERE digest_date=? AND revision<?
+        """, (day, revision))
+        db.execute("DELETE FROM releases WHERE digest_date=? AND revision<?", (day, revision))
+
+    def _clean_retired_audio(self, distribution):
+        # Do not hold a database write lock during R2 I/O.
+        with self.database() as db:
+            rows = db.execute("""
+                SELECT r.*, e.guid FROM retired_audio r JOIN episodes e USING (digest_date)
+                WHERE r.retry_at<=? AND r.revision < json_extract(e.published, '$.revision')
+                ORDER BY r.retry_at, r.digest_date LIMIT 10
+            """, (int(self.clock()),)).fetchall()
+        for row in rows:
+            day, revision = row["digest_date"], row["revision"]
+            try:
+                if date.fromisoformat(day).isoformat() != day or revision < 1:
+                    raise ValueError("invalid revision")
+                folder = self.root / "episodes" / day
+                if folder.is_symlink():
+                    raise OSError("unsafe episode directory")
+                (folder / f"revision-{revision}.mp3").unlink(missing_ok=True)
+                if row["audio_url"]:
+                    delete_replaced_episode(distribution, row["guid"], revision,
+                                            row["audio_url"], row["destination"])
+            except (OSError, PodcastStorageError, ValueError) as error:
+                logger.warning("Podcast %s revision %s cleanup pending: %s", day, revision, error)
+                with self.database() as db:
+                    db.execute("UPDATE retired_audio SET retry_at=? WHERE digest_date=? AND revision=?",
+                               (int(self.clock()) + R2_RELEASE_RETRY_SECONDS, day, revision))
+            else:
+                with self.database() as db:
+                    db.execute("DELETE FROM retired_audio WHERE digest_date=? AND revision=?", (day, revision))
 
     def _clean_uploaded_audio(self):
         with self.database() as db:

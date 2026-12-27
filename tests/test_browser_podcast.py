@@ -91,8 +91,8 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
             release_tests.append(request.url)
             handler.fulfill(json={"ok": True, "public_verified": True})
         elif request.url.endswith("/test"):
-            assert request.method == "POST" and not request.post_data
-            test_requests.append(dict(voice))
+            assert request.method == "POST"
+            test_requests.append(request.post_data_json)
             handler.fulfill(body=wave_bytes.getvalue(), content_type="audio/wav")
         else:
             episodes.append(request.url)
@@ -185,6 +185,15 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
         page.locator("#podcastTtsInputs .tts-normalization summary").click()
         page.locator("#podcastTtsNormalizationDefault").uncheck()
         page.locator("#podcastTtsUnitNormalization").check()
+        page.locator("#podcastTtsModel").fill("custom-voice")
+        expect(page.locator("#podcastTtsCompatibility")).to_be_visible()
+        page.locator("#podcastTtsTest").click()
+        expect(page.locator("#podcastTtsStatus")).to_have_text("测试成功。")
+        assert not voice_writes and test_requests[0]["model"] == "custom-voice"
+        assert test_requests[0]["authorization"] == "Bearer test-token"
+        assert test_requests[0]["speed"] == 1.23
+        page.locator("#podcastTtsModel").fill("kokoro")
+        expect(page.locator("#podcastTtsCompatibility")).to_be_hidden()
         page.get_by_role("button", name="保存语音设置").click()
         expect(page.locator("#podcastTtsStatus")).to_have_text("Podcast 语音设置已保存。")
         expect(page.locator("#podcastTtsAuthorization")).to_have_value("")

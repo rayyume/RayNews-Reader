@@ -1688,7 +1688,7 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
   </section>
   <form id="podcastTtsForm" class="podcast-config-section" aria-labelledby="podcastTtsHeading">
     <h3 id="podcastTtsHeading">Podcast 语音设置</h3>
-    <p class="ai-hint">修改语音参数后，请先保存再测试。</p>
+    <p class="ai-hint">可先测试当前设置，满意后再保存。测试不会生成或替换节目。</p>
     <fieldset id="podcastTtsFields" class="podcast-fields" disabled>
       <div id="podcastTtsInputs"></div>
       <div class="tts-config-actions">
@@ -4751,6 +4751,7 @@ function bindModelPicker(prefix, url, dependencies, credentials, hint, statusId)
   choices.addEventListener('change', () => {
     if (!choices.value) return;
     model.value = choices.value;
+    model.dispatchEvent(new Event('input', {bubbles:true}));
     choices.value = '';
     status.textContent = '已选择模型，保存后生效。';
   });
@@ -12440,6 +12441,7 @@ if (window.matchMedia) {
         </div>
         <select class="ai-select" id="ttsChoices" aria-label="选择语音合成模型" hidden></select>
         <p class="model-picker-status" id="ttsModelStatus" role="status"></p>
+        <p class="ai-hint" id="ttsCompatibility" hidden>当前模型不会启用 Kokoro 专属朗读优化。请确认音色、语言代码和合成参数兼容，建议先试听。</p>
       </div>
       <div class="tts-config-wide"><label for="ttsLang">语言代码</label><input class="ai-input" id="ttsLang" value="z" placeholder="留空由音色推断"></div>
       <div class="tts-config-wide"><label for="ttsVoice">音色或混合音色</label><input class="ai-input" id="ttsVoice" value="zf_001(0.30)+zf_022(0.45)+zf_026(0.25)" placeholder="zf_001(0.30)+zf_022(0.45)+zf_026(0.25)"><p class="tts-config-note">混合音色可用 voice(权重)+voice(权重)，例如 zf_001(0.30)+zf_022(0.45)+zf_026(0.25)。</p></div>
@@ -12472,7 +12474,7 @@ if (window.matchMedia) {
   $('adminTabTts').innerHTML=`
     <datalist id="voiceModelPresets"><option value="kokoro"><option value="tts-1"><option value="tts-1-hd"></datalist>
     <label class="ai-toggle" style="margin-top:12px"><input id="ttsEnabled" type="checkbox"><span>启用语音阅读服务</span></label>
-    <p class="ai-hint">由服务器调用语音合成服务，凭据不会发送给普通用户。修改后请先保存，再测试语音。</p>
+    <p class="ai-hint">可在启用前试听当前设置。测试不会保存更改，也不会影响正在使用的语音配置。</p>
     ${commonTtsFields}<div class="tts-config-actions"><button class="ai-save-btn" id="ttsSaveConfig" type="button">保存语音配置</button><button class="ai-save-btn" id="ttsTestConfig" type="button">测试语音</button></div>
     <p id="ttsConfigStatus" class="tts-config-status" role="status" aria-live="polite"></p>
     <p class="ai-hint" style="margin-top:12px">音频仅临时保留 1 小时，容量上限 256 MB，每 10 分钟自动清理，不写入持久化数据目录。用户需获得 TTS 权限，并在 AI 功能中开启语音阅读。</p>`;
@@ -12488,6 +12490,11 @@ if (window.matchMedia) {
     const defaults = {normalize:true, unit_normalization:false, url_normalization:true, email_normalization:true,
       optional_pluralization_normalization:true, phone_normalization:true, replace_remaining_symbols:true};
 
+    function showCompatibility() {
+      const model = field('Model').value.trim();
+      field('Compatibility').hidden = !model || model === 'kokoro';
+    }
+    field('Model').addEventListener('input', showCompatibility);
     function showAuth() {
       const basic = field('AuthType').value === 'basic';
       for (const element of container.querySelectorAll('.tts-basic')) element.hidden = !basic;
@@ -12532,6 +12539,7 @@ if (window.matchMedia) {
         field('Clear' + name).checked = false;
       }
       showAuth();
+      showCompatibility();
       showNormalization();
       showDownloadFormat();
     }
@@ -12552,7 +12560,10 @@ if (window.matchMedia) {
         clear_password:field('ClearPassword').checked, clear_authorization:field('ClearAuthorization').checked,
       };
     }
-    return {show, values};
+    function previewOptions() {
+      return {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(values())};
+    }
+    return {show, values, previewOptions};
   }
 
   const readingTtsFields = bindTtsFields($('adminTabTts'), 'tts');
@@ -12563,6 +12574,16 @@ if (window.matchMedia) {
     .replace('RayNews 会先移除文章中的裸链接，因此网址规范化对已移除的链接不起作用。', '控制语音接口对文字、数字和符号的规范化。')
     .replace('step="0.1" placeholder="留空使用接口默认 1.0"', 'step="any" placeholder="留空使用接口默认 1.0"');
   const podcastTtsFields = bindTtsFields($('podcastTtsInputs'), 'podcastTts');
+  $('podcastTtsInputs').addEventListener('input', () => {
+    if (!$('podcastTtsTestAudio').hidden || $('podcastTtsTest').disabled) stopPodcastTest();
+  });
+  $('adminTabTts').addEventListener('input', () => {
+    if (testAudio || $('ttsTestConfig').disabled) {
+      ++adminSequence;
+      clearTestAudio();
+    }
+    $('ttsConfigStatus').textContent = '';
+  });
   let podcastTtsRequest = 0;
   let podcastTestRequest = null, podcastTestUrl = '';
   async function loadPodcastConfig(updates) {
@@ -12625,7 +12646,7 @@ if (window.matchMedia) {
     const button = full ? todayPreview : $('podcastTtsTest'), status = full ? todayStatus : $('podcastTtsStatus');
     const current = () => controller === podcastTestRequest && token === authToken && podcastTabVisible();
     button.disabled = true;
-    if (!full) status.textContent = '正在用已保存的 Podcast 语音设置生成测试音频…';
+    if (!full) status.textContent = '正在用当前设置合成并检查测试音频…';
     try {
       if (full && todayEpisode?.state === 'published') {
         const player = $('podcastTodayAudio');
@@ -12636,14 +12657,23 @@ if (window.matchMedia) {
       }
       const blob = full
         ? await requestData('/admin/podcast/episodes/' + todayDay + '/audio', {}, controller.signal, true)
-        : await requestData('/admin/podcast/test', {method:'POST'}, controller.signal, true);
+        : await requestData('/admin/podcast/test', podcastTtsFields.previewOptions(), controller.signal, true);
       if (!current()) return;
       podcastTestUrl = URL.createObjectURL(blob);
       const player = $(full ? 'podcastTodayAudio' : 'podcastTtsTestAudio');
       player.src = podcastTestUrl;
       player.hidden = false;
-      void player.play().catch(() => {});
-      if (!full) status.textContent = '测试成功。';
+      if (full) {
+        void player.play().catch(() => {});
+      } else {
+        try {
+          await player.play();
+          if (current()) status.textContent = '测试成功。';
+        } catch (error) {
+          if (current()) status.textContent = error.name === 'NotAllowedError'
+            ? '合成成功，请点击播放器试听。' : '浏览器无法播放测试音频，请检查音频格式。';
+        }
+      }
     } catch (error) {
       if (current()) status.textContent = error.message;
     } finally {
@@ -12675,14 +12705,17 @@ if (window.matchMedia) {
   });
   $('ttsTestConfig').addEventListener('click',async()=>{
     const button=$('ttsTestConfig'),token=authToken,sequence=++adminSequence;button.disabled=true;
-    clearTestAudio();audio.pause();$('ttsConfigStatus').textContent='正在测试已保存的语音配置…';
+    clearTestAudio();audio.pause();$('ttsConfigStatus').textContent='正在用当前设置合成并检查测试音频…';
     try{
-      const blob=await requestData('/admin/tts-test',{method:'POST'},null,true);
+      const blob=await requestData('/admin/tts-test',readingTtsFields.previewOptions(),null,true);
       if(token!==authToken || sequence!==adminSequence)return;
       testUrl=URL.createObjectURL(blob);testAudio=new Audio(testUrl);
       testAudio.addEventListener('ended',clearTestAudio,{once:true});testAudio.addEventListener('error',clearTestAudio,{once:true});
-      await testAudio.play();$('ttsConfigStatus').textContent='测试成功，正在播放测试语音。';
-    }catch(error){if(token===authToken)$('ttsConfigStatus').textContent=error.message;}finally{button.disabled=false;}
+      await testAudio.play();
+      if(token===authToken && sequence===adminSequence)$('ttsConfigStatus').textContent='测试成功，正在播放测试语音。';
+    }catch(error){
+      if(token===authToken && sequence===adminSequence)$('ttsConfigStatus').textContent=error.message;
+    }finally{button.disabled=false;}
   });
 
   window.ttsButtonHtml=id=>`<button type="button" class="article-ai-btn tts-speaker${Number(state.article?.id)===Number(id)?' active':''}" data-article-id="${Number(id)}" onclick="RayNewsTTS.start(${Number(id)})" aria-label="语音阅读" title="语音阅读">${icon('speaker')}</button>`;

@@ -115,7 +115,9 @@ def setup_page(browser,viewport,theme='dark',role='user',failure=False,articles=
                 control['tts_config'].update({key:value for key,value in control['saved_tts'].items()
                                               if key not in ('password','authorization','clear_password','clear_authorization')})
             data=control['tts_config']
-        elif path=='/admin/tts-test':r.fulfill(body=sample_audio(),content_type='audio/wav');return
+        elif path=='/admin/tts-test':
+            control['preview']=r.request.post_data_json
+            r.fulfill(body=sample_audio(),content_type='audio/wav');return
         r.fulfill(json=data)
     context.route('**/*',route)
     page=context.new_page();errors=[]
@@ -355,6 +357,14 @@ def test_admin_config_defaults_and_secret_fields(browser):
         page.locator('#ttsNormalizationDefault').uncheck()
         page.locator('#ttsUnitNormalization').check()
         page.locator('#ttsUrlNormalization').uncheck()
+        page.locator('#ttsModel').fill('custom-voice')
+        expect(page.locator('#ttsCompatibility')).to_be_visible()
+        page.locator('#ttsTestConfig').click()
+        expect(page.locator('#ttsConfigStatus')).to_contain_text('测试成功')
+        assert control['preview']['model']=='custom-voice' and control['preview']['speed']==3.5
+        assert not control.get('saved_tts')
+        page.locator('#ttsModel').fill('kokoro')
+        expect(page.locator('#ttsCompatibility')).to_be_hidden()
         page.locator('#ttsSaveConfig').click()
         expect(page.locator('#ttsConfigStatus')).to_have_text('语音配置已保存。')
         assert control['saved_tts']['voice']=='zf_001(0.5)+zf_022(0.5)'

@@ -2,6 +2,8 @@
 import base64
 import json
 import sqlite3
+import subprocess
+import shutil
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -61,8 +63,17 @@ def enable(client, admin, user):
     models.set_user_settings(user, view_tts=1)
 
 
-def test_podcast_voice_is_independent_and_test_never_creates_an_episode(app, monkeypatch, tmp_path):
-    import podcast_routes
+@pytest.fixture(scope="module")
+def preview_mp3(tmp_path_factory):
+    if not shutil.which("ffmpeg"):
+        pytest.skip("FFmpeg required for voice preview")
+    path = tmp_path_factory.mktemp("preview") / "sample.mp3"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.4",
+                    "-c:a", "libmp3lame", str(path)], check=True)
+    return path.read_bytes()
+
+
+def test_podcast_voice_is_independent_and_test_never_creates_an_episode(app, monkeypatch, tmp_path, preview_mp3):
     client, admin, reader, user, _ = app
     monkeypatch.setattr(web_server, 'DATA_DIR', str(tmp_path))
     enable(client, admin, user)
@@ -92,11 +103,11 @@ def test_podcast_voice_is_independent_and_test_never_creates_an_episode(app, mon
         assert config['authorization'] == 'Bearer podcast-test'
         assert config['speed'] == 1.25 and '测试' in text
         assert text.endswith("接下来一起回顾过去二十四小时全球新闻资讯，听听过去一天发生了什么。")
-        target.write_bytes(MP3)
+        target.write_bytes(preview_mp3)
 
-    monkeypatch.setattr(podcast_routes, 'synthesize', sample)
+    monkeypatch.setattr(tts_service, 'synthesize', sample)
     response = client.post(test, headers=admin)
-    assert response.data == MP3 and response.mimetype == 'audio/mpeg'
+    assert response.data == preview_mp3 and response.mimetype == 'audio/mpeg'
     assert response.headers['Cache-Control'] == 'private, no-store'
     assert client.get('/admin/podcast/episodes', headers=admin).json == {'episodes': []}
 
@@ -938,7 +949,8 @@ def test_admin_can_configure_optional_kokoro_parameters(app, tmp_path, monkeypat
 
 
 @pytest.mark.parametrize('legacy_format', ['opus','flac','wav','pcm'])
-def test_legacy_audio_formats_fall_back_to_mp3(app, monkeypatch, legacy_format):
+def test_legacy_audio_formats_fall_back_to_mp3(app, monkeypatch, legacy_format, preview_mp3):
+    monkeypatch.setitem(globals(), "MP3", preview_mp3)
     client, admin, user_headers, user, cache = app
     enable(client, admin, user)
     legacy_config = {**tts_service.get_config(), 'response_format':legacy_format,
@@ -1067,3 +1079,47 @@ def test_catalog_failure_does_not_echo_provider_response(app, monkeypatch):
     result = client.post("/admin/system-ai-config/models", headers=admin,
                          json={"endpoint": "https://gateway.example.test", "api_key": "test-key"})
     assert "手动填写" in result.json["error"] and "secret" not in result.json["error"]
+
+
+@pytest.mark.parametrize("url, config_key", [
+    ("/admin/tts-test", tts_service.CONFIG_KEY),
+    ("/admin/podcast/test", tts_service.PODCAST_CONFIG_KEY),
+])
+def test_preview_uses_draft_without_persisting_secrets(app, monkeypatch, preview_mp3, url, config_key):
+    client, admin, reader, *_ = app
+    base = "https://voice.example.test/v1"
+    before = tts_service.save_config(dict(endpoint=base, auth_type="authorization", authorization="Bearer old"),
+                                     config_key=config_key)
+    calls = []
+
+    def post(endpoint, **kwargs):
+        calls.append((endpoint, kwargs))
+        result = ProviderResponse()
+        result.iter_content = lambda size: [preview_mp3]
+        return result
+
+    monkeypatch.setattr(tts_service, "safe_post", post)
+    draft = dict(model="gateway/custom", speed=1.5, voice="new", authorization="")
+    assert client.post(url, json=draft, headers=reader).status_code == 403
+    assert client.post(url, json={**draft, "speed": 5}, headers=admin).status_code == 400
+    assert client.post(url, json={**draft, "clear_authorization": True}, headers=admin).status_code == 400
+    other = "https://other.example.test/v1"
+    assert client.post(url, json={**draft, "endpoint": other}, headers=admin).status_code == 400
+    assert not calls
+    result = client.post(url, json=draft, headers=admin)
+    assert result.data == preview_mp3 and "no-store" in result.headers["Cache-Control"]
+    endpoint, req = calls.pop()
+    assert endpoint == base + "/audio/speech"
+    assert req["json"]["model"] == draft["model"] and req["json"]["speed"] == 1.5
+    assert req["json"]["voice"] == "new" and req["headers"]["Authorization"] == "Bearer old"
+    draft.update(endpoint=other, authorization="Bearer temp")
+    assert client.post(url, json=draft, headers=admin).status_code == 200
+    endpoint, req = calls.pop()
+    assert endpoint == other + "/audio/speech" and req["headers"]["Authorization"] == "Bearer temp"
+    monkeypatch.setattr(tts_service, "safe_post", lambda *args, **kwargs: ProviderResponse())
+    assert client.post(url, json=draft, headers=admin).json["code"] == "TTS_INVALID_AUDIO"
+    monkeypatch.setattr(ProviderResponse, "status_code", 422)
+    error = client.post(url, json=draft, headers=admin)
+    assert error.status_code == 502 and error.json["code"] == "TTS_INCOMPATIBLE"
+    assert "Bearer" not in error.get_data(as_text=True)
+    assert before == tts_service.get_config(config_key=config_key)
