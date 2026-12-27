@@ -52,6 +52,12 @@ def setup_page(browser, width):
             elif state['hold']:
                 state['pending'].append(r);return
             data = state['config']
+        elif path == '/ai/daily-summary/regenerate':
+            assert r.request.method == 'POST' and r.request.headers['authorization'] == 'Bearer mock'
+            if state['failure']:
+                r.fulfill(status=502, json={'error':'AI 生成失败'});return
+            data = {'date':'2026-12-27','status':'completed','inapp':{'status':'ok','recipients':3},
+                    'email':{'status':'ok','pending':2,'sent':2}}
         elif path == '/ai/daily-summary/today':
             data = {'status':'scheduled' if state['config']['enabled'] else 'server_disabled',
                     'generate_at':state['config']['generate_at'], 'timezone':state['config']['timezone']}
@@ -155,3 +161,21 @@ def test_delayed_configuration_does_not_apply_after_logout(browser):
         expect(page.locator('#adminDigestSave')).to_be_disabled()
         assert errors == []
     finally:context.close()
+
+
+def test_admin_regenerate_shows_delivery_and_ai_errors(browser):
+    context,page,state,errors,_ = setup_page(browser,390)
+    try:
+        open_config(page)
+        page.on('dialog', lambda dialog: dialog.accept())
+        button = page.locator('#adminDigestRegenerate')
+        status = page.locator('#adminDigestGenerationStatus')
+        button.click()
+        expect(status).to_contain_text('邮件发送成功 2/2')
+        state['failure'] = True
+        button.click()
+        expect(status).to_have_text('AI 生成失败')
+        expect(button).to_be_enabled()
+        assert not errors
+    finally:
+        context.close()

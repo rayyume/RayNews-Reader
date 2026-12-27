@@ -499,12 +499,14 @@ class AIService:
                 "你是新闻编辑。只输出 JSON。摘要不超过200字；事件字段必须描述具体主体、动作和对象，"
                 "不可只写宽泛主题。impact 为0-5，novelty和evidence为0-3。"
                 "material_update仅在同一事件出现实质性新进展时为true。"
+                "按事件核心动作而非媒体分类，primary_category 取 News（政经政策）、Tech（科技产品、芯片价格）、"
+                "Biz（公司融资、开店、业绩）或 Info（其他）。"
             )},
             {"role": "user", "content": (
                 f"标题：{title}\n正文：{body}\n"
                 '返回 {"summary":"...","signals":{"event":"...","entities":[],'
                 '"action":"...","object":"...","location":"...","stage":"...","topics":[],"impact":2,"novelty":1,'
-                '"evidence":1,"material_update":false}}'
+                '"evidence":1,"primary_category":"栏目键","material_update":false}}'
             )},
         ], max_tokens=SUMMARY_MAX_TOKENS)
         try:
@@ -533,12 +535,14 @@ class AIService:
             {"role": "system", "content": (
                 "逐篇提取具体新闻事件线索，只输出 JSON。不要把相同领域的不同事件混为一谈。"
                 "impact 0-5、novelty/evidence 0-3。无法判断时给保守分数。"
+                "按事件核心动作而非媒体分类，primary_category 取 News（政经政策）、Tech（科技产品、芯片价格）、"
+                "Biz（公司融资、开店、业绩）或 Info（其他）。"
             )},
             {"role": "user", "content": (
                 json.dumps(payload, ensure_ascii=False) + '\n返回 {"items":[{"id":数字,'
                 '"event":"主体及动作","entities":[],"action":"动作",'
                 '"topics":[],"impact":2,"novelty":1,"evidence":1,'
-                '"material_update":false}]}'
+                '"primary_category":"栏目键","material_update":false}]}'
             )},
         ], max_tokens=3500)
         data = self._digest_json(raw)
@@ -651,7 +655,7 @@ class AIService:
                     break
             if len(evidence) > 1:
                 item["source_evidence"] = evidence
-            if len(group.get("category_candidates", [])) > 1:
+            if not group.get("quota_category") and len(group.get("category_candidates", [])) > 1:
                 item.update(category_candidates=group["category_candidates"],
                             categories=group["enabled_categories"], action=group["signal"]["action"])
             payload.append(item)

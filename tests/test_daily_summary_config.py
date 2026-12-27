@@ -446,3 +446,66 @@ def test_next_window_connects_to_the_actual_cutoff_even_when_the_previous_task_f
     start, end = web_server._digest_window('2026-10-22')
     assert start == previous_end
     assert end == int(dt.datetime(2026, 10, 22, 23, tzinfo=ZoneInfo('Asia/Shanghai')).timestamp())
+
+
+@pytest.mark.parametrize('scheduled_first', [False, True])
+def test_admin_regeneration_updates_today_notification_and_email(app, monkeypatch, scheduled_first):
+    import notifier
+    client, admin, reader = app
+    path = '/ai/daily-summary/regenerate'
+    day = '2026-10-21'
+    user = models.get_user_by_email('reader@digest.test')['id']
+    models.set_user_settings(user, daily_summary_enabled=1, daily_summary_inapp_enabled=1,
+                             notification_config=json.dumps({'resend': {'to_email': 'reader@digest.test'}}))
+    monkeypatch.setenv('RESEND_API_KEY', 'test-key')
+    monkeypatch.setenv('RAYNEWS_FROM_EMAIL', 'from@digest.test')
+    sent = []
+    monkeypatch.setattr(notifier, 'send_daily_summary_email',
+                        lambda *args, **kw: sent.append((args[2], kw['idempotency_key'])))
+    monkeypatch.setattr(web_server, 'get_system_ai_config', lambda: {'enabled': True, 'api_key': 'private123'})
+    monkeypatch.setattr(web_server, '_fetch_articles_by_date', lambda *args, **kwargs: [
+        {'id': 1, 'title': '闪存降价', 'source': '财经报', 'category': 'News',
+         'digest_signals': {'event': '闪存降价', 'primary_category': 'Tech'}}])
+
+    class Service:
+        headline = '原版消息'
+
+        def write_digest_events(self, events):
+            if self.headline is None:
+                raise RuntimeError('401 private123')
+            return {1: {'headline': self.headline, 'sentence': '闪存降价。'}}
+
+    svc = Service()
+    monkeypatch.setattr(web_server, '_digest_ai_service', lambda *_: svc)
+    assert client.post(path, headers=reader).status_code == 403
+    with web_server._daily_summary_generation_lock:
+        assert client.post(path, headers=admin).status_code == 409
+    if scheduled_first:
+        assert web_server._send_daily_summaries()['status'] == 'ok'
+        db = models.get_db()
+        db.execute("UPDATE notifications SET broadcast_id=NULL, read_at='old' WHERE type='daily_summary'")
+        db.commit()
+    else:
+        monkeypatch.setattr(web_server, '_daily_summary_now',
+                            lambda: dt.datetime(2026, 10, 21, 15, tzinfo=ZoneInfo('Asia/Shanghai')))
+    for headline in ('第一版消息', '第二版消息'):
+        svc.headline = headline
+        response = client.post(path, headers=admin)
+        assert response.status_code == 200, response.json
+        assert response.json['email']['sent'] == 1
+        today = client.get('/ai/daily-summary/today', headers=reader).json
+        assert today['date'] == day and headline in today['summary'] and '科技动态' in today['summary']
+        assert web_server._digest_window('2026-10-22')[0] == int(web_server._daily_summary_now().timestamp())
+        notices = models.list_notifications(user)
+        assert len(notices) == 1 and notices[0]['read_at'] is None
+        assert notices[0]['body'] == today['summary'] == sent[-1][0]
+        assert web_server._load_finalized_digest(day)['events'][0]['headline'] == headline
+    svc.headline = None
+    failure = client.post(path, headers=admin)
+    assert failure.status_code == 502 and '401' in failure.json['error']
+    assert 'private123' not in failure.json['error']
+    assert client.get('/ai/daily-summary/today', headers=reader).json == today
+    assert models.list_notifications(user) == notices
+    assert web_server._get_daily_summary_failure(day) is None
+    web_server._broadcast_daily_summary(bypass_window=True, date_str=day)
+    assert len(sent) == len({key for _, key in sent}) == 2 + int(scheduled_first)

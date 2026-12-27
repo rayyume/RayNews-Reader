@@ -1658,6 +1658,9 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
 <p class="ai-hint" style="margin-top:8px">仅向已获得每日总结权限、开启功能且订阅对应方式的用户推送。邮件需要用户设置有效收件地址。</p>
 <p class="ai-hint" id="adminDigestEmailHint" hidden style="margin-top:8px">服务器尚未配置邮件服务（RESEND_API_KEY 和 RAYNEWS_FROM_EMAIL），配置完成后才能发送邮件。</p>
 <button class="ai-save-btn" id="adminDigestSave" type="button" onclick="saveDailySummaryConfig()" style="margin-top:16px">保存每日总结设置</button>
+<p class="ai-hint" style="margin-top:16px">按服务器时区生成今天的总结。已有内容将被覆盖，并按已保存的推送设置更新站内通知、重新发送邮件。</p>
+<button class="ai-save-btn" id="adminDigestRegenerate" type="button" onclick="regenerateDailySummary()" style="margin-top:8px">重新生成当日总结</button>
+<p class="ai-hint" id="adminDigestGenerationStatus" role="status" aria-live="polite"></p>
 </fieldset>
 <p class="ai-hint" id="adminDigestStatus" role="status" aria-live="polite" style="margin-top:10px"></p>
 <p class="ai-hint" id="adminDigestReview"></p>
@@ -4890,6 +4893,34 @@ async function loadDailySummaryConfig() {
   }
 }
 
+async function regenerateDailySummary() {
+  const button = document.getElementById('adminDigestRegenerate');
+  const status = document.getElementById('adminDigestGenerationStatus');
+  if (button.disabled || !confirm('确认生成今天的总结？如已有总结，将覆盖上一版，并按已保存的设置更新通知、重新发送邮件。')) return;
+  const token = authToken, session = aiSessionGeneration;
+  button.disabled = true;
+  status.textContent = '正在生成当日总结，可能需要几分钟…';
+  try {
+    const data = await apiFetch('/ai/daily-summary/regenerate', {method:'POST'});
+    if (session !== aiSessionGeneration || token !== authToken) return;
+    if (data.status !== 'completed') throw new Error(data.error || '生成失败，请稍后重试');
+    const messages = [data.date + ' 每日总结已更新。'];
+    if (data.inapp.status === 'ok') messages.push('已更新 ' + data.inapp.recipients + ' 人的站内通知。');
+    if (data.inapp.status === 'error') messages.push('站内通知更新失败。');
+    if (data.email.status === 'ok') messages.push('邮件发送成功 ' + data.email.sent + '/' + data.email.pending + '。');
+    if (data.email.status === 'error') messages.push('邮件发送失败。');
+    if (data.email.reason?.endsWith('not set')) messages.push('邮件服务未配置完整，未发送邮件。');
+    status.textContent = messages.join(' ');
+    void syncDailySummaryToday();
+    void refreshNotifStatus();
+    void loadDailyDigestReview();
+  } catch (error) {
+    if (session === aiSessionGeneration && token === authToken) status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function saveDailySummaryConfig() {
   const time = document.getElementById('adminDigestTime');
   if (!time.reportValidity()) return;
@@ -5830,7 +5861,8 @@ async function syncDailySummaryToday() {
       // has already read today's digest.
       const isNew = !(dailySummaryState.status === 'completed'
         && dailySummaryState.result
-        && dailySummaryState.result.updated_at === data.updated_at);
+        && dailySummaryState.result.updated_at === data.updated_at
+        && dailySummaryState.result.stats?.snapshot?.generation_id === data.stats?.snapshot?.generation_id);
       setDailySummaryState({
         status: 'completed',
         result: data,

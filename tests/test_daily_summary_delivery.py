@@ -245,14 +245,13 @@ class DailySummaryFrontendContractTests(unittest.TestCase):
     def setUpClass(cls):
         cls.html = (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
 
-    def test_no_manual_generation_controls_remain(self):
-        self.assertNotIn("generateDailySummary", self.html)
-        self.assertNotIn("生成每日总结", self.html)
-        # A podcast status or button is independent of daily-summary generation.
-        for start, end in (('id="adminTabDigest"', 'id="adminTabTts"'),
-                           ('id="dailySummaryTts"', 'id="scrollTopBtn"')):
-            panel = self.html.split(start, 1)[1].split(end, 1)[0]
-            self.assertNotRegex(panel, r"<button\b(?:(?!</button>)[\s\S])*重新生成")
+    def test_only_admin_digest_settings_allow_regeneration(self):
+        panel = self.html.split('id="adminTabDigest"', 1)[1].split('id="adminTabTts"', 1)[0]
+        self.assertIn("重新生成当日总结", panel)
+        self.assertEqual(self.html.count('id="adminDigestRegenerate"'), 1)
+        self.assertIn("'/ai/daily-summary/regenerate'", self.html)
+        reader = self.html.split('id="dailySummaryTts"', 1)[1].split('id="scrollTopBtn"', 1)[0]
+        self.assertNotIn("重新生成", reader)
         # No client-side POST to the retired generation route.
         self.assertNotIn("'/ai/daily-summary'", self.html)
 
