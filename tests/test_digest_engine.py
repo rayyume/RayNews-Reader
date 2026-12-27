@@ -144,6 +144,8 @@ def test_relative_ranking_still_excludes_unchanged_previous_events():
 
 def test_low_signal_coverage_does_not_cache_a_two_item_daily_digest(tmp_path, monkeypatch):
     monkeypatch.setattr(web_server, "NEWS_DB", str(tmp_path / "absent.db"))
+    monkeypatch.setattr(web_server, "_digest_category_definitions", lambda: [
+        {"category": "News", "label": "政经新闻", "digest_weight": 100}])
     rows = []
     for article_id in range(1, 21):
         row = article(article_id, f"来源{article_id}", f"机构{article_id}发布消息", 5)
@@ -187,7 +189,7 @@ def test_one_failed_signal_batch_does_not_block_cached_daily_digest(tmp_path, mo
     monkeypatch.setattr(web_server, "_note_system_ai_success", lambda: None)
     monkeypatch.setattr(web_server, "_fetch_articles_by_date", lambda *_args, **_kwargs: rows)
     monkeypatch.setattr(web_server, "_digest_category_definitions", lambda: [
-        {"category": "News", "label": "政经新闻"},
+        {"category": "News", "label": "政经新闻", "digest_weight": 100},
     ])
     monkeypatch.setattr(web_server, "_previous_digest_signals", lambda _date: [])
     monkeypatch.setattr(web_server, "_save_daily_summary_global_cache", lambda *_args: True)
@@ -205,7 +207,8 @@ def test_high_volume_digest_uses_relative_ranking_after_valid_signals(tmp_path, 
     rows = [article(i, f"来源{i}", f"机构{i}发布消息", impact=2, entity=f"机构{i}")
             for i in range(1, 101)]
     _start, cutoff = web_server._digest_window("2026-09-23")
-    for row in rows:
+    for index, row in enumerate(rows):
+        row["category"] = ("News", "Tech", "Biz")[index % 3]
         row["ingested_at"] = cutoff - 60
         row["digest_signals"].update({"novelty": 1, "evidence": 1})
 
@@ -220,7 +223,9 @@ def test_high_volume_digest_uses_relative_ranking_after_valid_signals(tmp_path, 
     monkeypatch.setattr(web_server, "_note_system_ai_success", lambda: None)
     monkeypatch.setattr(web_server, "_fetch_articles_by_date", lambda *_args, **_kwargs: rows)
     monkeypatch.setattr(web_server, "_digest_category_definitions", lambda: [
-        {"category": "News", "label": "政经新闻"},
+        {"category": "News", "label": "政经新闻", "digest_weight": 40},
+        {"category": "Tech", "label": "科技动态", "digest_weight": 40},
+        {"category": "Biz", "label": "商业聚焦", "digest_weight": 20},
     ])
     monkeypatch.setattr(web_server, "_previous_digest_signals", lambda _date: [])
     monkeypatch.setattr(web_server, "_save_daily_summary_global_cache", lambda *_args: True)
@@ -290,6 +295,7 @@ def test_generation_persists_selected_and_rejected_events(tmp_path, monkeypatch,
     monkeypatch.setattr(fetcher, "DB_FILE", db_path)
     monkeypatch.setattr(web_server, "NEWS_DB", str(db_path))
     conn = fetcher.init_db()
+    conn.execute("UPDATE source_category_definitions SET digest_weight=25 WHERE is_system=0")
     start, _ = web_server._digest_window("2026-09-23")
     for article_id, source, title in [
         (1, "甲报", "A公司公布重大决定"),
@@ -311,7 +317,7 @@ def test_generation_persists_selected_and_rejected_events(tmp_path, monkeypatch,
         def batch_digest_signals(self, articles):
             return {item["id"]: {
                 "event": item["title"], "entities": ["A公司"] if item["id"] < 3 else [],
-                "action": "公布", "impact": 4 if item["id"] < 3 else 1,
+                "primary_category": "Biz", "action": "公布", "impact": 4 if item["id"] < 3 else 1,
                 "novelty": 2 if item["id"] < 3 else 0,
                 "evidence": 2 if item["id"] < 3 else 1,
             } for item in articles}
@@ -480,7 +486,7 @@ def test_editorial_merge_rewrites_only_changed_and_refilled_events(tmp_path, mon
     monkeypatch.setattr(web_server, "_fetch_articles_by_date", lambda *_, **_kw: rows)
     monkeypatch.setattr(web_server, "_previous_digest_signals", lambda _: [])
     monkeypatch.setattr(web_server, "_save_daily_summary_global_cache", store)
-    monkeypatch.setattr(web_server, "_digest_category_definitions", lambda: [{"category": "News", "label": "政经"}])
+    monkeypatch.setattr(web_server, "_digest_category_definitions", lambda: [{"category": "News", "label": "政经", "digest_weight": 100}])
     monkeypatch.setattr(web_server, "get_system_ai_config", lambda: {
         "enabled": True, "api_key": "test", "endpoint": "https://example.test", "model": "test",
     })
@@ -497,3 +503,48 @@ def test_editorial_merge_rewrites_only_changed_and_refilled_events(tmp_path, mon
     assert reviewed == [{1, 2, 3}, {1, 3, 4}]
     assert written == [(1,), (2,), (3,), (1, 2), (4,)]
     assert saved["article-1"]["article_ids"] == [1, 2]
+
+
+def test_edition_quotas_apply_to_threshold_and_relative_picks_by_topic():
+    from collections import Counter
+    rows = []
+    for i, topic in enumerate(["News"] * 80 + ["Info"] * 10 + ["Tech"] * 30 + ["Biz"] * 20, 1):
+        row = article(i, f"来源{i}", f"机构{i}发布消息", 5 if i <= 90 else 1, entity=f"机构{i}")
+        row["digest_signals"]["primary_category"] = topic
+        rows.append(row)
+    groups = engine.group_events(rows)
+    selected = engine.rank_events(groups, [], cutoff=1000, min_events=60,
+                                  edition_quotas=engine.digest_quotas({"News":4, "Tech":4, "Biz":2, "Info":0}))
+    assert Counter(g["primary_category"] for g in selected) == {"News": 24, "Tech": 24, "Biz": 12}
+    assert sum(g.get("selection_basis") == "relative ranking" for g in selected) == 36
+    assert sum(not g["reason"] for g in groups) == 60
+    assert [g["anchor_id"] for g in selected[:24]] == list(range(1, 25))
+
+
+def test_custom_quotas_round_and_use_enabled_topics_or_source_fallback():
+    quotas = engine.digest_quotas({'Science': 4, 'Info': 3, 'News': 0})
+    assert quotas == {'Science': 34, 'Info': 26, 'News': 0}
+    assert engine.digest_quotas({'Z': 1, 'A': 1}, 3) == {'Z': 2, 'A': 1}
+    rows = [article(i, '日报', f'机构{i}发布消息', 5, entity=str(i)) for i in range(1, 4)]
+    rows[0]['digest_signals']['primary_category'] = 'Science'
+    rows[1]['digest_signals']['primary_category'] = 'Deleted'
+    rows[1]['category'] = 'Info'
+    rows[2]['digest_signals']['primary_category'] = 'News'
+    selected = engine.rank_events(engine.group_events(rows), [], cutoff=1000, edition_quotas=quotas)
+    assert [g['primary_category'] for g in selected] == ['Science', 'Info']
+
+
+def test_digest_ai_uses_custom_category_keys_and_labels(monkeypatch):
+    service = AIService('key', 'https://example.test', 'test')
+    service.digest_categories = {'astro': '航天探索'}
+    prompts = []
+
+    def chat(messages, **kwargs):
+        prompts.append(messages[0]['content'])
+        return json.dumps({'summary': '摘要', 'signals': {'primary_category': 'astro'},
+                           'items': [{'id': 1, 'event': '卫星升空', 'primary_category': 'astro'}]})
+
+    monkeypatch.setattr(service, 'chat', chat)
+    assert service.summarize_with_signals('卫星升空')[1]['primary_category'] == 'astro'
+    assert service.batch_digest_signals([{'id': 1, 'title': '卫星升空'}])[1]['primary_category'] == 'astro'
+    assert all('astro' in prompt and '航天探索' in prompt and 'News' not in prompt for prompt in prompts)

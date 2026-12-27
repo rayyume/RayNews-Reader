@@ -109,7 +109,7 @@ Open **Admin settings** and work through three steps:
 
 Other common tasks:
 
-- **Digest settings**: change the generation time and delivery channel under **AI service → Daily digest**; saved settings apply immediately without a restart
+- **Digest settings**: On a new installation, set weights totaling 100% under **Sources → Category template** before enabling the digest under **AI service → Daily digest**. Upgrades distribute the initial weights evenly across enabled categories.
 - **Resources and cleanup**: check resource usage and temporary audio size under **System maintenance**, and delete historical articles by date
 - **Invites**: generate invite codes for new users; the first account to register becomes the administrator
 - **Podcast**: configure voice synthesis, background music, the daily generation time and Spotify publishing (Cloudflare R2 bucket and public domain) under **AI service → Podcast**; once the first episode is published, submit the RSS URL to Spotify for Creators

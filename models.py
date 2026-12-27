@@ -203,6 +203,8 @@ def _initialize_db(db: sqlite3.Connection) -> None:
         # notifications gained a body format ('plain'|'markdown') after the
         # table already shipped, so existing DBs need the column backfilled.
         ("notifications", "format", "TEXT NOT NULL DEFAULT 'plain'"),
+        ("notifications", "broadcast_id", "TEXT"),
+        ("broadcast_publications", "revision", "TEXT"),
     ):
         _add_column_if_missing(db, table, column, definition)
     # Registration now requires a username, stored in the nickname column.
@@ -1259,7 +1261,7 @@ def add_notification_bulk(user_ids: list[int], ntype: str, title: str,
 
 def publish_broadcast_atomically(
     user_ids: list[int], broadcast_id: str, title: str, body: str,
-    fmt: str, email: bool, ntype: str = "admin_broadcast",
+    fmt: str, email: bool, ntype: str = "admin_broadcast", *, daily_revision: str | None = None,
 ) -> tuple[bool, dict]:
     """Commit a site-wide in-app broadcast as one transaction.
 
@@ -1291,26 +1293,42 @@ def publish_broadcast_atomically(
             "(broadcast_id, title, recipients, email, created_at) VALUES (?, '', 0, 0, ?)",
             (broadcast_id, now),
         ).rowcount > 0
+        existing = set()
         if not claimed:
             row = db.execute(
-                "SELECT recipients, email FROM broadcast_publications WHERE broadcast_id = ?",
+                "SELECT recipients, email, revision FROM broadcast_publications WHERE broadcast_id = ?",
                 (broadcast_id,),
             ).fetchone()
-            db.rollback()
-            return False, {
-                "recipients": int(row["recipients"]),
-                "email": bool(row["email"]),
-            }
+            if ntype != "daily_summary" or not daily_revision or row["revision"] == daily_revision:
+                db.rollback()
+                return False, {"recipients": int(row["recipients"]), "email": bool(row["email"])}
 
+            # Before broadcast_id existed, all rows shared the exact creation
+            # timestamp of the claim, even when delivery ran after midnight.
+            db.execute(
+                "UPDATE notifications SET broadcast_id = ? WHERE type = 'daily_summary' "
+                "AND broadcast_id IS NULL AND created_at = "
+                "(SELECT created_at FROM broadcast_publications WHERE broadcast_id = ?)",
+                (broadcast_id, broadcast_id),
+            )
+            db.executemany(
+                "UPDATE notifications SET title=?, body=?, format=?, read_at=NULL, created_at=? "
+                "WHERE type='daily_summary' AND broadcast_id=? AND user_id=?",
+                [(title, body, fmt, now, broadcast_id, uid) for uid in user_ids],
+            )
+            existing = {row[0] for row in db.execute(
+                "SELECT user_id FROM notifications WHERE type='daily_summary' AND broadcast_id=?",
+                (broadcast_id,),
+            )}
         db.executemany(
-            "INSERT INTO notifications (user_id, type, title, body, format, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            [(uid, ntype, title, body, fmt, now) for uid in user_ids],
+            "INSERT INTO notifications (user_id, type, title, body, format, created_at, broadcast_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [(uid, ntype, title, body, fmt, now, broadcast_id) for uid in user_ids if uid not in existing],
         )
         db.execute(
-            "UPDATE broadcast_publications SET title = ?, recipients = ?, email = ? "
+            "UPDATE broadcast_publications SET title = ?, recipients = ?, email = ?, revision = ? "
             "WHERE broadcast_id = ?",
-            (title, len(user_ids), int(email), broadcast_id),
+            (title, len(user_ids), int(email), daily_revision, broadcast_id),
         )
         db.commit()
         return True, {"recipients": len(user_ids), "email": bool(email)}

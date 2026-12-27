@@ -1653,11 +1653,15 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
 <label class="ai-label" for="adminDigestTime">每日生成时间</label>
 <input class="ai-input" id="adminDigestTime" type="time" step="60" required>
 <p class="ai-hint" style="margin-top:8px">执行时区：<strong id="adminDigestTimezone">读取中…</strong>（跟随服务器 TZ 配置）</p>
+<p id="adminDigestWeightHint" class="ai-hint" style="margin-top:8px">日报权重在「订阅源 → 分类模板」中设置。</p>
 <label class="ai-label" for="adminDigestDelivery">推送方式</label>
 <select class="ai-select" id="adminDigestDelivery"><option value="inapp">网页内通知</option><option value="email">邮件</option><option value="both">网页内通知和邮件均开启</option></select>
 <p class="ai-hint" style="margin-top:8px">仅向已获得每日总结权限、开启功能且订阅对应方式的用户推送。邮件需要用户设置有效收件地址。</p>
 <p class="ai-hint" id="adminDigestEmailHint" hidden style="margin-top:8px">服务器尚未配置邮件服务（RESEND_API_KEY 和 RAYNEWS_FROM_EMAIL），配置完成后才能发送邮件。</p>
 <button class="ai-save-btn" id="adminDigestSave" type="button" onclick="saveDailySummaryConfig()" style="margin-top:16px">保存每日总结设置</button>
+<p class="ai-hint" style="margin-top:16px">按服务器时区生成今天的总结。已有内容将被覆盖，并按已保存的推送设置更新站内通知、重新发送邮件。</p>
+<button class="ai-save-btn" id="adminDigestRegenerate" type="button" onclick="regenerateDailySummary()" style="margin-top:8px">重新生成当日总结</button>
+<p class="ai-hint" id="adminDigestGenerationStatus" role="status" aria-live="polite"></p>
 </fieldset>
 <p class="ai-hint" id="adminDigestStatus" role="status" aria-live="polite" style="margin-top:10px"></p>
 <p class="ai-hint" id="adminDigestReview"></p>
@@ -1803,9 +1807,17 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
 </div>
 <div class="source-step">
 <div class="source-step-title">分类模板</div>
-<p class="ai-hint">分类配置保存在本实例数据库中。新增、改名、排序或停用分类不会改变媒体来源身份。</p>
-<div id="sourceCategoryDefinitions"></div>
+<p class="ai-hint">日报权重按百分比分配，合计 100% 后可保存。填 0 不参与日报。新增分类后，请在新行填写权重并一并保存。</p>
+<div id="sourceCategoryDefinitions" oninput="editCategoryTemplate(event)"></div>
+<div class="source-admin-only">
+<p id="sourceWeightTotal" class="ai-hint" aria-live="polite"></p>
+<div class="source-step-actions">
 <button class="ai-save-btn source-admin-only" onclick="addSourceCategory()" style="margin-top:8px;width:auto;padding:7px 10px">新增分类</button>
+<button class="ai-save-btn secondary" onclick="equalizeCategoryWeights()" style="width:auto;padding:7px 10px">均分权重</button>
+<button class="ai-save-btn" id="saveCategoryTemplate" disabled onclick="saveCategoryTemplate()" style="width:auto;padding:7px 10px">保存分类模板</button>
+</div>
+<p id="categoryTemplateStatus" class="ai-hint" role="status"></p>
+</div>
 </div>
 <div class="source-step">
 <div class="source-step-title">媒体域名映射</div>
@@ -3818,7 +3830,7 @@ async function loadSourcesTab() {
   try {
     const data = await apiFetch('/sources');
     if (!data || !Array.isArray(data.sources)) return;
-    sourceCategoryDefinitions = data.category_definitions || [];
+    sourceCategoryDefinitions = (data.category_definitions || []).map(row => ({...row, wasEnabled:!!row.enabled}));
     rebuildCategoryMap(data.sources, data);
     renderSourceManager(sourceRows);
     renderSourceCategoryDefinitions();
@@ -3835,71 +3847,105 @@ async function loadSourcesTab() {
 
 function renderSourceCategoryDefinitions() {
   const list = document.getElementById('sourceCategoryDefinitions');
-  if (!list) return;
-  list.innerHTML = sourceCategoryDefinitions.map((item, index) => `
-    <div style="display:flex;align-items:center;gap:6px;margin:5px 0">
-      <input class="ai-input" data-category-label="${esc(item.category)}" value="${esc(item.label)}" maxlength="40" ${item.is_system ? 'disabled' : ''}>
-      <input class="ai-input" data-category-order="${esc(item.category)}" type="number" min="0" value="${Number(item.sort_order ?? index)}" ${item.is_system ? 'disabled' : ''} style="width:64px;padding:6px" aria-label="排序">
-      ${item.is_system ? '<span class="ai-hint">系统项</span>' : `
-        <label class="ai-hint" style="display:flex;align-items:center;gap:4px"><input data-category-enabled="${esc(item.category)}" type="checkbox" ${item.enabled ? 'checked' : ''}>启用</label>
-        <button class="ai-save-btn" onclick="saveSourceCategory(${index})" style="width:auto;padding:6px 8px">保存</button>
-        <button class="source-delete-btn" onclick="deleteSourceCategory(${index})" title="删除分类"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-trash-2"></use></svg></button>`}
-    </div>`).join('');
+  const admin = authUser?.role === 'admin';
+  document.getElementById('categoryTemplateStatus').textContent = '';
+  list.innerHTML = sourceCategoryDefinitions.map((item, index) => {
+    const name = esc(item.label);
+    if (item.is_system || !admin) return `<div class="ai-hint">${name}${item.is_system ? ' · 系统项' : ''}</div>`;
+    if (item.deleted) return `<div class="ai-hint">${name} · 待删除 <button onclick="deleteSourceCategory(${index})">撤销</button></div>`;
+    return `<div data-index="${index}" style="display:flex;align-items:center;gap:8px;margin:8px 0">
+      <input class="ai-input" data-category-label="${esc(item.category)}" data-field="label" aria-label="分类名称" value="${name}" maxlength="40" required>
+      <label class="ai-hint">排序 <input class="ai-input" data-field="sort_order" type="number" min="0" value="${Number(item.sort_order ?? index)}" style="width:58px;padding:6px" required></label>
+      <label class="ai-hint">日报 <input class="ai-input" data-field="digest_weight" aria-label="${name}日报权重" type="number" min="0" max="100" value="${Number(item.digest_weight ?? 0)}" style="width:66px;padding:6px" ${item.enabled ? '' : 'disabled'} required> %</label>
+      <label class="ai-hint"><input data-field="enabled" type="checkbox" ${item.enabled ? 'checked' : ''}> 启用</label>
+      <button class="source-delete-btn" onclick="deleteSourceCategory(${index})" title="删除分类"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-trash-2"></use></svg></button>
+    </div>`;
+  }).join('');
+  updateCategoryTotal();
 }
 
-async function saveSourceCategory(index) {
-  const category = sourceCategoryDefinitions[index]?.category;
+function activeTemplateRows() {
+  return sourceCategoryDefinitions.filter(row => row.enabled && !row.deleted && !row.is_system);
+}
+
+function updateCategoryTotal() {
+  const inputs = document.querySelectorAll('#sourceCategoryDefinitions input');
+  const valid = [...inputs].every(input => input.validity.valid);
+  const total = activeTemplateRows().reduce((sum, row) => sum + Number(row.digest_weight || 0), 0);
+  document.getElementById('sourceWeightTotal').textContent = '日报权重合计 ' + total + '%'
+    + (total < 100 ? '，还需分配 ' + (100-total) + '%' : total > 100 ? '，超出 ' + (total-100) + '%' : '');
+  document.getElementById('saveCategoryTemplate').disabled = !valid || total !== 100;
+  if (!valid) document.getElementById('sourceWeightTotal').textContent = '请填写分类名称、非负整数排序和 0 至 100 的整数权重。';
+}
+
+function editCategoryTemplate(event) {
+  const input = event.target, field = input.dataset.field;
+  if (!field) return;
+  const row = sourceCategoryDefinitions[input.closest('[data-index]').dataset.index];
+  row[field] = input.type === 'checkbox' ? input.checked :
+    input.type === 'number' ? input.valueAsNumber : input.value;
+  if (field === 'enabled') renderSourceCategoryDefinitions();
+  else updateCategoryTotal();
+  document.getElementById('categoryTemplateStatus').textContent = '';
+}
+
+function equalizeCategoryWeights() {
+  const rows = activeTemplateRows().sort((a,b) => a.sort_order-b.sort_order ||
+    (a.category < b.category ? -1 : 1));
+  rows.forEach((row,i) => { row.digest_weight = Math.floor(100 / rows.length) + (i < 100 % rows.length ? 1 : 0); });
+  renderSourceCategoryDefinitions();
+}
+
+function addSourceCategory() {
+  const category = prompt('分类键（用于内部标识，创建后不变）')?.trim();
   if (!category) return;
-  const label = document.querySelector(`[data-category-label="${CSS.escape(category)}"]`)?.value.trim();
-  const order = Number(document.querySelector(`[data-category-order="${CSS.escape(category)}"]`)?.value || 0);
-  const enabled = document.querySelector(`[data-category-enabled="${CSS.escape(category)}"]`)?.checked ?? true;
-  let migration_target;
-  if (!enabled && sourceCategoryDefinitions[index]?.enabled) {
-    const targets = sourceCategoryDefinitions.filter(item => item.enabled && item.category !== category);
-    if (!targets.length) return showSettingsStatus('请先启用一个迁移目标分类', 'warn');
-    migration_target = prompt(`停用「${category}」并将其来源迁移到哪个分类？`, targets[0].category);
-    if (!migration_target) return;
+  if (category.length > 40 || sourceCategoryDefinitions.some(row => row.category === category)) {
+    document.getElementById('categoryTemplateStatus').textContent = '分类键重复或超过 40 个字符';
+    return;
   }
-  try {
-    const data = await apiFetch('/sources/categories', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ category, label, sort_order: order, enabled, migration_target }),
-    });
-    if (data?.error) throw new Error(data.error);
-    await refreshSourceDependentViews({ refreshSettings: true, reloadNews: true });
-  } catch (e) { showSettingsStatus('保存分类失败: ' + e.message, 'error'); }
-}
-
-async function addSourceCategory() {
-  const category = prompt('分类键（用于内部标识，创建后不变）');
-  if (!category) return;
-  const label = prompt('分类显示名称', category);
+  const label = prompt('分类显示名称', category)?.trim();
   if (!label) return;
-  try {
-    const data = await apiFetch('/sources/categories', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ category, label, sort_order: sourceCategoryDefinitions.length }),
-    });
-    if (data?.error) throw new Error(data.error);
-    await refreshSourceDependentViews({ refreshSettings: true, reloadNews: true });
-  } catch (e) { showSettingsStatus('新增分类失败: ' + e.message, 'error'); }
+  sourceCategoryDefinitions.push({category, label, enabled:true, digest_weight:0,
+    sort_order:sourceCategoryDefinitions.length, added:true});
+  renderSourceCategoryDefinitions();
+  document.querySelector('#sourceCategoryDefinitions [data-index]:last-child [data-field="digest_weight"]')?.select();
 }
 
-async function deleteSourceCategory(index) {
-  const category = sourceCategoryDefinitions[index]?.category;
-  if (!category) return;
-  const targets = sourceCategoryDefinitions.filter(item => item.enabled && item.category !== category);
-  if (!targets.length) return showSettingsStatus('请先启用一个迁移目标分类', 'warn');
-  const target = prompt(`删除「${category}」并将其来源迁移到哪个分类？\n${targets.map(item => `${item.category}: ${item.label}`).join('\n')}`, targets[0].category);
-  if (!target) return;
+function deleteSourceCategory(index) {
+  const row = sourceCategoryDefinitions[index];
+  if (row.added) sourceCategoryDefinitions.splice(index, 1);
+  else row.deleted = !row.deleted;
+  renderSourceCategoryDefinitions();
+}
+
+async function saveCategoryTemplate() {
+  const button = document.getElementById('saveCategoryTemplate');
+  const status = document.getElementById('categoryTemplateStatus');
+  if (button.disabled || [...document.querySelectorAll('#sourceCategoryDefinitions input')].some(input => !input.reportValidity())) return;
+  const categories = [];
+  for (const row of sourceCategoryDefinitions) {
+    if (row.is_system) continue;
+    const {category, label, sort_order, enabled, deleted} = row;
+    const change = {category, label, sort_order, enabled:!!enabled, deleted:!!deleted, digest_weight:enabled ? row.digest_weight : 0};
+    if (deleted || (!enabled && row.wasEnabled)) {
+      const targets = sourceCategoryDefinitions.filter(item => item.enabled && !item.deleted);
+      change.migration_target = prompt(`将「${label}」的订阅源迁移到哪个分类？\n${targets.map(item => item.category + ' · ' + item.label).join('\n')}`, targets[0]?.category);
+      if (!change.migration_target) return;
+    }
+    categories.push(change);
+  }
+  button.disabled = true;
+  status.textContent = '正在保存…';
   try {
-    const data = await apiFetch('/sources/categories', {
-      method: 'DELETE', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ category, target }),
-    });
-    if (data?.error) throw new Error(data.error);
-    await refreshSourceDependentViews({ refreshSettings: true, reloadNews: true });
-  } catch (e) { showSettingsStatus('删除分类失败: ' + e.message, 'error'); }
+    const data = await apiFetch('/sources/categories', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({categories})});
+    if (!data?.ok) throw new Error(data?.error || '保存失败');
+    await refreshSourceDependentViews({refreshSettings:true, reloadNews:true});
+    status.textContent = '分类模板已保存。';
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    updateCategoryTotal();
+  }
 }
 
 async function loadPublisherDomains() {
@@ -4866,8 +4912,21 @@ function updateAdminDigestEmailHint() {
 }
 document.getElementById('adminDigestDelivery').addEventListener('change', updateAdminDigestEmailHint);
 
+document.getElementById('adminDigestEnabled').addEventListener('change', event => {
+  if (event.target.checked && event.target.dataset.weightsReady === 'false') {
+    event.target.checked = false;
+    document.getElementById('adminDigestStatus').textContent = '无法开启每日总结，请先在「订阅源 → 分类模板」分配 100% 的日报权重。';
+  }
+});
+
 function applyDailySummaryConfig(data) {
-  document.getElementById('adminDigestEnabled').checked = !!data.enabled;
+  const ready = data.weights_ready !== false;
+  const toggle = document.getElementById('adminDigestEnabled');
+  toggle.dataset.weightsReady = String(ready);
+  document.getElementById('adminDigestWeightHint').textContent = ready
+    ? '日报权重在「订阅源 → 分类模板」中设置。'
+    : '请先前往「订阅源 → 分类模板」设置日报权重，启用分类的权重合计必须为 100%。';
+  toggle.checked = !!data.enabled && ready;
   document.getElementById('adminDigestTime').value = data.generate_at;
   document.getElementById('adminDigestTimezone').textContent = data.timezone;
   document.getElementById('adminDigestDelivery').value = data.delivery_method;
@@ -4887,6 +4946,38 @@ async function loadDailySummaryConfig() {
     status.textContent = data.enabled ? `服务器每日 ${data.generate_at}（${data.timezone}）生成。` : '服务器每日总结已暂停。';
   } catch (error) {
     if (sequence === adminDigestConfigSequence && token === authToken && session === aiSessionGeneration) status.textContent = error.message;
+  }
+}
+
+async function regenerateDailySummary() {
+  const button = document.getElementById('adminDigestRegenerate');
+  const status = document.getElementById('adminDigestGenerationStatus');
+  if (document.getElementById('adminDigestEnabled').dataset.weightsReady === 'false') {
+    status.textContent = document.getElementById('adminDigestWeightHint').textContent;
+    return;
+  }
+  if (button.disabled || !confirm('确认生成今天的总结？如已有总结，将覆盖上一版，并按已保存的设置更新通知、重新发送邮件。')) return;
+  const token = authToken, session = aiSessionGeneration;
+  button.disabled = true;
+  status.textContent = '正在生成当日总结，可能需要几分钟…';
+  try {
+    const data = await apiFetch('/ai/daily-summary/regenerate', {method:'POST'});
+    if (session !== aiSessionGeneration || token !== authToken) return;
+    if (data.status !== 'completed') throw new Error(data.error || '生成失败，请稍后重试');
+    const messages = [data.date + ' 每日总结已更新。'];
+    if (data.inapp.status === 'ok') messages.push('已更新 ' + data.inapp.recipients + ' 人的站内通知。');
+    if (data.inapp.status === 'error') messages.push('站内通知更新失败。');
+    if (data.email.status === 'ok') messages.push('邮件发送成功 ' + data.email.sent + '/' + data.email.pending + '。');
+    if (data.email.status === 'error') messages.push('邮件发送失败。');
+    if (data.email.reason?.endsWith('not set')) messages.push('邮件服务未配置完整，未发送邮件。');
+    status.textContent = messages.join(' ');
+    void syncDailySummaryToday();
+    void refreshNotifStatus();
+    void loadDailyDigestReview();
+  } catch (error) {
+    if (session === aiSessionGeneration && token === authToken) status.textContent = error.message;
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -5830,7 +5921,8 @@ async function syncDailySummaryToday() {
       // has already read today's digest.
       const isNew = !(dailySummaryState.status === 'completed'
         && dailySummaryState.result
-        && dailySummaryState.result.updated_at === data.updated_at);
+        && dailySummaryState.result.updated_at === data.updated_at
+        && dailySummaryState.result.stats?.snapshot?.generation_id === data.stats?.snapshot?.generation_id);
       setDailySummaryState({
         status: 'completed',
         result: data,

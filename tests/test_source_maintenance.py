@@ -636,3 +636,35 @@ def test_dirty_source_retry_keeps_generation_and_handles_alias_changes(monkeypat
     assert conn.execute("SELECT group_source FROM articles").fetchone()[0] == "after"
     assert not conn.execute("SELECT 1 FROM source_categories WHERE source='before'").fetchone()
     assert not sc.maintain_source_categories(conn)["ran"]
+
+
+@pytest.mark.parametrize("count", [3, 4, 6, 7, 101])
+def test_upgrade_distributes_weights_once_in_existing_sort_order(count):
+    conn = _make_conn()
+    conn.execute("CREATE TABLE source_category_definitions (category TEXT PRIMARY KEY, label TEXT, "
+                 "sort_order INTEGER, enabled INTEGER, is_system INTEGER, updated_at TEXT)")
+    conn.executemany("INSERT INTO source_category_definitions VALUES (?, ?, ?, 1, 0, '')",
+                     [(str(i), str(i), count-i) for i in range(count)])
+    conn.execute("INSERT INTO source_category_definitions VALUES ('Disabled','关闭',0,0,0,'')")
+    conn.execute("INSERT INTO source_category_definitions VALUES ('Uncategorized','待分类',0,1,1,'')")
+    sc.init_source_categories(conn)
+    rows = sc.category_definitions(conn, True)
+    assert all(row['digest_weight'] == 0 for row in rows if not row['enabled'] or row['is_system'])
+    weights = [row['digest_weight'] for row in rows if row['enabled'] and not row['is_system']]
+    assert sum(weights) == 100 and max(weights)-min(weights) <= 1
+    assert weights == sorted(weights, reverse=True)
+    conn.execute("UPDATE source_category_definitions SET digest_weight=CASE WHEN category='0' THEN 100 ELSE 0 END")
+    sc.init_source_categories(conn)
+    assert {row['category']:row['digest_weight'] for row in sc.category_definitions(conn)}['0'] == 100
+
+
+def test_invalid_migration_rolls_back_full_template():
+    conn = _make_conn()
+    sc.init_source_categories(conn)
+    original = sc.category_definitions(conn, True)
+    rows = [dict(row) for row in original if not row['is_system']]
+    rows[0].update(label='已改名', digest_weight=100)
+    rows[1].update(enabled=False, migration_target='Missing')
+    with pytest.raises(ValueError, match='迁移目标'):
+        sc.save_category_template(conn, rows)
+    assert sc.category_definitions(conn, True) == original
