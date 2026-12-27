@@ -79,7 +79,7 @@ services:
       - CUSTOM_HEAD_HTML=${CUSTOM_HEAD_HTML:-}
 
       # 代理配置（通过 .env 注入，按需）
-      - RAYNEWS_WSRV_FALLBACK=${RAYNEWS_WSRV_FALLBACK:-}
+      - RAYNEWS_WSRV_FALLBACK=${RAYNEWS_WSRV_FALLBACK:-true}
       - HTTP_PROXY=${HTTP_PROXY:-}
       - HTTPS_PROXY=${HTTPS_PROXY:-}
       - NO_PROXY=${NO_PROXY:-localhost,127.0.0.1}

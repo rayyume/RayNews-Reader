@@ -157,6 +157,12 @@ volumes:
 
 `/app/data` holds the article database, users and AI settings, the login secret, avatars, the image cache and fetch state. **Keep the whole directory when upgrading or recreating the container** — backing it up is backing up RayNews. Temporary audio lives inside the container, never in `/app/data`, and needs no backup.
 
+## Upgrading to 6.3.1
+
+- Before upgrading, set both RESEND_API_KEY and RAYNEWS_FROM_EMAIL for email delivery. A missing sender stops all email, including invitation requests and daily summaries.
+- If direct image retrieval fails, RayNews sends the image URL to wsrv.nl by default. Set RAYNEWS_WSRV_FALLBACK=false to disable this fallback.
+- Podcast speech recognition tuning defaults to off. Save a separate ASR endpoint and key, then test for SenseVoice word timestamps before enabling it.
+
 ## Upgrading from v5
 
 Back up the whole `/app/data` directory first. After upgrading:

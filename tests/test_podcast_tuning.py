@@ -244,3 +244,16 @@ def test_old_tuning_flag_without_asr_does_not_inherit_tts(tmp_path):
     assert jobs.asr_settings() == {"endpoint": "", "has_api_key": False}
     assert not jobs.settings()["speech_tuning"]
     assert PodcastAudio(tmp_path, {"speech_tuning": True}, CONFIG).review is None
+
+
+def test_probe_rejects_sentence_timestamps_and_wrong_time_scale(tmp_path, monkeypatch):
+    path = gap_file(tmp_path / "test.wav")
+    text = "大家好欢迎收听今天的新闻"
+    coarse = [{"word": text[:6], "start": 0, "end": .5}, {"word": text[6:], "start": .6, "end": 1}]
+    monkeypatch.setattr(podcast_tuning, "_recognize", lambda *args: coarse)
+    with pytest.raises(ValueError, match="粒度过粗"):
+        podcast_tuning.probe_recognition(CONFIG, path, text)
+    tiny = [{"word": c, "start": i/100, "end": (i+1)/100} for i, c in enumerate(text)]
+    monkeypatch.setattr(podcast_tuning, "_recognize", lambda *args: tiny)
+    with pytest.raises(ValueError, match="覆盖过短"):
+        podcast_tuning.probe_recognition(CONFIG, path, text)

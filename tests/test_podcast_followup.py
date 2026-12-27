@@ -82,6 +82,8 @@ def test_legacy_edition_can_merge_across_sections_without_changing_digest():
     assert data == original and result["event_ids"] == ["article-1"]
     event, = result["events"]
     assert audit["merges"] == 1 and len(event["sources"]) == 2
+    assert (audit["before"], audit["after"]) == (2, 1)
+    assert audit["groups"][0]["headlines"] == {r["event_id"]: r["headline"] for r in data["events"]}
     assert [f["key"] for f in event["facts"]] == ["f1", "f2"]
     assert event["supplements"][0]["summary"] in story(event, "")[0]
     assert event["merged_event_ids"] == ["article-2"]
@@ -96,10 +98,12 @@ def test_edition_review_skips_unrelated_repeats_and_rejects_conflicts():
     assert review_snapshot(data, lambda: 1/0)[0] is data
     proposal = {"ids": [1, 2], "relation": "duplicate"}
     assert review(data, [proposal, proposal])[0] is data
+    assert review(data, [proposal, proposal])[1]["rejection_reasons"] == {"invalid_or_overlapping": 2}
     assert review(data, [dict(proposal, ids=[True, 2])])[0] is data
     for row, day in zip(data["events"], ["2026-12-23", "2026-12-24"]):
         row["event_time"] = day
     assert review(data, [proposal])[0] is data
+    assert review(data, [proposal])[1]["rejection_reasons"] == {"different_time": 1}
 
 
 @pytest.mark.parametrize("word", ["五十八点八公顷", "过去二十四小时", "北京地铁二十二号线",
@@ -140,7 +144,7 @@ def test_sentence_interior_silence_without_resynthesis(tmp_path, monkeypatch, te
     monkeypatch.setattr(audio, "_speech", lambda *a, **k: pytest.fail("unexpected new synthesis"))
     stats = dict(candidates=0, shortened=0)
     result = audio._review_timing(tmp_path, tmp_path, text, raw, stats)
-    assert .04 <= _duration(result) - 2/3 <= .07
+    assert .09 <= _duration(result) - 2/3 <= .11
     assert stats["shortened"] == 1
 
 
@@ -155,7 +159,7 @@ def test_intro_preserves_comma_and_shortens_only_extra_pause(tmp_path):
     stats = dict(candidates=0, shortened=0)
     result = audio._review_timing(tmp_path, tmp_path, text, raw, stats)
     assert stats["shortened"] == 1
-    assert 3.54 <= _duration(result) <= 3.57
+    assert 3.59 <= _duration(result) <= 3.61
     assert len(_quiet_intervals(result, 1.23)) == 1
     assert _duration(raw) == 3.75
 
@@ -182,22 +186,23 @@ def test_ai_reviews_low_overlap_when_specific_place_and_count_match():
     assert result["events"][0]["supplements"][0]["summary"] == b["summary"]
 
 
-def test_unit_rejected_by_provider_reverts_to_original_group(tmp_path, monkeypatch):
+def test_unit_split_only_after_provider_rejects_complete_phrase(tmp_path, monkeypatch):
     cfg = {"speed": 1.23, "lang_code": "z", "model": "kokoro"}
     audio = PodcastAudio(tmp_path, {}, cfg)
     attempts = []
 
     def synth(directory, text, lang):
         attempts.append(text)
-        if text == "五十八点八公顷":
-            raise AudioError("short utterance")
+        if text == segment["spoken"]:
+            raise AudioError("rejected utterance")
         return tmp_path / "voice.wav"
 
     monkeypatch.setattr(audio, "_speech", synth)
     segment = {"key": "article-1", "spoken": "规划总面积达到五十八点八公顷的建设用地。"}
     paths = audio.segments(tmp_path, [segment], lambda *_: None)
-    assert segment["plain_split"] and attempts[-1] == segment["spoken"]
-    assert paths == {"article-1": [tmp_path / "voice.wav"]}
+    assert segment["unit_retry"] and attempts[0] == segment["spoken"]
+    assert "五十八点八公顷" in attempts[1:]
+    assert paths == {"article-1": [tmp_path / "voice.wav"] * 3}
 
 
 def test_no_chinese_copy_does_not_restore_rejected_title():
@@ -261,5 +266,18 @@ def test_kokoro_soft_boundary_only_at_end_of_term(tmp_path, monkeypatch):
     for lang in ("z", "a"):
         with pytest.raises(AudioError):
             audio._speech(tmp_path, "二零二六年前三季度，人工智能医疗与人工智能。", lang, attempts=1)
-    assert calls[0] == "二零二六年 前三季度，人工智能 医疗与人工智能。"
+    assert calls[0] == "二零二六年 前三季度，人工智能医疗与人工智能。"
     assert all(text == "二零二六年前三季度，人工智能医疗与人工智能。" for text in calls[1:])
+
+
+def test_keep_percentage_with_predicate_and_preserve_brief_breath(tmp_path):
+    import podcast_audio
+    text = "该地区经济增长率达到百分之二点八略有回升。"
+    assert podcast_audio._speech_parts({"key": "article-1", "spoken": text}) == [text]
+    audio = PodcastAudio(tmp_path, {}, {"speed": 1.23, "lang_code": "z", "model": "kokoro"})
+    raw = tmp_path / "breath.wav"
+    with wave.open(str(raw), "wb") as out:
+        out.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
+        tone = b"\xe8\x03" * RATE
+        out.writeframes(tone + bytes(2 * RATE * 15 // 100) + tone)
+    assert audio._review_timing(tmp_path, tmp_path, text, raw, dict(candidates=0, shortened=0)) == raw

@@ -263,7 +263,7 @@ def _phrases(segment):
     else:
         groups = [spoken]
     if key.startswith("article-"):
-        split = speech_phrases if segment.get("plain_split") else broadcast_phrases
+        split = broadcast_phrases if segment.get("unit_retry") else speech_phrases
         return split(spoken, _STORY_PHRASE_LIMIT, segment.get("phrasing", ()))
     return [part for group in groups for part in speech_phrases(group)]
 
@@ -360,10 +360,12 @@ def _unmarked_gaps(text, path, gaps):
     return result
 
 
-def _tighten_unit(path, scratch, gaps, speed, *, isolated):
+def _tighten_unit(path, scratch, gaps, speed, *, verified=False):
     """Preserve both phoneme edges and the cached WAV."""
     buffer = max(.04, min(.07, .06 / speed))
-    keep = round(RATE * buffer * (1 if isolated else .5))
+    # Unaligned gaps may be natural breaths. Give them more room than
+    # a gap confirmed between two timestamped tokens.
+    keep = round(RATE * buffer * (.5 if verified else 1))
     with wave.open(str(path), "rb") as src:
         pcm = bytearray(src.readframes(src.getnframes()))
         params = src.getparams()
@@ -443,11 +445,9 @@ class PodcastAudio:
 
     def _speech(self, directory, text, lang_code=None, *, attempts=2):
         config = self.tts_config
-        # A soft word boundary helps Chinese Kokoro keep 智能 together.
         # Apply after splitting, before hashing, without editing the transcript.
         if not self.review and config.get("model") == "kokoro" and (lang_code or config.get("lang_code")) == "z":
             text = re.sub(r"([一二][零一二三四五六七八九]{3}年)(?=[前第][一二三四]季度)", r"\1 ", text)
-            text = re.sub(r"人工智能(?=[\u3400-\u9fff])", "人工智能 ", text)
         cache_parts = [self.voice_key, text]
         if lang_code and lang_code != config.get("lang_code"):
             config = {**config, "lang_code": lang_code}
@@ -543,16 +543,16 @@ class PodcastAudio:
                         if not wait_for:
                             on_progress(key, [paths[p].name for p in jobs[key]])
         if errors:
-            # Some endpoints reject isolated units. Retry just those stories
-            # with the original grouping before counting them as unavailable.
+            # Preserve natural phrasing on the first attempt. Only split out
+            # protected units if the service rejected a complete story clip.
             failed = {key for key, pending in remaining.items() if pending}
             retry = []
             for segment in segments:
                 if segment["key"] not in failed or not segment["key"].startswith("article-"):
                     continue
-                plain = {**segment, "plain_split": True}
-                if _speech_parts(plain) != _speech_parts(segment):
-                    segment["plain_split"] = True
+                retry_segment = {**segment, "unit_retry": True}
+                if _speech_parts(retry_segment) != _speech_parts(segment):
+                    segment["unit_retry"] = True
                     retry.append(segment)
             if retry:
                 self.check_workflow()
@@ -623,7 +623,7 @@ class PodcastAudio:
         path, gaps = review.decisions[key]
         if gaps:
             try:
-                path = _tighten_unit(path, scratch, gaps, speed, isolated=False)
+                path = _tighten_unit(path, scratch, gaps, speed, verified=True)
                 review.stats["shortened"] += len(gaps)
                 timing["shortened"] += len(gaps)
             except (OSError, EOFError, wave.Error):
@@ -643,12 +643,12 @@ class PodcastAudio:
                 return path
             stats["candidates"] += 1
             isolated = contiguous(text)
-            if isolated:
-                gaps = [(a, b) for a, b in gaps if b - a >= .16 * RATE]
-            else:
+            if not isolated:
                 gaps = _unmarked_gaps(text, path, gaps)
+            minimum = .16 if isolated else max(.17, min(.28, .23 / speed))
+            gaps = [(a, b) for a, b in gaps if b - a >= minimum * RATE]
             if gaps:
-                corrected = _tighten_unit(path, scratch, gaps, speed, isolated=isolated)
+                corrected = _tighten_unit(path, scratch, gaps, speed)
                 stats["shortened"] += len(gaps)
                 return corrected
         except (AudioError, EOFError, OSError, wave.Error):
@@ -657,8 +657,8 @@ class PodcastAudio:
 
     def assemble(self, directory, target, segments, paths, background=""):
         chapters, durations, speech_durations, gaps, phrase_gaps = [], {}, {}, {}, {}
-        timing = dict(candidates=0, shortened=0, rephrased=0, fallbacks=0, version=2,
-                      split_fallbacks=sum(bool(s.get("plain_split")) for s in segments),
+        timing = dict(candidates=0, shortened=0, rephrased=0, fallbacks=0, version=3,
+                      split_fallbacks=sum(bool(s.get("unit_retry")) for s in segments),
                       clips=sum(len(files) for files in paths.values()))
         if self.review:
             timing["recognition"] = self.review.stats

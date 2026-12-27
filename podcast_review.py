@@ -69,13 +69,13 @@ def _resolve_bounds(members):
     return result
 
 
-def _consistent(left, right):
+def _conflict(left, right):
     if len(_tokens(left) & _tokens(right)) < 2:
-        return False
+        return "insufficient_overlap"
     if left.get("event_time") and right.get("event_time") and left["event_time"] != right["event_time"]:
-        return False
+        return "different_time"
     if not compatible(*({**row, "title": row.get("_comparison_title", row["headline"])} for row in (left, right))):
-        return False
+        return "incompatible_facts"
     # A previous conflict or contradictory quantities cannot be resolved by
     # simply combining the text. Keep both attributed accounts in that case.
     def amounts(row):
@@ -86,7 +86,9 @@ def _consistent(left, right):
         return result
 
     a, b = amounts(left), amounts(right)
-    return not any(a[key] - b[key] and b[key] - a[key] for key in a.keys() & b.keys())
+    if any(a[key] - b[key] and b[key] - a[key] for key in a.keys() & b.keys()):
+        return "conflicting_amounts"
+    return None
 
 
 def _combine(members):
@@ -111,7 +113,8 @@ def _combine(members):
 def _review_snapshot(snapshot, service_factory):
     """Old digests need a full review. Recheck only overlapping evidence on reviewed editions."""
     events = snapshot["events"]
-    audit = {"state": "skipped", "rejected": 0, "merges": 0, "groups": [], "candidates": 0}
+    audit = {"state": "skipped", "rejected": 0, "merges": 0, "groups": [], "candidates": 0,
+             "before": len(events), "after": len(events), "rejection_reasons": {}}
     candidates = {}
     for index, event in enumerate(events, 1):
         if (event.get("no_chinese_copy") or event.get("fact_conflicts")
@@ -154,21 +157,35 @@ def _review_snapshot(snapshot, service_factory):
         return snapshot, audit
     audit["state"] = "complete"
     merged, removed = {}, set()
-    for proposal, members in editorial_groups(proposals, candidates, audit):
+    reasons = audit["rejection_reasons"]
+    groups = list(editorial_groups(proposals, candidates, audit))
+    if audit["rejected"]:
+        reasons["invalid_or_overlapping"] = audit["rejected"]
+    for proposal, members in groups:
         members = _resolve_bounds(members)
-        if (not members or proposal["relation"] == "reaction" or len(members) > 5
-                or not all(_consistent(a, b) for a, b in combinations(members, 2))):
+        if not members:
+            reason = "ambiguous_bounds"
+        elif proposal["relation"] == "reaction":
+            reason = "reaction"
+        elif len(members) > 5:
+            reason = "too_many_members"
+        else:
+            reason = next(filter(None, (_conflict(a, b) for a, b in combinations(members, 2))), None)
+        if reason:
             audit["rejected"] += 1
+            reasons[reason] = reasons.get(reason, 0) + 1
             continue
         row = _combine(members)
         row.pop("_comparison_title", None)
         merged[row["event_id"]] = row
         removed.update(row["merged_event_ids"])
         audit["groups"].append({"primary": row["event_id"], "absorbed": row["merged_event_ids"],
-                                "relation": proposal["relation"]})
+                                "relation": proposal["relation"],
+                                "headlines": {m["event_id"]: m["headline"] for m in members}})
     if not removed:
         return snapshot, audit
     audit["merges"] = len(removed)
+    audit["after"] = len(events) - len(removed)
     rows = [merged.get(e["event_id"], e) for e in events if e["event_id"] not in removed]
     result = {**snapshot, "events": rows, "event_ids": [e["event_id"] for e in rows]}
     if "visible_event_ids" in snapshot:

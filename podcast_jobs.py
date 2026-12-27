@@ -848,7 +848,10 @@ class PodcastJobs:
             "titles_checked": len(scored_titles),
             "titles_below_threshold": sum(score < .6 for score in scored_titles),
         }
-        logger.info("Podcast %s copy review %s", episode["digest_date"], draft["copy_review"])
+        # Keep source headlines in the admin audit, outside routine logs.
+        summary = {k: v for k, v in draft["copy_review"]["event_review"].items() if k != "groups"}
+        logger.info("Podcast %s copy review %s", episode["digest_date"],
+                    {**draft["copy_review"], "event_review": summary})
         if fallback_rate > .2:
             logger.warning("Podcast %s lenient or skipped copy exceeds 20%%", episode["digest_date"])
         self._check_stories(draft)

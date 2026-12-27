@@ -66,9 +66,16 @@ def probe_recognition(config, path, text):
         if getattr(getattr(exc, "response", None), "status_code", None) in (401, 403):
             raise ValueError("ASR 鉴权失败，请检查 API 密钥和模型权限") from exc
         raise ValueError("ASR 请求失败，请检查服务地址、网络和 sensevoice 模型") from exc
-    heard = "".join(row["word"] for row in words)
-    if len(words) < 2 or SequenceMatcher(None, text, heard).ratio() < .72:
-        raise ValueError("ASR 返回的短句或时间戳无法用于调优")
+    # Sentence-level segments disguised as words cannot anchor phrase edits.
+    tokens = ["".join(_TOKEN.findall(row["word"])) for row in words]
+    heard = "".join(tokens)
+    expected = "".join(_TOKEN.findall(text))
+    if SequenceMatcher(None, expected, heard).ratio() < .72:
+        raise ValueError("ASR 转写与测试短句不匹配，请检查中文识别能力")
+    if sum(bool(t) for t in tokens) < len(expected) * .6 or max(map(len, tokens)) > 4:
+        raise ValueError("ASR 时间戳粒度过粗，请启用中文逐字时间戳")
+    if words[-1]["end"] - words[0]["start"] < seconds * .35:
+        raise ValueError("ASR 时间戳覆盖过短，请检查时间单位是否为秒")
     return len(words)
 
 
