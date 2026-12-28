@@ -49,6 +49,29 @@ The server-side API is configured once by the administrator and granted per user
 - **Text-to-speech**: reads the title, summary and body aloud, with segmented streaming, playback speed, previous/next article and background playback
 - **Daily podcast**: turns the previous day's digest into an episode — AI script, synthesized speech (your own TTS service required), optional background music and chapters; preview it, then publish to Cloudflare R2 with an RSS feed ready for Spotify and other podcast apps
 
+## Daily podcast
+
+Once enabled, RayNews turns each day's digest into a Mandarin podcast episode — AI script → speech synthesis → background music → published to your Cloudflare R2 bucket, with an RSS feed any podcast app (Spotify, Apple Podcasts and others) can subscribe to.
+
+Example (the author's own instance): [Spotify](https://open.spotify.com/show/1kCI9FUmJ3xoecslAhXDSA) · [Apple Podcasts](https://podcasts.apple.com/us/podcast/id6852955112) · [RSS feed](https://raynews-podcast.rayyu.me/podcast/feed.xml)
+
+<p>
+  <a href="https://open.spotify.com/show/1kCI9FUmJ3xoecslAhXDSA">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/spotify-podcast-badge-dark.png">
+      <img src="docs/assets/spotify-podcast-badge.png" alt="Listen on Spotify" width="165">
+    </picture>
+  </a>
+  <a href="https://podcasts.apple.com/us/podcast/id6852955112">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/apple-podcasts-badge-dark.svg">
+      <img src="docs/assets/apple-podcasts-badge.svg" alt="Listen on Apple Podcasts" width="165">
+    </picture>
+  </a>
+</p>
+
+See the [digest and podcast guide](docs/digest-podcast.md) for setup.
+
 ## Quick Start
 
 You need Docker with Docker Compose, and a public Telegram channel that already contains news posts (see the prerequisite above).
