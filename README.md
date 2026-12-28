@@ -53,22 +53,9 @@
 
 打开后，RayNews 每天把前一天的「每日总结」自动生成一期中文播客：AI 写口播稿 → 语音合成 → 加背景音乐混音 → 发布到你的 Cloudflare R2 并生成 RSS，Spotify、Apple Podcasts 等任意播客客户端都能订阅。
 
-示例（作者自部署实例）：[Spotify](https://open.spotify.com/show/1kCI9FUmJ3xoecslAhXDSA) · [Apple Podcasts](https://podcasts.apple.com/us/podcast/id6852955112) · [RSS 地址](https://raynews-podcast.rayyu.me/podcast/feed.xml)
+示例：[Spotify](https://open.spotify.com/show/1kCI9FUmJ3xoecslAhXDSA) [Apple Podcasts](https://podcasts.apple.com/us/podcast/id6852955112) [RSS 地址](https://raynews-podcast.rayyu.me/podcast/feed.xml)
 
-<p>
-  <a href="https://open.spotify.com/show/1kCI9FUmJ3xoecslAhXDSA">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/spotify-podcast-badge-dark.png">
-      <img src="docs/assets/spotify-podcast-badge.png" alt="Listen on Spotify" width="165">
-    </picture>
-  </a>
-  <a href="https://podcasts.apple.com/us/podcast/id6852955112">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/apple-podcasts-badge-dark.svg">
-      <img src="docs/assets/apple-podcasts-badge.svg" alt="Listen on Apple Podcasts" width="165">
-    </picture>
-  </a>
-</p>
+<p><a href="https://open.spotify.com/show/1kCI9FUmJ3xoecslAhXDSA"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/spotify-podcast-badge-dark.png"><img src="docs/assets/spotify-podcast-badge.png" alt="Listen on Spotify" width="165"></picture></a> <a href="https://podcasts.apple.com/us/podcast/id6852955112"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/apple-podcasts-badge-dark.svg"><img src="docs/assets/apple-podcasts-badge.svg" alt="Listen on Apple Podcasts" width="165"></picture></a></p>
 
 配置和更多用法见 [日报与 Podcast 说明](docs/digest-podcast.md)。
 
