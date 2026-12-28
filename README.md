@@ -49,6 +49,29 @@
 - **语音朗读**：朗读标题、摘要和正文，支持分段流式播放、倍速、上下篇切换和后台播放
 - **每日播客**：把前一天的每日总结做成播客——AI 口播稿、语音合成（需自备 TTS 服务）、可选背景音乐和章节；试听后发布到 Cloudflare R2，生成可供 Spotify 等播客客户端订阅的 RSS
 
+## 每日播客
+
+打开后，RayNews 每天把前一天的「每日总结」自动生成一期中文播客：AI 写口播稿 → 语音合成 → 加背景音乐混音 → 发布到你的 Cloudflare R2 并生成 RSS，Spotify、Apple Podcasts 等任意播客客户端都能订阅。
+
+示例（作者自部署实例）：[Spotify](https://open.spotify.com/show/1kCI9FUmJ3xoecslAhXDSA) · [Apple Podcasts](https://podcasts.apple.com/us/podcast/id6852955112) · [RSS 地址](https://raynews-podcast.rayyu.me/podcast/feed.xml)
+
+<p>
+  <a href="https://open.spotify.com/show/1kCI9FUmJ3xoecslAhXDSA">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/spotify-podcast-badge-dark.png">
+      <img src="docs/assets/spotify-podcast-badge.png" alt="Listen on Spotify" width="165">
+    </picture>
+  </a>
+  <a href="https://podcasts.apple.com/us/podcast/id6852955112">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/apple-podcasts-badge-dark.svg">
+      <img src="docs/assets/apple-podcasts-badge.svg" alt="Listen on Apple Podcasts" width="165">
+    </picture>
+  </a>
+</p>
+
+配置和更多用法见 [日报与 Podcast 说明](docs/digest-podcast.md)。
+
 ## 快速开始
 
 需要 Docker 与 Docker Compose，以及一个已经推送了新闻的 Telegram 公开频道（见顶部前置条件）。
