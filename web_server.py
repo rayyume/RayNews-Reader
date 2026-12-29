@@ -2470,15 +2470,26 @@ def _generate_daily_summary_global(date_str: str, *, regenerate: bool = False) -
 
         selected = select_edition()
         write_selection(selected)
-        for _ in range(2):
+        # A single optional lead-story comparison precedes the two full
+        # edition reviews. No extra request on ordinary, dispersed editions.
+        for scope in ("focus", "edition", "followup"):
+            if scope == "followup":
+                # Recheck a changed edition. On an unchanged one, use this
+                # last slot only for a newly isolated, uniquely matched story.
+                scope = "edition" if editorial[-1]["merges"] else "excerpt"
+                if scope == "excerpt" and not any(g["representative"].get("roundup_excerpt") for g in selected):
+                    break
             groups, outcome = review_digest_selection(
                 groups, selected, lambda events, timeout: _review_digest_edition(sys_config, events, timeout),
+                scope=scope,
             )
-            if regenerate and outcome["state"] == "failed":
+            if regenerate and scope == "edition" and outcome["state"] == "failed":
                 raise RuntimeError("AI 成稿复核失败，请检查服务端 API 后重试")
+            if scope != "edition" and outcome["state"] == "skipped" and not outcome["refocused"]:
+                continue
             editorial.append(outcome)
             if not outcome["merges"]:
-                break
+                continue
             for group in selected:
                 group.pop("position", None)
             selected = select_edition()

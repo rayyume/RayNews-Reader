@@ -30,6 +30,10 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
     with wave.open(wave_bytes, "wb") as sample:
         sample.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
         sample.writeframes(bytes(32000))
+    episode_bytes = BytesIO()
+    with wave.open(episode_bytes, "wb") as sample:
+        sample.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        sample.writeframes(bytes(4 * 32000))
 
     def route(handler):
         request = handler.request
@@ -66,10 +70,12 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
                 today.append(request.url)
             handler.fulfill(json={"digest_date": "2026-12-22", "today": {
                 "state": "queued" if len(today) < 3 else "ai_paused", "revision": len(today),
-                "can_preview": len(today) == 3}})
+                "can_preview": len(today) == 3,
+                "speech_review": {"replaced": 2, "shortened": 1, "incomplete": True,
+                                  "number_checks": [1.0, 2.25]} if len(today) == 3 else None}})
         elif request.url.endswith("/episodes/2026-12-22/audio"):
             playback.append(request.url)
-            handler.fulfill(body=wave_bytes.getvalue(), content_type="audio/wav")
+            handler.fulfill(body=episode_bytes.getvalue(), content_type="audio/wav")
         elif request.url.endswith("/tts-config"):
             if request.method == "PUT":
                 voice_writes.append(request.post_data_json)
@@ -263,13 +269,25 @@ def test_podcast_menu_saves_schedule_and_independent_voice_and_tests_audio(brows
         page.once("dialog", lambda dialog: dialog.accept())
         page.get_by_role("button", name="重新生成今日节目").click()
         expect(page.locator("#podcastTodayStatus")).to_contain_text("第 2 版 · 已排队")
+        expect(page.locator("#podcastSpeechReview")).to_be_hidden()
         assert len(today) == 2
         page.once("dialog", lambda dialog: dialog.accept())
         page.get_by_role("button", name="重新生成今日节目").click()
         expect(page.locator("#podcastGenerateToday")).to_be_disabled()
         page.get_by_role("button", name="试听本期").click()
         expect(page.locator("#podcastTodayAudio")).to_be_visible()
+        expect(page.locator("#podcastSpeechReview")).to_contain_text("采用重读 2 段 · 缩短静音 1 处 · 部分片段未能复核")
+        page.get_by_role("button", name="试听数字 00:02").click()
+        assert page.locator("#podcastTodayAudio").evaluate("player => player.currentTime") >= 2.2
         assert len(playback) == 1
+        page.evaluate("window.RayNewsTTS.stopPodcastTest()")
+        page.get_by_role("button", name="试听数字 00:01").click()
+        expect(page.locator("#podcastTodayAudio")).to_be_visible()
+        page.wait_for_function("document.getElementById('podcastTodayAudio').currentTime >= 1")
+        assert len(playback) == 2
+        page.evaluate("displayPodcastToday('2026-12-22', {state:'queued', revision:4})")
+        expect(page.locator("#podcastSpeechReview")).to_be_hidden()
+        expect(page.locator("#podcastTodayAudio")).to_be_hidden()
         assert not episodes and not errors and not logs
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     finally:

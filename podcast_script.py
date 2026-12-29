@@ -8,8 +8,9 @@ import json
 import re
 
 from ai_service import AIService
-from digest_facts import has_chinese, normalize_repeated_units, plain, render_fact_text
-from podcast_preparation import prepare_spoken
+from digest_facts import has_chinese, mark_fact_slots, plain, render_fact_text
+from digest_focus import supplement_summary
+from podcast_preparation import narration_units, prepare_spoken, story_phrasing
 
 
 MIN_SECONDS, TARGET_SECONDS, MAX_SECONDS = 900, 1050, 1200
@@ -49,8 +50,20 @@ def _headline(event):
             value = re.split(r"(?<=[。！？])", value, maxsplit=1)[0]
         if (has_chinese(value) and len(value) <= 120 and not _NARRATION_META.search(value)
                 and not re.search(r"https?://|[{}]", value) and value != "事件报道"):
-            return normalize_repeated_units(value)
+            return narration_units(value)
     return ""
+
+
+def _direct_statement(clause):
+    """Compare 对 + object + light verb + action with the direct word order."""
+    match = re.fullmatch(
+        r"([\u3400-\u9fff]{2,55})对([\u3400-\u9fff]{2,55})(?:实施|进行|开展)([\u3400-\u9fff]{2,18})",
+        clause,
+    )
+    if match:
+        subject, target, action = match.groups()
+        return subject + action + target
+    return None
 
 
 def _with_title(headline, text):
@@ -58,16 +71,26 @@ def _with_title(headline, text):
     title = headline.rstrip("。")
     if not title:
         return text
-    # Compare complete sentences only. Removing fuzzy matches risks losing a
-    # qualification, changed number, attribution or denial.
+    # Avoid fuzzy matches that might erase qualifications or attribution.
     def normalized(value):
         return re.sub(r'[\s《》「」“”"。]', '', value)
 
     key = normalized(title)
     sentences = re.split(r"(?<=[。！？])", text)
+    # A two-clause headline often reappears as the first sentence of a
+    # fallback summary. Remove only a complete, verbatim declarative lead.
+    lead, separator, _ = title.partition("，")
+    if (separator and len(lead) >= 8 and not title.endswith(("？", "！"))
+            and sentences[0].endswith("。") and normalized(sentences[0]) == normalized(lead)):
+        sentences = sentences[1:]
     body = "".join(sentence for sentence in sentences if normalized(sentence) != key)
     if normalized(body).startswith(key):
         return body
+    # Only replace a complete first clause when every content word matches
+    # in the same role. Leave the following punctuation and details intact.
+    lead = re.split(r"[，。]", body, maxsplit=1)[0]
+    if len(title) >= 8 and (title == _direct_statement(lead) or lead == _direct_statement(title)):
+        return title + body[len(lead):]
     if title.endswith(("？", "！")) and body.startswith(title[:-1] + "。"):
         body = body[len(title):]
     return title + ("" if title.endswith(("？", "！")) else "。") + body
@@ -127,18 +150,39 @@ def _source_copy(event):
     for field in ("summary", "headline", "standard_title"):
         text = _NARRATION_META.sub("", plain(event.get(field), 1800)).strip("。，、 ")
         if has_chinese(text):
-            return normalize_repeated_units(text) + ("" if text.endswith(("！", "？")) else "。")
+            return narration_units(text) + ("" if text.endswith(("！", "？")) else "。")
     return ""
 
 
 def _render_script(event, text):
     facts = event.get("facts", [])
-    rendered = render_fact_text(text, facts, require_slots=True)
+    original = [plain(event.get(field)) for field in ("summary", "headline", "standard_title")]
+    sources = original + [plain(extra.get(field)) for extra in event.get("supplements", [])
+                          for field in ("headline", "summary")]
+    rendered = render_fact_text(text, facts, require_slots=True, slot_sources=sources)
     if has_chinese(rendered):
         return rendered, "strict"
-    evidence = "。".join(plain(event.get(field)) for field in ("summary", "headline", "standard_title"))
-    rendered = render_fact_text(text, facts, require_slots=True, source_evidence=evidence)
+    rendered = render_fact_text(text, facts, require_slots=True, slot_sources=sources,
+                                source_evidence="。".join(original))
     return (rendered, "lenient") if has_chinese(rendered) else ("", "skipped")
+
+
+def _omits_response(event, text):
+    """Keep an attributed response if the script just copied the opening sentence."""
+    if event.get("fact_conflicts"):
+        return False
+    fallback = event.get("fallback_summary")
+    review = event.get("review") or {}
+    if not fallback and not any(
+        row.get("scope") == "focus" and row.get("relation") in {"complementary", "reaction"}
+        for row in review.get("editorial", [])
+    ):
+        return False
+    summary = fallback or event.get("summary") or ""
+    lead, _, rest = summary.partition("。")
+    if not rest or text.rstrip("。") != lead or "。" in rest.rstrip("。"):
+        return False
+    return supplement_summary(lead + "。", [(rest, False)]) == summary
 
 
 def story_copy(event, script, shortened):
@@ -147,8 +191,13 @@ def story_copy(event, script, shortened):
     key = event["event_id"]
     if key not in shortened:
         text, method = _render_script(event, script.get(key, ""))
-        if text and not _NARRATION_META.search(text):
-            return text, method
+        if (text and not _NARRATION_META.search(text)
+                and text.rstrip("。") != _headline(event).rstrip("。")
+                and not _omits_response(event, text)):
+            return narration_units(text), method
+    if event.get("fallback_summary"):
+        text = _source_copy({**event, "summary": event["fallback_summary"]})
+        return text, ("shortened" if key in shortened else "source") if text else "skipped"
     text = _source_copy(event)
     # A missing or empty AI response must not erase a complementary detail.
     for extra in event.get("supplements", []):
@@ -167,11 +216,14 @@ def title_coverage(headline, text):
 
 
 def _candidate(event, seconds, rate, section):
+    facts = event.get("facts", [])
+    supplements = [{**extra, "summary": mark_fact_slots(extra.get("summary", ""), facts)}
+                   for extra in event.get("supplements", [])]
     return {"event_id": event["event_id"], "section": section, "headline": event["headline"],
-            "summary": event["summary"], "supplements": event.get("supplements", []),
+            "summary": mark_fact_slots(event["summary"], facts), "supplements": supplements,
             "seconds": seconds, "target_units": round(seconds * rate),
             "publishers": [source["media"] for source in event.get("sources", [])][:5],
-            "facts": {f["key"]: f["display"] for f in event.get("facts", []) if not f.get("disputed")}}
+            "facts": {f["key"]: f["display"] for f in facts if not f.get("disputed")}}
 
 
 def digest_headlines_by_section(snapshot):
@@ -189,6 +241,13 @@ def request_script(service, ordered, count, estimated, rate, digest_sections, *,
         for key, section in ordered.items()
         for event in section["events"][:count[key] + 2]
     ]
+    # A fixed example ID encourages renumbering. Anchor each row to its
+    # real ID and section, including non-consecutive IDs after a merge.
+    template = {
+        "items": [{"event_id": row["event_id"], "section": row["section"], "text": "...",
+                   **({"join": []} if phrasing is not None else {})} for row in payload],
+        "description": {key: "..." for section in digest_sections.values() for key in section["headlines"]},
+    }
     raw = service.chat([
         {"role": "system", "content": (
             "你是 RayNews 新闻播客的编导。交付主持人拿到就能播出的普通话成品台本，以及给听众看的单集简介。"
@@ -200,7 +259,13 @@ def request_script(service, ordered, count, estimated, rate, digest_sections, *,
             "全期同一背景只交代一次，各条先说自己的新增进展。"
             "未经证实的指控必须有明确出处。来源材料没有支撑的个人指控省略。"
             "不要逐字念完标题再复述摘要。主体切换时补出名称，避免指代不清。"
-            "把多层定语拆成短句。每句尽量不超过40字，数字密集时分句，不拆开数值和单位。"
+            "每句只讲一个进展，尽量不超过40字。先交代对象和动作，再给数字。"
+            "每个分句尽量只带一组数据。年份后接百分比时补出指标，把完整数值放到分句末。"
+            "两个区间的变化拆成原区间和调整后区间两句，保留上下限、适用对象和生效时间。"
+            "数字密集时可说‘下限为…，上限为…’。保留拟议、预计、已生效等状态。"
+            "占比、增幅和百分点不得互换，不能把两个不同统计对象写成同一指标的升降。"
+            "用自然的时间和出处介绍报告，不照读文件编号、日期戳或冗长报告题名。"
+            "拨打电话和编号要写明用途。避免把年月、股价、比率和数量串在一起。"
             "动词与宾语、数量与对象、时间短语和专名内部不要插入逗号或空格。事实占位符含单位时不要再写一遍单位。"
             "比较中若基准值是小数，优先写成‘与上年的基准值相比，略有回升’或‘从原值，提升到目标值’的句式。"
             "用原有事实占位符替代示例中的数值，只在材料明确时描述变化方向和幅度，保留预测语气。"
@@ -218,24 +283,37 @@ def request_script(service, ordered, count, estimated, rate, digest_sections, *,
             f"每则短语以20字以内为宜，最多{DESCRIPTION_ITEM_LIMIT}个字符，汉字、数字、字母和空格都计入。可以用通行简称和省略次要细节。"
             "尽量保留核心主体和进展，区分指控、预期和已发生的事件。只使用标题支持的事实。"
             "每个事件编号都要有一则短语，包括未选入口播的新闻。省略链接、占位符和句末标点。"
-            '返回 JSON {"description":{"article-1":"国会通过芯片管制"},'
-            '"items":[{"event_id":"article-1","section":"News","text":"..."}]}。'
-            + ("每个 item 可另附连读短语数组 join，从标题和正文逐字摘录最多三个容易误断的专名、动宾或数量短语，"
-               "每个不超过20字，不含标点。不要改写或增补正文。" if phrasing is not None else "")
+            "按 output_template 填写并只返回其中的 JSON 对象，先写 items 再写 description。"
+            "原样保留 event_id、section 和条目顺序，不得重排或重新编号。"
+            "每个 text 只写标题以外的细节，保留原有的事实占位符和否定词，不推断生效时间。"
+            + ("每个 item 可另附连读短语数组 join。从 headline 或 text 逐字摘录最多三个容易误断的短语，"
+               "优先新专名、复合术语、需要连读的动宾或数量短语。保留原文的事实占位符。每个2到20字，不含标点，"
+               "不要跨越主语和谓语，不要摘整句。没有合适的短语可省略，不要为此改写或增补正文。"
+               if phrasing is not None else "")
         )},
-        {"role": "user", "content": json.dumps({"script_items": payload, "daily_digest_sections": digest_sections},
-                                              ensure_ascii=False)},
+        {"role": "user", "content": json.dumps({
+            "script_items": payload, "daily_digest_sections": digest_sections, "output_template": template,
+        }, ensure_ascii=False, separators=(",", ":"))},
     ], max_tokens=8192)
     data = AIService._digest_json(raw)
     script = validate_script(data.get("items"), payload, ordered)
     if phrasing is not None:
+        facts = {row["event_id"]: row["facts"] for row in payload}
         for item in data["items"]:
             if not isinstance(item, dict) or not isinstance(item.get("event_id"), str):
                 continue
             phrases = item.get("join")
-            if item["event_id"] in script and isinstance(phrases, list):
-                phrasing[item["event_id"]] = [p for p in phrases[:3] if isinstance(p, str)
-                                               and re.fullmatch(r"[\u3400-\u9fffA-Za-z0-9]{2,20}", p)]
+            key = item["event_id"]
+            if key in script and isinstance(phrases, list):
+                phrasing[key] = []
+                for phrase in phrases[:3]:
+                    if not isinstance(phrase, str) or len(phrase) > 20:
+                        continue
+                    # Resolve only approved facts for this event. compose()
+                    # independently checks the final copy, including fallbacks.
+                    phrase = re.sub(r"\{(f[0-9]+)\}", lambda m: facts[key].get(m[1], m[0]), phrase)
+                    if re.fullmatch(r"[\u3400-\u9fffA-Za-z0-9.%％-]{2,20}", phrase):
+                        phrasing[key].append(phrase)
     description = data.get("description")
     summaries = {}
     if isinstance(description, dict):
@@ -330,7 +408,8 @@ def opening_lines(publication_day):
     )
 
 
-def compose(ordered, count, script, publication_day, lexicon, shortened=None, *, number_mode="expand"):
+def compose(ordered, count, script, publication_day, lexicon, shortened=None, *,
+            number_mode="expand", phrasing=None):
     shortened = shortened or set()
     segments = [{"key": "brand", "text": BRAND_LINE, "asset": "intro"},
                 {"key": "intro", "text": opening_lines(publication_day)}]
@@ -364,4 +443,9 @@ def compose(ordered, count, script, publication_day, lexicon, shortened=None, *,
     for segment in segments:
         segment["spoken"] = (BRAND_SPOKEN if segment["key"] == "brand"
                              else prepare_spoken(segment["text"], lexicon, number_mode=number_mode))
+        if segment["key"].startswith("article-"):
+            hints = (phrasing or {}).get(segment["key"], ())
+            terms = story_phrasing(segment["text"], segment["spoken"], hints, lexicon, number_mode)
+            if terms:
+                segment["phrasing"] = terms
     return segments, selected

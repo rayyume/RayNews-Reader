@@ -2,7 +2,8 @@ name: Tests
 on: [push, pull_request]
 jobs:
   regression:
-    runs-on: ubuntu-latest
+    # Playwright 1.56.0 has Chromium builds for Ubuntu 24.04.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -14,4 +15,11 @@ jobs:
       - run: pip install --require-hashes -r requirements.txt
       - run: pip install -r requirements-dev.txt
       - run: python -m playwright install --with-deps chromium
-      - run: python -m pytest -q
+      - name: Install FFmpeg and FFprobe for audio tests
+        run: sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Run regression tests
+        env:
+          DATA_DIR: ${{ runner.temp }}/raynews-test-data
+        run: |
+          mkdir -p "$DATA_DIR"
+          python -m pytest -q -rs

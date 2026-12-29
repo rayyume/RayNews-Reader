@@ -17,10 +17,10 @@ import tempfile
 import time
 import wave
 
-from podcast_preparation import (broadcast_phrases, contiguous, prepare_spoken,
+from podcast_preparation import (broadcast_phrases, contiguous, kokoro_zh_input, prepare_spoken,
                                  speech_chunks, speech_phrases)
 from podcast_script import speech_units
-from podcast_tuning import SpeechReview, analyze, variants
+from podcast_tuning import SpeechReview, analyze, confirms_repair, number_cues, variants
 from tts_service import synthesize, worker_count
 
 
@@ -360,12 +360,16 @@ def _unmarked_gaps(text, path, gaps):
     return result
 
 
-def _tighten_unit(path, scratch, gaps, speed, *, verified=False):
-    """Preserve both phoneme edges and the cached WAV."""
+def _quiet_margin(speed, verified):
     buffer = max(.04, min(.07, .06 / speed))
     # Unaligned gaps may be natural breaths. Give them more room than
     # a gap confirmed between two timestamped tokens.
-    keep = round(RATE * buffer * (.5 if verified else 1))
+    return round(RATE * buffer * (.5 if verified else 1))
+
+
+def _tighten_unit(path, scratch, gaps, speed, *, verified=False):
+    """Preserve both phoneme edges and the cached WAV."""
+    keep = _quiet_margin(speed, verified)
     with wave.open(str(path), "rb") as src:
         pcm = bytearray(src.readframes(src.getnframes()))
         params = src.getparams()
@@ -381,7 +385,7 @@ def _tighten_unit(path, scratch, gaps, speed, *, verified=False):
             mixed = x + (y - x) * offset // overlap
             pcm[i:i+2] = mixed.to_bytes(2, "little", signed=True)
         del pcm[2 * (a + overlap):2 * (b + overlap)]
-    dest = scratch / ("timed-" + path.name)
+    dest = scratch / f"timed-{fingerprint(gaps)[:12]}-{path.name}"
     with wave.open(str(dest), "wb") as out:
         out.setparams(params)
         out.writeframes(pcm)
@@ -411,7 +415,7 @@ def _trim_edges(path, scratch):
 
 def _speech_joins(scratch, parts, targets):
     """Insert only the silence missing from a pause between spoken phrases."""
-    joined, measured, added_frames = [], [], 0
+    joined, measured, padding = [], [], []
     for before, after, target in zip(parts[:-1], parts[1:], targets, strict=True):
         joined.append(before)
         quiet = (_edge_silence(before, at_start=False, limit=target)
@@ -424,10 +428,25 @@ def _speech_joins(scratch, parts, targets):
                     output.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
                     output.writeframes(b"\x00" * (frames * 2))
             joined.append(silence)
-            added_frames += frames
+        padding.append(frames / RATE)
         measured.append(round(quiet + frames / RATE, 3))
     joined.append(parts[-1])
-    return joined, added_frames / RATE, measured
+    return joined, padding, measured
+
+
+def _listening_points(start, clips, trimmed, durations, padding, cues):
+    """Translate pre-mix timestamps to seek points with a short spoken lead-in."""
+    for i, offsets in cues.items():
+        part = start + sum(durations[:i]) + sum(padding[:i])
+        removed = 0
+        if clips[i] != trimmed[i]:
+            removed = max(0, _edge_silence(clips[i], at_start=True, limit=2) - .06)
+        previous = None
+        for offset in offsets:
+            point = part + max(0, min(offset - removed, durations[i]) - 1.5)
+            if previous is None or point - previous >= 1.5:
+                yield round(point, 2)
+                previous = point
 
 
 class PodcastAudio:
@@ -443,11 +462,16 @@ class PodcastAudio:
     def enable_review(self, asr_config):
         self.review = SpeechReview(asr_config)
 
+    def _provider_text(self, text, lang_code=None):
+        """Use the same pronunciation and boundaries for synthesis and review."""
+        config = self.tts_config
+        if config.get("model") == "kokoro" and (lang_code or config.get("lang_code")) == "z":
+            return kokoro_zh_input(text)
+        return text
+
     def _speech(self, directory, text, lang_code=None, *, attempts=2):
         config = self.tts_config
-        # Apply after splitting, before hashing, without editing the transcript.
-        if not self.review and config.get("model") == "kokoro" and (lang_code or config.get("lang_code")) == "z":
-            text = re.sub(r"([一二][零一二三四五六七八九]{3}年)(?=[前第][一二三四]季度)", r"\1 ", text)
+        text = self._provider_text(text, lang_code)
         cache_parts = [self.voice_key, text]
         if lang_code and lang_code != config.get("lang_code"):
             config = {**config, "lang_code": lang_code}
@@ -565,75 +589,126 @@ class PodcastAudio:
                 raise SegmentError(errors[0], failed)
         return {**rendered, **{key: [paths[p] for p in parts] for key, parts in jobs.items() if key not in rendered}}
 
-    def _tune_clip(self, directory, scratch, text, path, hints, timing):
-        review = self.review
+    def _measure_clip(self, path, text, hints):
+        self.check_workflow()
+        words = self.review.recognize(path, _duration(path))
+        if not words:
+            return None
         speed = float(self.tts_config.get("speed", 1.23))
+        issues = []
+        result = analyze(text, words, hints, _quiet_intervals(path, speed), RATE, speed,
+                         path=path, issues=issues)
+        if not result:
+            self.review.stats["unaligned"] += 1
+            return None
+        return (*result, issues, words)
 
-        def measure(clip):
-            self.check_workflow()
-            words = review.recognize(clip, _duration(clip))
-            if not words:
-                return None
-            issues = []
-            result = analyze(text, words, hints, _quiet_intervals(clip, speed), RATE, speed,
-                             path=clip, issues=issues)
-            return (*result, issues) if result else None
-
-        def choose():
-            result = measure(path)
+    def _plan_review(self, directory, requests, clip_count):
+        """Scan once and allocate retries by severity, independently of show order."""
+        review = self.review
+        queue = []
+        for key in requests:
+            if key in review.decisions:
+                continue
+            path, text, hints = key
+            result = self._measure_clip(path, text, hints)
             if not result:
-                return path, []
-            gaps, position, score, issues = result
-            for index, kind in issues:
+                review.decisions[key] = (path, [], ())
+                continue
+            gaps, mismatch, score, issues, words = result
+            cues = number_cues(text, words) if score < 1 else ()
+            # Keep a safe default even if the time or synthesis budget runs out.
+            review.decisions[key] = (path, gaps, cues)
+            for _, kind in issues:
                 review.stats[kind] += 1
             if score < 1:
                 review.stats["mismatches"] += 1
-            if issues:
-                position = issues[0][0]
-            if not position:
-                return path, gaps
+            if mismatch is None and not issues:
+                continue
+            position = mismatch if mismatch is not None else issues[0][0]
+            review.stats["flagged"] += 1
+            # A word with a changed transcription or abnormal voiced sound
+            # needs synthesis more than silence that can be safely shortened.
+            priority = (bool(cues), mismatch is not None, score < 1,
+                        any(kind != "linked_pause" for _, kind in issues),
+                        max((b-a for a, b in gaps), default=0))
+            seen = {text}
             for variant in variants(text, position, hints):
-                if review.remaining <= 5 or review.stats["retried"] >= timing["clips"] // 5:
-                    break
-                review.stats["retried"] += 1
-                started = time.monotonic()
-                try:
-                    alternative = self._speech(directory, variant, attempts=1)
-                except AudioError:
-                    continue
-                finally:
-                    review.remaining -= time.monotonic() - started
-                if not .8 <= _duration(alternative) / _duration(path) <= 1.2:
-                    continue
-                candidate = measure(alternative)
-                if not candidate:
-                    continue
-                new_gaps, _, new_score, new_issues = candidate
-                if (new_score == 1 and len(new_gaps) <= len(gaps) and not new_issues
-                        and (score < 1 or issues)):
-                    review.stats["replaced"] += 1
-                    return alternative, new_gaps
-                if issues and all(kind == "linked_pause" for _, kind in issues):
-                    break  # Safe silence trimming is available as the fallback.
-            return path, gaps
+                spoken = self._provider_text(variant)
+                if spoken not in seen:
+                    queue.append((len(seen), priority, key, variant, issues))
+                    seen.add(spoken)
 
+        # Give each flagged clip a first chance before trying a second context.
+        queue.sort(key=lambda job: (-job[0], job[1]), reverse=True)
+        exhausted = set()
+        for _, _, key, variant, issues in queue:
+            path, text, hints = key
+            selected, gaps, _ = review.decisions[key]
+            if selected != path:
+                continue
+            if (review.remaining <= 5 or review.failures >= 2
+                    or review.stats["retried"] >= clip_count // 5):
+                exhausted.add(key)
+                continue
+            self.check_workflow()
+            review.stats["retried"] += 1
+            started = time.monotonic()
+            try:
+                alternative = self._speech(directory, variant, attempts=1)
+            except AudioError:
+                continue
+            finally:
+                review.remaining -= time.monotonic() - started
+            if alternative == path or not .8 <= _duration(alternative) / _duration(path) <= 1.2:
+                continue
+            # The new spaces are pronunciation cues. Re-segmenting around
+            # them could make a still-broken name disappear from the test.
+            # Evaluate both WAVs against the same original words and offsets.
+            candidate = self._measure_clip(alternative, text, hints)
+            if not candidate:
+                continue
+            new_gaps, _, score, new_issues, words = candidate
+            speed = float(self.tts_config.get("speed", 1.23))
+            if (score == 1 and len(new_gaps) <= len(gaps) and not new_issues
+                    and confirms_repair(text, issues, words, speed)):
+                review.stats["replaced"] += 1
+                review.decisions[key] = (alternative, new_gaps, ())
+        review.stats["budget_skipped"] += len(exhausted)
+
+    def _tune_clip(self, directory, scratch, text, path, hints, timing, cue_times=None):
+        review = self.review
         key = (path, text, tuple(hints))
         if key not in review.decisions:
-            review.decisions[key] = choose()
-        path, gaps = review.decisions[key]
+            self._plan_review(directory, [key], timing.get("clips", 0))
+        selected, gaps, cues = review.decisions[key]
+        if selected != path:
+            timing["rephrased"] = timing.get("rephrased", 0) + 1
+        if cues:
+            timing["number_checks"] = timing.get("number_checks", 0) + 1
         if gaps:
             try:
-                path = _tighten_unit(path, scratch, gaps, speed, verified=True)
-                review.stats["shortened"] += len(gaps)
+                speed = float(self.tts_config.get("speed", 1.23))
+                selected = _tighten_unit(selected, scratch, gaps, speed, verified=True)
+                if cues:
+                    margin = _quiet_margin(speed, True)
+                    cues = tuple(t - sum(b-a-2*margin for a, b in gaps if b <= t*RATE) / RATE
+                                 for t in cues)
+                if key not in review.shortened:
+                    review.shortened.add(key)
+                    review.stats["shortened"] += len(gaps)
                 timing["shortened"] += len(gaps)
             except (OSError, EOFError, wave.Error):
                 timing["fallbacks"] += 1
-        return path
+        if cue_times is not None:
+            cue_times.extend(cues)
+        return selected
 
-    def _review_timing(self, directory, scratch, text, path, stats, hints=()):
+    def _review_timing(self, directory, scratch, text, path, stats, hints=(), cue_times=None):
         """Use optional recognition, otherwise keep the local Kokoro timing pass."""
+        text = self._provider_text(text)
         if self.review:
-            return self._tune_clip(directory, scratch, text, path, hints, stats)
+            return self._tune_clip(directory, scratch, text, path, hints, stats, cue_times)
         if self.tts_config.get("model") != "kokoro" or self.tts_config.get("lang_code") != "z":
             return path
         speed = float(self.tts_config.get("speed", 1.23))
@@ -655,17 +730,39 @@ class PodcastAudio:
             stats["fallbacks"] += 1
         return path
 
+    def _review_segments(self, directory, scratch, segments, paths, timing):
+        pending = {}
+        for segment in segments:
+            key = segment["key"]
+            if key == "intro" or key.startswith("article-") or (
+                    self.review and (key == "outro" or key.startswith("section-"))):
+                hints = tuple(segment.get("phrasing", ()))
+                pending[key] = [(path, text, hints) for text, path in
+                                zip(_speech_parts(segment), paths[key], strict=True)]
+        if self.review:
+            requests = ((path, self._provider_text(text), hints)
+                        for parts in pending.values() for path, text, hints in parts)
+            self._plan_review(directory, requests, timing["clips"])
+        selected, check_numbers = paths.copy(), {}
+        for key, parts in pending.items():
+            selected[key] = []
+            for i, (path, text, hints) in enumerate(parts):
+                cues = []
+                selected[key].append(self._review_timing(directory, scratch, text, path, timing, hints, cues))
+                if cues:
+                    check_numbers.setdefault(key, {})[i] = cues
+        return selected, check_numbers
+
     def assemble(self, directory, target, segments, paths, background=""):
         chapters, durations, speech_durations, gaps, phrase_gaps = [], {}, {}, {}, {}
-        timing = dict(candidates=0, shortened=0, rephrased=0, fallbacks=0, version=3,
+        timing = dict(candidates=0, shortened=0, rephrased=0, fallbacks=0, version=4,
                       split_fallbacks=sum(bool(s.get("unit_retry")) for s in segments),
                       clips=sum(len(files) for files in paths.values()))
-        if self.review:
-            timing["recognition"] = self.review.stats
         track = _background(self.root, background)
         mix, speech_ranges, transitions = {}, [], []
         with tempfile.TemporaryDirectory(dir=directory) as scratch:
             scratch = Path(scratch)
+            paths, check_numbers = self._review_segments(directory, scratch, segments, paths, timing)
             staged, elapsed = [], 0.0
             for index, segment in enumerate(segments):
                 self.check_workflow()
@@ -676,15 +773,17 @@ class PodcastAudio:
                 asset = _asset(self.root, self.settings, segment.get("asset"))
                 next_key = segments[index + 1]["key"] if index + 1 < len(segments) else ""
                 clips = paths[key]
-                if key == "intro" or key.startswith("article-") or (
-                        self.review and (key == "outro" or key.startswith("section-"))):
-                    clips = [self._review_timing(directory, scratch, text, path, timing, segment.get("phrasing", ()))
-                             for text, path in zip(_speech_parts(segment), clips, strict=True)]
-                speech = [_trim_edges(path, scratch) for path in clips]
-                seconds = sum(_duration(path) for path in speech)
-                if len(speech) > 1:
-                    speech, extra, phrase_gaps[key] = _speech_joins(scratch, speech, _phrase_gaps(segment))
-                    seconds += extra
+                trimmed = [_trim_edges(path, scratch) for path in clips]
+                lengths = [_duration(path) for path in trimmed]
+                speech, padding = trimmed, []
+                if len(trimmed) > 1:
+                    speech, padding, phrase_gaps[key] = _speech_joins(scratch, trimmed, _phrase_gaps(segment))
+                seconds = sum(lengths) + sum(padding)
+                if key in check_numbers:
+                    # Store only seek points, never the transcript returned by ASR.
+                    start = elapsed + (MUSIC_LEAD if track else 0) + (_CUE_LEAD if asset else 0)
+                    for point in _listening_points(start, clips, trimmed, lengths, padding, check_numbers[key]):
+                        timing.setdefault("number_review", []).append({"key": key, "start_seconds": point})
                 tail = _edge_silence(speech[-1], at_start=False, limit=NEWS_SECTION_GAP)
                 pause = _pause_after(key, next_key)
                 if next_key:
@@ -723,6 +822,8 @@ class PodcastAudio:
             loudness = master_mp3(mix_file, temp)
             metadata = inspect_audio(temp)
             temp.replace(target)
+        if self.review:
+            timing["recognition"] = dict(self.review.stats)
         return {**metadata, "chapters": chapters, "segments": durations,
                 "speech_seconds": speech_durations, "speech_gaps": gaps, "phrase_gaps": phrase_gaps, "mix": mix,
                 "loudness": loudness, "timing": timing}

@@ -265,6 +265,16 @@ def test_digest_groups_numbering_and_omits_statistics(monkeypatch):
     assert not any(word in soup.text for word in ("篇原始", "篇去重", "入选", "已有摘要"))
 
 
+def test_digest_headline_without_a_repeated_summary_still_separates_sources():
+    message = notifier._render_daily_summary_email_body(
+        "## 科技\n1. **新航线开通**　来源：[报纸](https://example.org/read)\n"
+        "2. **其他进展**\n3. **部分**加粗的句子。"
+    )
+    soup = BeautifulSoup(message, "html.parser")
+    assert [n.text for n in soup.select(".rn-headline")] == ["新航线开通", "其他进展"]
+    assert soup.find("a", string="报纸")["href"] == "https://example.org/read"
+
+
 def test_email_code_wraps_preserve_the_original_text():
     snippet = "SITE=https://example.org/?a=1&b=2\nFLAG=on\n"
     body = notifier.render_notification_email_body(f"```env\n{snippet}```", "markdown")

@@ -47,6 +47,9 @@ def setup_page(browser, width):
             data = {'ok':True}
         elif path == '/notifications':data = {'items':[],'unread':0}
         elif path == '/auth/users':data = {'users':[USER]}
+        elif path == '/admin/daily-digest/events':
+            assert r.request.headers['authorization'] == 'Bearer mock'
+            data = state.get('review', {})
         elif path == '/admin/daily-summary-config':
             assert r.request.headers['authorization'] == 'Bearer mock'
             if r.request.method == 'PUT':
@@ -81,6 +84,47 @@ def setup_page(browser, width):
 def open_config(page):
     page.evaluate("openAdminSettings();switchAdminTab('ai');switchAdminAiTab('digest')")
     expect(page.locator('#adminDigestSave')).to_be_enabled()
+
+
+@pytest.mark.parametrize('width', [390, 1280])
+def test_digest_admin_explains_crowded_review_and_handles_previous_editions(browser, width):
+    context,page,state,errors,logs = setup_page(browser,width)
+    try:
+        state['review'] = {'date':'2026-12-28', 'stats':{
+            'semantic_review':{'state':'complete','reviewed_pairs':32,'candidate_pairs':32, 'cross_checks':6,
+                               'requests':4,'retries':1,'elapsed_ms':12345,'blocked_merges':13,'unsupported_pairs':5},
+            'editorial_review':[{'scope':'focus','candidates':9,'merges':8,'refocused':1,'state':'complete'},
+                                {'scope':'edition','merges':0,'state':'complete'},
+                                {'scope':'excerpt','candidates':2,'merges':1,'state':'complete'}]}}
+        open_config(page)
+        result = page.locator('#adminDigestReview')
+        expect(result).to_contain_text('热点复核 9 条，归并后 1 条')
+        expect(result).to_contain_text('补核 6 对')
+        expect(result).to_contain_text('成对复核 AI 请求 4 次（含重试 1 次）')
+        expect(result).to_contain_text('成对复核耗时 12.3 秒')
+        expect(result).to_contain_text('拦截合并 13 次（其中原文依据不足 5 对）')
+        expect(result).to_contain_text('综合简讯另列 1 条')
+        expect(result).to_contain_text('简讯并入完整报道')
+        assert result.evaluate('e => e.scrollWidth <= e.clientWidth + 1')
+        stats = state['review']['stats']
+        stats['semantic_review'].update(requests=0, retries=0, elapsed_ms=8, blocked_merges=0, unsupported_pairs=0)
+        page.evaluate('loadDailyDigestReview()')
+        expect(result).to_contain_text('成对复核 AI 请求 0 次')
+        expect(result).not_to_contain_text('含重试')
+        expect(result).to_contain_text('成对复核耗时 8 毫秒')
+        expect(result).to_contain_text('拦截合并 0 次（其中原文依据不足 0 对）')
+        stats['semantic_review'] = {'state':'partial','reviewed_pairs':3,'candidate_pairs':4,'blocked_merges':1}
+        state['review']['stats']['editorial_review'] = [{'state':'failed'}]
+        page.evaluate('loadDailyDigestReview()')
+        expect(result).to_contain_text('整版复核未完成')
+        expect(result).to_contain_text('部分复核（3/4 对）')
+        expect(result).to_contain_text('拦截合并 1 次')
+        for missing in ('AI 请求', '耗时', '原文依据不足', 'undefined', 'NaN'):
+            expect(result).not_to_contain_text(missing)
+        expect(result).not_to_contain_text('热点复核')
+        assert not errors
+    finally:
+        context.close()
 
 
 @pytest.mark.parametrize('width',[390,1280])

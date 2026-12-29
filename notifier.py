@@ -131,10 +131,11 @@ def _render_daily_summary_email_body(summary_text: str) -> str:
             })
             headline = item.find("strong", recursive=False)
             if (headline and headline is item.contents[0] and not headline.find(True)
-                    and headline.string and headline.string.endswith("：")):
+                    and headline.string and (headline.string.endswith("：") or headline.next_sibling is None
+                                             or str(headline.next_sibling).lstrip().startswith("来源："))):
                 headline["class"] = "rn-headline"
                 headline["style"] = "display:block"
-                headline.string = headline.string[:-1]
+                headline.string = headline.string.removesuffix("：")
             for child in list(item.contents):
                 content_cell.append(child.extract())
             row.append(number_cell)

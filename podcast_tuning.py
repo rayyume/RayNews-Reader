@@ -15,13 +15,16 @@ import time
 
 from ai_service import validate_ai_endpoint_base_url
 from network_safety import safe_post
-from speech_rules import _number
+from podcast_phrasing import compound_breaks
+from podcast_preparation import _COUNTERS, protected_spans
+from speech_rules import _NUMBER, _RATE, _WIDTH, _number, _ratio
 from tts_service import voice_authorization
 
 logger = logging.getLogger(__name__)
-_TOKEN = re.compile(r"[0-9]+(?:\.[0-9]+)?[%％]?|[a-z]+|[\u3400-\u9fff]", re.I)
+_TOKEN = re.compile(rf"(?:(?<![a-z0-9])[+−-])?{_NUMBER}[%％‰‱]?|[a-z]+|[\u3400-\u9fff]", re.I)
 _NUMBER_CHARS = "零〇一二两三四五六七八九十百千万亿点"
-_NUMERIC = _NUMBER_CHARS + "年月日时分秒"
+_DIGITS = r"[零〇一二两三四五六七八九十百千万亿0-9]"
+_AMOUNT = re.compile(rf"[正负]?(?:[百千万]分之)?{_DIGITS}+(?:点{_DIGITS}+)?")
 _LIMIT = 512 * 1024
 
 
@@ -81,22 +84,83 @@ def probe_recognition(config, path, text):
 
 def _normalize(text, offsets, reference=""):
     """Expand ITN numbers as a group. Never fabricate times for individual digits."""
+    text = text.translate(_WIDTH).replace("壹", "一")
     chars, refs = [], []
     for m in _TOKEN.finditer(text):
         value = m[0].lower()
-        if value[0].isdigit() and len(value) <= 12:
-            year = len(value) == 4 and text[m.end():].startswith("年")
-            percent = value.endswith(("%", "％"))
-            digits = value.rstrip("%％")
+        if value[0] in "0123456789+−-" and len(value) <= 24:
+            ratio = value[-1] in _RATE
+            digits = (value[:-1] if ratio else value).replace(",", "")
+            year = len(digits) == 4 and text[m.end():].startswith("年")
             spoken = _number(digits, digit_sequence=year)
-            if reference and len(digits) >= 2 and "." not in digits:
+            if reference and len(digits) >= 2 and digits.isdigit() and not ratio:
                 serial = _number(digits, digit_sequence=True)
                 if spoken not in reference and serial in reference:
                     spoken = serial
-            value = ("百分之" if percent else "") + spoken
+            value = _ratio(digits, value[-1]) if ratio else spoken
         chars.append(value)
         refs.extend([(offsets[m.start()], offsets[m.end()-1])] * len(value))
-    return re.sub("两(?=[百千万亿])", "二", "".join(chars)), refs
+    return re.sub(rf"两(?=[百千万亿]|{_COUNTERS})", "二", "".join(chars)), refs
+
+
+def _transcript(text, words):
+    original, source = _normalize(text, range(len(text)))
+    heard, target = _normalize("".join(w["word"] for w in words),
+                               [i for i, w in enumerate(words) for _ in w["word"]], original)
+    return original, source, heard, target
+
+
+def number_cues(text, words):
+    """Locate unresolved differences, using the onset of the whole value for playback."""
+    original, _, heard, target = _transcript(text, words)
+    if not target or _AMOUNT.findall(original) == _AMOUNT.findall(heard):
+        return ()
+    expected = [m.span() for m in _AMOUNT.finditer(original)]
+    actual = [m.span() for m in _AMOUNT.finditer(heard)]
+    starts = set()
+    for op, i, j, x, y in SequenceMatcher(None, original, heard, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        begin = next((a for a, b in actual if a < y and x < b), None)
+        if begin is None:
+            if not any(a < j and i < b for a, b in expected):
+                continue
+            # For a missing number use a real neighboring timestamp. An ITN
+            # number with a single timestamp is never split into fake onsets.
+            begin = next((a for a, b in actual if a <= x <= b), min(x, len(heard)-1))
+        starts.add(words[target[begin][0]]["start"])
+    return tuple(sorted(starts))
+
+
+def _same_syllables(expected, heard):
+    """Tone-insensitive alignment only. Never conflate quantities such as 一 and 亿."""
+    if (any(c in _NUMBER_CHARS for c in expected + heard)
+            or not re.fullmatch(r"[\u3400-\u9fff]+", expected + heard)):
+        return False
+    # Load the pronunciation dictionary only in workers reviewing ASR differences.
+    try:
+        from pypinyin import lazy_pinyin
+    except ImportError:
+        return False
+    return lazy_pinyin(expected) == lazy_pinyin(heard)
+
+
+def _matching_context(original, heard, i, j, x, y):
+    """Look past one nearby homophone, keeping two literal anchors on each side."""
+    def anchored(l, r, a, b):
+        return (min(l, a) >= 2 and min(len(original)-r, len(heard)-b) >= 2
+                and original[l-2:l] == heard[a-2:a] and original[r:r+2] == heard[b:b+2])
+
+    if anchored(i, j, x, y):
+        return True
+    # Two spelling differences separated by one matching syllable, such
+    # as 那前数 / 纳前述, are separate opcodes. Check the entire short run.
+    if j-i <= 2:
+        for left, right in ((2, 0), (0, 2)):
+            if (anchored(i-left, j+right, x-left, y+right)
+                    and _same_syllables(original[i-left:j+right], heard[x-left:y+right])):
+                return True
+    return False
 
 
 def _voicing(samples, index):
@@ -128,7 +192,7 @@ def _prosody(path, boundaries, speed):
         return []
     typical = median(t2-t1 for _, t1, t2, _ in boundaries)
     candidates = [(pos, start, end) for pos, start, end, strong in boundaries
-                  if strong and end-start >= max(.30 / speed, typical * 1.65)]
+                  if strong and end-start >= max(.34 / speed, typical * 2)]
     if not candidates:
         return []
     with wave.open(str(path), 'rb') as wav:
@@ -156,21 +220,33 @@ def _prosody(path, boundaries, speed):
     return issues
 
 
+def _anchored_gap(left, right, rate, first, second):
+    """Different recognizers report a phone end or extend it to the next onset."""
+    start, before, after = first["start"], first["end"], second["start"]
+    begin, end = left / rate, right / rate
+    middle = (begin + end) / 2
+    if before - .06 <= begin and end <= after + .15 and before <= middle <= after + .025:
+        return True
+    # With contiguous timestamps a gap sits *inside* the preceding token.
+    # Require two single-character onsets straddling the actual quiet frames.
+    # Never distribute a word's or an ITN number's duration among its characters.
+    return (after - before <= .02 and start + .035 <= begin <= start + .35
+            and abs(after - end) <= .15 and middle <= after + .025
+            and all(re.fullmatch(r"[\u3400-\u9fff]", w["word"].strip()) for w in (first, second)))
+
+
 def analyze(text, words, hints, gaps, rate, speed, *, path=None, issues=None):
     """Align in transcript order. Only waveform-confirmed silence is editable."""
-    original, source = _normalize(text, range(len(text)))
-    heard, target = _normalize("".join(w["word"] for w in words),
-                               [i for i, w in enumerate(words) for _ in w["word"]], original)
+    original, source, heard, target = _transcript(text, words)
     if not original or not heard or len(heard) > 1024:
         return None
     match = SequenceMatcher(None, original, heard, autojunk=False)
     score = match.ratio()
     if score < .72:
         return None
-    protected = set()
-    for phrase in hints:
-        for m in re.finditer(re.escape(phrase), text):
-            protected.update(range(m.start()+1, m.end()))
+    spans = protected_spans(text, hints)
+    protected = {k for start, end in spans for k in range(start+1, end)}
+    soft = compound_breaks(text, spans)
     safe = set()
     retry = None
     anchors = {}
@@ -178,16 +254,26 @@ def analyze(text, words, hints, gaps, rate, speed, *, path=None, issues=None):
         if op != "equal":
             # A spelling-only substitution is weak evidence in Mandarin.
             # Spend the retry budget on changed counts, insertions and omissions.
-            changed_count = any(c in _NUMBER_CHARS for c in original[i:j])
-            if (retry is None and 1 < i and j < len(original)-1 and max(j-i, y-x) <= 4
-                    and score >= .85 and (changed_count or j-i != y-x)):
+            changed_count = any(c in _NUMBER_CHARS for c in original[i:j] + heard[x:y])
+            interior = 1 < i and j < len(original)-1
+            # A count or rate at a sentence edge often carries the headline
+            # fact. A well-aligned remaining sentence still warrants a retry.
+            if (retry is None and i < len(source) and max(j-i, y-x) <= 4 and score >= .85
+                    and ((interior and (changed_count or j-i != y-x))
+                         or (changed_count and score >= .90 and max(i, len(original)-j) >= 5))):
                 retry = source[i][0]
             # Homophones are frequent in names. Keep timestamps for short
             # one-to-one substitutions only with matching context on both sides.
-            if not (op == "replace" and j-i == y-x <= 2 and min(i,x) >= 2
-                    and min(len(original)-j, len(heard)-y) >= 2
-                    and original[i-2:i] == heard[x-2:x] and original[j:j+2] == heard[y:y+2]
-                    and re.fullmatch(r"[\u3400-\u9fff]+", original[i:j]+heard[x:y])):
+            if not (op == "replace" and j-i == y-x <= 4
+                    and _matching_context(original, heard, i, j, x, y)):
+                continue
+            if not _same_syllables(original[i:j], heard[x:y]):
+                # A changed word with strong surrounding evidence can merit a
+                # retry. Do not transfer its timestamps to the expected word.
+                if (retry is None and score >= .90 and j-i >= 2
+                        and re.fullmatch(r"[\u3400-\u9fff]+", original[i:j]+heard[x:y])
+                        and any(source[k][0] in protected for k in range(i+1, j))):
+                    retry = source[i][0]
                 continue
         for k in range(i,j):
             anchors[k] = target[x+k-i]
@@ -201,42 +287,74 @@ def analyze(text, words, hints, gaps, rate, speed, *, path=None, issues=None):
         a, b = anchors[k-1][1], anchors[k][0]
         if b != a+1:
             continue
-        before, after = words[a]["end"], words[b]["start"]
-        strong = right in protected or all(c in _NUMERIC for c in original[k-1:k+1])
-        minimum = (.13 if strong else .23) / speed
+        # A long pause after a subject or before a new clause is often correct.
+        # Do not edit it unless it falls *inside* a protected expression.
+        # A date or range belongs in one request, with room to breathe
+        # between its components. Respect provider-only soft breaks too.
+        strong = (right in protected and left + 1 == right
+                  and not (text[left] in "年月日" and text[right] in _NUMBER_CHARS + "星期第")
+                  and text[left] not in "至到" and text[right] not in "至到")
+        minimum = (.18 if right in soft else .13) / speed
         found = False
-        for l, r in gaps:
-            if ((r-l)/rate >= minimum and before-.06 <= l/rate and r/rate <= after+(.15 if strong else .09)
-                    and before <= (l+r)/(2*rate) <= after):
+        for l, r in gaps if strong else ():
+            if (r-l)/rate >= minimum and _anchored_gap(l, r, rate, words[a], words[b]):
                 safe.add((l, r))
                 found = True
-                if issues is not None and right in protected and (r-l)/rate >= .18/speed:
+                if issues is not None and (r-l)/rate >= .18/speed:
                     issues.append((right, "linked_pause"))
-        if not found and re.fullmatch(r"[\u3400-\u9fff]{2}", original[k-1:k+1]):
-            boundaries.append((right, words[a]["start"], after, strong))
+        if (not found and re.fullmatch(r"[\u3400-\u9fff]{2}", original[k-1:k+1])
+                and all(len(w["word"].strip()) == 1 for w in (words[a], words[b]))):
+            boundaries.append((right, words[a]["start"], words[b]["start"], strong))
     if path and issues is not None:
         issues.extend(_prosody(path, boundaries, speed))
     return sorted(safe), retry, score
 
 
+def confirms_repair(text, issues, words, speed):
+    """A missing timestamp on the second pass must not look like a repair."""
+    expected, source, heard, target = _transcript(text, words)
+    if heard != expected:
+        return False
+    # Map the original fault through normalized character positions. Soft
+    # spaces or punctuation in the alternative may shift its string indices.
+    positions = {p: k for k, (p, _) in enumerate(source)}
+    for position, _ in issues:
+        k = positions.get(position)
+        if not k:
+            return False
+        left, right = target[k-1][1], target[k][0]
+        if left + 1 != right or words[right]["start"] - words[left]["start"] > .45 / speed:
+            return False
+    return True
+
+
 def variants(text, position, hints):
-    """Try phrase grouping, then a different breath at an existing punctuation mark."""
-    spans = [(m.start(), m.end()) for phrase in hints for m in re.finditer(re.escape(phrase), text)]
-    spans += [m.span() for m in re.finditer(f"[{_NUMERIC}]+", text)]
-    cuts = [p for p in range(1, len(text)) if re.fullmatch(r"[\u3400-\u9fff]{2}", text[p-1:p+1])
-            and not any(l < p < r for l,r in spans)]
-    if cuts:
-        # A soft boundary after the whole term is less likely to detach
-        # the object from its governing verb than one just before it.
-        ends = [r for l,r in spans if l < position < r and r in cuts]
-        cut = max(ends) if ends else min(cuts, key=lambda p: (abs(position-p), p < position))
+    """Move soft breaks to the edges of the affected word without changing facts."""
+    spans = protected_spans(text, hints)
+    starts, ends = {l for l, _ in spans}, {r for _, r in spans}
+    cuts = {p for p in range(1, len(text)) if re.fullmatch(r"[\u3400-\u9fff]{2}", text[p-1:p+1])
+            and (text[p] not in "的地得了着过吗呢吧" or p in starts)
+            and (text[p-1] not in "将由被把为向从在对给" or p in ends)
+            and not any(l < p < r for l, r in spans)}
+    term = next(((l, r) for l, r in spans if l <= position < r), None)
+    if term and any(p in cuts for p in term):
+        left, right = term
+        cut = right if right in cuts else left
         yield text[:cut] + " " + text[cut:]
+        if left in cuts and right in cuts:
+            yield text[:left] + " " + text[left:right] + " " + text[right:]
+            return
+        cuts.remove(cut)
+    elif cuts:
+        cut = min(cuts, key=lambda p: (abs(position-p), p < position))
+        yield text[:cut] + " " + text[cut:]
+        cuts.remove(cut)
     punctuation = [m.start() for m in re.finditer("[，；]", text) if 3 <= m.start() < len(text)-3]
     if punctuation:
         cut = min(punctuation, key=lambda p: abs(position-p))
-        yield text[:cut] + ("；" if text[cut]=="，" else "。") + text[cut+1:]
-    elif len(cuts) > 1:
-        other = min((p for p in cuts if p != cut), key=lambda p: abs(position-p))
+        yield text[:cut] + ("；" if text[cut]=="，" else "，") + text[cut+1:]
+    elif cuts:
+        other = min(cuts, key=lambda p: (abs(position-p), p < position))
         yield text[:other] + " " + text[other:]
 
 
@@ -246,15 +364,18 @@ class SpeechReview:
         self.config = config
         self.cache = {}
         self.decisions = {}
+        self.shortened = set()
         self.remaining = 480.
         self.failures = 0
-        self.stats = dict(pitch_stress=0, drawn_out=0, linked_pause=0, checked=0, unavailable=0,
-                          mismatches=0, retried=0, replaced=0, shortened=0)
+        self.stats = dict(pitch_stress=0, drawn_out=0, linked_pause=0, checked=0, unavailable=0, skipped=0,
+                          unaligned=0, mismatches=0, flagged=0, retried=0, replaced=0,
+                          budget_skipped=0, shortened=0)
 
     def recognize(self, path, seconds):
         if path in self.cache:
             return self.cache[path]
         if self.failures >= 2 or self.remaining < 1 or seconds > 60:
+            self.stats["skipped"] += 1
             return None
         started = time.monotonic()
         try:
