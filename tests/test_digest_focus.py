@@ -633,6 +633,51 @@ def test_shared_signature_action_does_not_erase_an_explicit_stage_change():
     assert review.candidate_pairs(groups, groups, [], review.ReviewBudget())[0] == []
 
 
+@pytest.mark.parametrize("before,after", [
+    ({"action": "计划签署"}, {"stage": "已签署"}),
+    ({"action": "拟签署合作协议"}, {"action": "已经签署合作协议"}),
+    ({"title": "两国计划签署跨境运输合作协议"}, {"title": "两国已签署跨境运输合作协议"}),
+    ({"stage": "预计生效"}, {"action": "新规已生效"}),
+    ({"action": "拟实施新规"}, {"title": "两地开始实施新规"}),
+    ({"title": "北岸项目即将开工"}, {"action": "项目已开工"}),
+    ({"action": "预计投产"}, {"title": "北岸工厂正式投产"}),
+    ({"title": "跨江大桥计划通车"}, {"title": "跨江大桥正式通车"}),
+    ({"title": "新桥下月正式通车"}, {"title": "新桥已通车"}),
+    ({"title": "新桥将于明年三月正式通车"}, {"action": "已通车"}),
+])
+def test_explicit_progress_without_stage_survives_grouping_history_and_review(before, after):
+    # The normalized event can lose the distinction still present in the source title.
+    common = "两地跨境合作项目进展"
+    first, second = [article(i, event=common, **{"title": common, **data})
+                     for i, data in enumerate([before, after], 1)]
+    groups = engine.group_events([first, second])
+    assert members(groups) == [[1], [2]]
+    past = {**engine.event_record(edition([groups[0]])[0]), "digest_date": "2026-12-21"}
+    assert engine.rank_events([groups[1]], [past], cutoff=3000)
+    assert review.candidate_pairs(groups[1:], groups[1:], [past], review.ReviewBudget())[0] == []
+    result, stats = review.review_digest_selection(groups, edition(groups), lambda *_: [
+        {"ids": [1, 2], "relation": "duplicate"}
+    ])
+    assert members(result) == [[1], [2]] and stats["rejected"] == 1
+
+
+@pytest.mark.parametrize("before,after", [
+    ({"action": "计划签署"}, {"action": "签署"}),
+    ({"action": "计划签署"}, {"action": "拟正式签署"}),
+    ({"action": "已投产"}, {"action": "正式投产"}),
+    ({"title": "投资计划获批"}, {"title": "投资计划已获批"}),
+    ({"title": "新桥下月正式通车"}, {"action": "预计通车"}),
+    ({"stage": "已签署", "action": "计划签署"}, {"stage": "正式签署"}),
+    ({"summary": "双方此前计划签署协议"}, {"action": "已签署"}),
+    ({"title": "双方原计划签署，现已签署协议"}, {"action": "已签署"}),
+])
+def test_unclear_or_equivalent_progress_allows_duplicates(before, after):
+    common = "双方公布贸易协定进展"
+    rows = [article(i, event=common, **{"title": common, **data})
+            for i, data in enumerate([before, after], 1)]
+    assert members(engine.group_events(rows)) == [[1, 2]]
+
+
 @pytest.mark.parametrize("first,second", [
     ("拟签署", "计划正式签署"), ("已签署", "正式签署"), ("将通车", "预计通车"),
     ("计划签署", ""), ("已签署", "进展更新"),

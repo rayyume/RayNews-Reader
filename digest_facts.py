@@ -35,15 +35,26 @@ _STAGES = {
 _STAGE = re.compile("|".join(f"(?P<{key}>{expr})" for key, expr in _STAGES.items()), re.I)
 # Only for comparing advances. These broad process descriptions are not
 # verbatim date/number slots for the writer or podcast narrator.
-_PENDING_STAGE = re.compile(r"^(?:计划|预计|预定|即将|拟将|拟|将|待|尚未|未|准备)\s*")
-_PROGRESS = re.compile(
-    r"(?P<signed>^(?:已经?)?(?:正式)?签署$)|(?P<implemented>^(?:已经?)?(?:正式|开始)?(?:生效|实施)$)"
-    r"|(?P<declined_signature>^(?:拒签|拒绝签署|不予签署)$)"
-    r"|(?P<approved>获批|获准|获得批准|批准立项|通过审批|\bapproved\b)"
+_PENDING = r"(?:计划|预计|预定|即将|拟将|拟|将|待|尚未|未|准备)"
+_PENDING_STAGE = re.compile(rf"^{_PENDING}\s*")
+_PROJECT_PROGRESS = (
+    r"(?P<approved>获批|获准|获得批准|批准立项|通过审批|\bapproved\b)"
     r"|(?P<building>动工|开工|开建|启动建设|\bconstruction begins\b)"
     r"|(?P<operating>投产|投运|投入使用|投入运营|启动运营|启用|通车|开放交通|开业|开通|上线|\bopens?\b)"
     r"|(?P<halted>临时封闭|关闭|停产|停运|停业|暂停运营|中止运营|\bclosed\b)"
-    r"|(?P<resumed>恢复生产|恢复通车|恢复运营|恢复营业|复产|复工|\breopens?\b)", re.I,
+    r"|(?P<resumed>恢复生产|恢复通车|恢复运营|恢复营业|复产|复工|\breopens?\b)"
+)
+_PROGRESS = re.compile(
+    r"(?P<signed>^(?:已经?)?(?:正式)?签署$)|(?P<implemented>^(?:已经?)?(?:正式|开始)?(?:生效|实施)$)"
+    r"|(?P<declined_signature>^(?:拒签|拒绝签署|不予签署)$)"
+    rf"|{_PROJECT_PROGRESS}", re.I,
+)
+# In prose, require a status marker attached to the verb. A bare action
+# such as 签署 can describe either the plan or its completion.
+_FUTURE_TIME = r"(?:明年|后年|明日|明天|下月|下周)(?:[零一二三四五六七八九十\d]{1,3}[月日号]){0,2}"
+_MARKED_PROGRESS = re.compile(
+    rf"(?:(?P<pending>{_PENDING}(?:于?(?:{_DATE}|{_FUTURE_TIME}))?|{_FUTURE_TIME})|已经?|正式|开始)"
+    rf"\s*(?:正式|开始)?(?:(?P<signed>签署)|(?P<implemented>生效|实施)|{_PROJECT_PROGRESS})"
 )
 _ADJUSTMENT = re.compile(r"(?P<up>上调(?!查|研)|调高|提价|加息)|(?P<down>下调(?!查|研)|调低|降价|降息)")
 _SLOT = re.compile(r"\{(f\d+)\}")
@@ -157,6 +168,17 @@ def compatible(left: dict, right: dict) -> bool:
         pending = bool(pending) if phases else None
         if not phases:
             phases = {m.lastgroup for m in _PROGRESS.finditer(text)}
+            marked = {
+                (m.lastgroup, bool(m["pending"])) for m in _MARKED_PROGRESS.finditer(text)
+                # In 投资计划获批 the plan itself is the subject.
+                if not (m["pending"] == "计划" and m.lastgroup == "approved")
+            }
+            # Don't assign one status to a headline with multiple advances
+            # or conflicting evidence from its action and title.
+            if len(marked) == 1:
+                phase, status = marked.pop()
+                if not phases or phases == {phase}:
+                    phases, pending = {phase}, status
         directions = {m.lastgroup for m in _ADJUSTMENT.finditer(text)}
         return atoms(text), phases, directions, pending
 

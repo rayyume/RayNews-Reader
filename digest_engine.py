@@ -319,7 +319,10 @@ def rank_events(groups: list[dict], previous: list[dict], *, cutoff: int,
         elif group.get("prior_coverage"):
             group["reason"] = "already covered"
         elif not signal["material_update"] and any(
-            same_event(signal, old) and compatible(signal, old) for old in previous
+            same_event(signal, old) and compatible(signal, old)
+            # A normalized event name can omit a new development in a source headline.
+            and all(compatible(article, old) for article in group["articles"])
+            for old in previous
         ):
             group["reason"] = "already covered"
         elif group["score"] < min_score and not (
