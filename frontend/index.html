@@ -5016,6 +5016,20 @@ async function loadDailyDigestReview() {
     const labels = {complete:'复核完成', partial:'部分复核', rules_only:'规则分组'};
     const details = [`${data.date} 去重${labels[review.state] || "状态未知"}（${review.reviewed_pairs}/${review.candidate_pairs} 对）`];
     if (review.cross_checks) details.push(`补核 ${review.cross_checks} 对`);
+    // These counters cover pair review only. Earlier editions may lack individual fields.
+    const count = n => Number.isSafeInteger(n) && n >= 0;
+    if (count(review.requests)) {
+      const retries = count(review.retries) && review.retries ? `（含重试 ${review.retries} 次）` : '';
+      details.push(`成对复核 AI 请求 ${review.requests} 次${retries}`);
+    }
+    if (count(review.elapsed_ms)) {
+      const ms = review.elapsed_ms;
+      details.push(`成对复核耗时 ${ms < 1000 ? ms + ' 毫秒' : (ms / 1000).toFixed(1) + ' 秒'}`);
+    }
+    if (count(review.blocked_merges)) {
+      const subset = count(review.unsupported_pairs) ? `（其中原文依据不足 ${review.unsupported_pairs} 对）` : '';
+      details.push(`拦截合并 ${review.blocked_merges} 次${subset}`);
+    }
     const stages = Array.isArray(data.stats.editorial_review) ? data.stats.editorial_review : [];
     for (const stage of stages) {
       if (stage?.scope === 'focus' && stage.candidates) {

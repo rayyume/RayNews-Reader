@@ -35,8 +35,10 @@ _STAGES = {
 _STAGE = re.compile("|".join(f"(?P<{key}>{expr})" for key, expr in _STAGES.items()), re.I)
 # Only for comparing advances. These broad process descriptions are not
 # verbatim date/number slots for the writer or podcast narrator.
+_PENDING_STAGE = re.compile(r"^(?:计划|预计|预定|即将|拟将|拟|将|待|尚未|未|准备)\s*")
 _PROGRESS = re.compile(
-    r"(?P<signed>^(?:已|正式)?签署$)|(?P<implemented>^(?:已|正式|开始)?(?:生效|实施)$)"
+    r"(?P<signed>^(?:已经?)?(?:正式)?签署$)|(?P<implemented>^(?:已经?)?(?:正式|开始)?(?:生效|实施)$)"
+    r"|(?P<declined_signature>^(?:拒签|拒绝签署|不予签署)$)"
     r"|(?P<approved>获批|获准|获得批准|批准立项|通过审批|\bapproved\b)"
     r"|(?P<building>动工|开工|开建|启动建设|\bconstruction begins\b)"
     r"|(?P<operating>投产|投运|投入使用|投入运营|启动运营|启用|通车|开放交通|开业|开通|上线|\bopens?\b)"
@@ -147,13 +149,21 @@ def compatible(left: dict, right: dict) -> bool:
         # A summary can recount many older stages. Use the headline and the
         # signal for the current action only, preferring an explicit stage.
         stage = plain(signal.get("stage"), 35)
-        phases = {m.lastgroup for m in _PROGRESS.finditer(stage)}
+        # A compact stage can be the only difference between otherwise
+        # identical reports. Keep its status separate from facts in the copy.
+        core, pending = _PENDING_STAGE.subn("", stage, count=1)
+        phases = {m.lastgroup for m in _PROGRESS.finditer(core)}
+        # A missing stage does not establish that the action already happened.
+        pending = bool(pending) if phases else None
         if not phases:
             phases = {m.lastgroup for m in _PROGRESS.finditer(text)}
         directions = {m.lastgroup for m in _ADJUSTMENT.finditer(text)}
-        return atoms(text), phases, directions
+        return atoms(text), phases, directions, pending
 
-    (a, first, left_directions), (b, second, right_directions) = progress(left), progress(right)
+    a, first, left_directions, left_pending = progress(left)
+    b, second, right_directions, right_pending = progress(right)
+    if left_pending is not None and right_pending is not None and left_pending != right_pending:
+        return False
     if left_directions and right_directions and left_directions.isdisjoint(right_directions):
         return False
     if first and second and first.isdisjoint(second):

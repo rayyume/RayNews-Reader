@@ -599,6 +599,50 @@ def test_inferred_locations_attribution_and_casualties_do_not_certify_a_match(fi
     assert len(result) == 2 and stage["rejected"] == 1
 
 
+@pytest.mark.parametrize("planned,actual", [
+    ("计划签署", "已签署"), ("拟签署", "已经正式签署"), ("将签署", "正式签署"),
+    ("待签署", "签署"), ("预计生效", "已生效"), ("拟实施", "开始实施"),
+    ("计划开工", "已开工"), ("即将通车", "正式通车"), ("预计复产", "已复产"),
+    ("尚未签署", "已签署"), ("拒绝签署", "已签署"),
+])
+def test_stage_only_update_survives_grouping_history_and_editorial_review(planned, actual):
+    from digest_facts import compatible
+
+    first, second = [
+        article(i, "两地公布跨境合作项目最新进展", action="公布", stage=stage)
+        for i, stage in enumerate([planned, actual], 1)
+    ]
+    assert not compatible(first, second) and not compatible(second, first)
+    groups = engine.group_events([first, second])
+    assert members(groups) == [[1], [2]]
+    assert engine.rank_events([groups[1]], [first["digest_signals"]], cutoff=3000)
+    result, stats = review.review_digest_selection(groups, edition(groups), lambda *_: [
+        {"ids": [1, 2], "relation": "duplicate"}
+    ])
+    assert members(result) == [[1], [2]] and stats["rejected"] == 1
+
+
+def test_shared_signature_action_does_not_erase_an_explicit_stage_change():
+    from digest_facts import compatible
+
+    rows = [article(i, "双方公布贸易协定进展", action="签署法案", stage=stage)
+            for i, stage in enumerate(["计划签署", "已签署"], 1)]
+    assert not compatible(*(row["digest_signals"] for row in rows))
+    groups = engine.group_events(rows)
+    assert members(groups) == [[1], [2]]
+    assert review.candidate_pairs(groups, groups, [], review.ReviewBudget())[0] == []
+
+
+@pytest.mark.parametrize("first,second", [
+    ("拟签署", "计划正式签署"), ("已签署", "正式签署"), ("将通车", "预计通车"),
+    ("计划签署", ""), ("已签署", "进展更新"),
+])
+def test_equivalent_or_uncertain_stage_does_not_block_a_duplicate(first, second):
+    rows = [article(i, "双方公布贸易协定进展", action="签署", stage=stage)
+            for i, stage in enumerate([first, second], 1)]
+    assert members(engine.group_events(rows)) == [[1, 2]]
+
+
 def test_codes_are_whole_identifiers_and_signed_amounts_remain_numbers():
     from digest_facts import atoms, compatible
 
