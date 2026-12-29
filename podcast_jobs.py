@@ -294,16 +294,21 @@ class PodcastJobs:
                     settings["speech_tuning"] = False
                     db.execute("UPDATE settings SET value=? WHERE singleton=1", (_dump(settings),))
             return {"endpoint": "", "model": "", "has_api_key": False}
-        endpoint, key = self._asr_credentials(data)
-        model = data.get("model", "").strip()
-        if not model or len(model) > 256 or re.search(r"[\x00-\x1f\x7f]", model):
-            raise PodcastError("请填写有效的 ASR 模型名称")
+        endpoint, key, model = self.validate_asr_settings(data)
         with self.database() as db:
             db.execute("BEGIN IMMEDIATE")
             key = self._resolve_asr_key(db, endpoint, key)
             db.execute("INSERT OR REPLACE INTO asr_settings (singleton, endpoint, api_key, model) "
                        "VALUES (1, ?, ?, ?)", (endpoint, key, model))
         return {"endpoint": endpoint, "model": model, "has_api_key": True}
+
+    @classmethod
+    def validate_asr_settings(cls, data):
+        endpoint, key = cls._asr_credentials(data)
+        model = data.get("model", "").strip()
+        if not model or len(model) > 256 or re.search(r"[\x00-\x1f\x7f]", model):
+            raise PodcastError("请填写有效的 ASR 模型名称")
+        return endpoint, key, model
 
     @staticmethod
     def _asr_credentials(data):
@@ -731,7 +736,10 @@ class PodcastJobs:
             if not draft.get("script"):
                 self._require_ai()
                 try:
-                    hints = {} if settings.get("speech_tuning") else None
+                    # The same editorial call can guide long-request splitting
+                    # even when sending audio to an ASR service is disabled.
+                    hints = {} if (settings.get("speech_tuning") or
+                                   (tts_config.get("model") == "kokoro" and tts_config.get("lang_code") == "z")) else None
                     raw, validated, summaries = request_script(
                         self.ai_service(settings["model"]), ordered, count, estimated, rate, digest_sections,
                         phrasing=hints)
@@ -791,9 +799,11 @@ class PodcastJobs:
             segment_records[key].update(state="done", files=files)
             self._save(episode, "running")
 
+        phrasing = draft.get("phrasing")
         for attempt in range(MAX_REVISIONS_PER_RUN + 1):
             segments, selected = compose(ordered, count, draft["script"], publication_day,
-                                         settings["lexicon"], shortened, number_mode=settings["number_mode"])
+                                         settings["lexicon"], shortened, number_mode=settings["number_mode"],
+                                         phrasing=phrasing)
             previous = {part["key"]: part for part in draft.get("segments", [])}
             segment_records = {}
             for position, segment in enumerate(segments, 1):
@@ -810,9 +820,6 @@ class PodcastJobs:
                          segments=list(segment_records.values()))
             self._save(episode, "running")
             self._require_ai()
-            if settings.get("speech_tuning"):
-                for segment in segments:
-                    segment["phrasing"] = draft.get("phrasing", {}).get(segment["key"], [])
             try:
                 paths = audio.segments(directory, segments, progress)
             except SegmentError as exc:
@@ -853,7 +860,8 @@ class PodcastJobs:
                 if .5 <= actual_rate <= 18:
                     rate = actual_rate
             full_count = {key: len(section["events"]) for key, section in ordered.items()}
-            pool, _ = compose(ordered, full_count, draft["script"], publication_day, settings["lexicon"], shortened, number_mode=settings["number_mode"])
+            pool, _ = compose(ordered, full_count, draft["script"], publication_day, settings["lexicon"],
+                              shortened, number_mode=settings["number_mode"], phrasing=phrasing)
             estimates = {row["key"]: estimate_speech_seconds(row, rate) + NEWS_STORY_GAP
                          for row in pool if row["key"] in estimated}
             if not self._adjust(ordered, count, settings, estimates, metadata):

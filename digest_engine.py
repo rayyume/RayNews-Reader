@@ -14,6 +14,8 @@ from difflib import SequenceMatcher
 
 
 from digest_facts import atoms, collect_facts, compatible, has_chinese, render_fact_text
+from digest_focus import (covered_lead, organization_prefixes, restore_omitted_account,
+                          roundup_parts, single_story, supplement_summary)
 from public_urls import safe_absolute_http_url
 from source_categories import local_short_source_name, lookup_source_by_domain
 
@@ -61,21 +63,35 @@ def normalize_signals(article: dict, raw: dict | None) -> dict:
     }
 
 
+def _entity_keys(signal: dict) -> set[str]:
+    return {name for item in signal.get("entities", []) if (name := _key(item))}
+
+
+def _event_similarity(left: str, right: str, names: set[str]) -> float:
+    # A long subject can match the threshold even for two wholly different
+    # announcements. Compare what follows it in both the signal and title paths.
+    if left[:4] == right[:4] and left != right:
+        length = min(len(left), len(right))
+        names = names | organization_prefixes(left)
+        subject = max((name for name in names if len(name) >= 4 and len(name) * 2 >= length
+                       and left.startswith(name) and right.startswith(name)), key=len, default="")
+        left, right = left[len(subject):], right[len(subject):]
+    return SequenceMatcher(None, left, right).ratio()
+
+
 def same_event(left: dict, right: dict) -> bool:
     left_event, right_event = _key(left.get("event")), _key(right.get("event"))
     if not left_event or not right_event:
         return False
-    left_entities = {_key(item) for item in left.get("entities", []) if _key(item)}
-    right_entities = {_key(item) for item in right.get("entities", []) if _key(item)}
+    left_entities, right_entities = _entity_keys(left), _entity_keys(right)
     shared_entities = left_entities & right_entities
     if left_entities and right_entities and not shared_entities:
         return False
     if left_event == right_event:
         return len(left_event) >= 6 or bool(shared_entities)
-    event_similarity = SequenceMatcher(None, left_event, right_event).ratio()
-    action_similarity = SequenceMatcher(
-        None, _key(left.get("action")), _key(right.get("action"))
-    ).ratio()
+    event_similarity = _event_similarity(left_event, right_event, shared_entities)
+    a, b = _key(left.get("action")), _key(right.get("action"))
+    action_similarity = SequenceMatcher(None, a, b).ratio() if a and b else 0.0
     # A broad shared topic or publisher name alone cannot join unrelated events.
     return bool(shared_entities and (
         event_similarity >= 0.64 or
@@ -92,17 +108,22 @@ def _same_article_event(left: dict, right: dict) -> bool:
         return False
     if left_title == right_title:
         return True
-    title_similarity = SequenceMatcher(None, left_title, right_title).ratio()
+    names = set()
+    if left_title[:4] == right_title[:4]:
+        names = _entity_keys(left["digest_signals"]) & _entity_keys(right["digest_signals"])
+    title_similarity = _event_similarity(left_title, right_title, names)
     left_event = _key(left["digest_signals"].get("event"))
     right_event = _key(right["digest_signals"].get("event"))
     if left_event == right_event and len(left_event) >= 14 and title_similarity >= 0.7:
         return True
     if title_similarity < 0.88 or min(len(left_title), len(right_title)) < 12:
         return False
-    return SequenceMatcher(None, left_event, right_event).ratio() >= 0.7
+    return _event_similarity(left_event, right_event, names) >= 0.7
 
 
 def _rule_match(left: dict, right: dict) -> bool:
+    if left.get("roundup") != right.get("roundup"):
+        return False
     original = left.get("canonical_url")
     if original and original == right.get("canonical_url"):
         return True
@@ -113,6 +134,10 @@ def _rule_match(left: dict, right: dict) -> bool:
 def group_events(articles: list[dict]) -> list[dict]:
     groups: list[dict] = []
     for article in articles:
+        # Keep the original article and its cached signals intact. In particular
+        # don't let a two-headline bulletin join two events before ranking.
+        if parts := roundup_parts(article):
+            article = {**article, "roundup": parts}
         signal = article["digest_signals"]
         group = next((item for item in groups
                       if all(_rule_match(existing, article) and compatible(existing, article)
@@ -135,7 +160,10 @@ def representative_key(article: dict) -> tuple:
 
 
 def _select_representative(group: dict) -> None:
-    representative = max(group["articles"], key=representative_key)
+    lead = group.get("lead_id")
+    representative = max(group["articles"], key=lambda a: (
+        not a.get("roundup_excerpt"), a["id"] == lead, representative_key(a),
+    ))
     group["representative"] = representative
     group["signal"] = representative["digest_signals"]
     first = min(group["articles"], key=lambda a: (int(a.get("ingested_at") or 0), a["id"]))
@@ -144,8 +172,45 @@ def _select_representative(group: dict) -> None:
 
 
 def merge_reviewed_group(group: dict, other: dict) -> None:
+    # Prioritize one source per confirmed angle before taking more syndicated
+    # variants of the same headline for the writer's bounded evidence window.
+    group.setdefault("evidence_ids", [group["representative"]["id"]]).extend(
+        other.get("evidence_ids", [other["representative"]["id"]])
+    )
+    if other.get("lead_id") is not None:
+        group.setdefault("lead_id", other["lead_id"])
     group["articles"].extend(other["articles"])
     _select_representative(group)
+
+
+def focus_roundups(selected: list[dict]) -> int:
+    """Use the verbatim second story only when the edition already covers the first."""
+    count = 0
+    for group in selected:
+        parts = group["representative"].get("roundup")
+        if not parts:
+            continue
+        peers = (a for g in selected if g is not group and not g.get("no_chinese_copy") for a in g["articles"])
+        if not covered_lead(parts, peers):
+            continue
+        head, _, story = parts
+        articles = []
+        for article in group["articles"]:
+            old = article["digest_signals"]
+            item = {**article, "title": story, "summary": story + "。", "original_title": "",
+                    "standard_title": story, "roundup_excerpt": True}
+            item.pop("roundup")
+            item["digest_signals"] = normalize_signals(
+                item, {key: old[key] for key in ("impact", "novelty", "evidence", "primary_category")}
+            )
+            articles.append(item)
+        group["articles"] = articles
+        _select_representative(group)
+        group["facts"], group["fact_conflicts"] = collect_facts(articles)
+        group.update(headline=story, summary=story + "。", no_chinese_copy=False)
+        group.setdefault("review", {})["roundup"] = {"covered": head, "retained": story}
+        count += 1
+    return count
 
 
 def _source_name(value: str) -> str:
@@ -253,7 +318,9 @@ def rank_events(groups: list[dict], previous: list[dict], *, cutoff: int,
             group["reason"] = "outside semantic review"
         elif group.get("prior_coverage"):
             group["reason"] = "already covered"
-        elif any(same_event(signal, old) for old in previous) and not signal["material_update"]:
+        elif not signal["material_update"] and any(
+            same_event(signal, old) and compatible(signal, old) for old in previous
+        ):
             group["reason"] = "already covered"
         elif group["score"] < min_score and not (
             signal["impact"] >= 4 and signal["evidence"] >= 2
@@ -308,17 +375,55 @@ def rank_events(groups: list[dict], previous: list[dict], *, cutoff: int,
 def prepare_digest_copy(events: list[dict], definitions: list[dict]) -> None:
     enabled = {item["category"]: item["label"] for item in definitions if item["category"] != "Uncategorized"}
     for group in events:
+        if group.get("evidence_ids"):
+            # Only trim writing evidence after a same-event decision. A lone
+            # article never loses a clause just because it changes subject.
+            for i, article in enumerate(group["articles"]):
+                summary = single_story(article.get("standard_title") or article.get("title") or "",
+                                       article.get("summary") or "")
+                if summary and summary != article.get("summary"):
+                    group["articles"][i] = {**article, "summary": summary}
+                    if article is group["representative"]:
+                        group["representative"] = group["articles"][i]
         category = group["representative"].get("category")
         candidates = sorted({a.get("category") for a in group["articles"]
                              if a.get("category") in enabled})
         group["category_candidates"] = candidates
         group["enabled_categories"] = enabled
         group["facts"], group["fact_conflicts"] = collect_facts(group["articles"])
+        if len(group.get("evidence_ids", [])) >= 3:
+            source = _plain(group["representative"].get("summary"), 450)
+            combined = _source_supplement(group, source)
+            if combined != source:
+                group["combined_summary"] = combined
+            else:
+                group.pop("combined_summary", None)
         if group.get("quota_category"):
             continue
         fallback = category if category in enabled else "Uncategorized"
         group["primary_category"] = candidates[0] if len(candidates) == 1 else fallback
         group["category_source"] = "representative" if len(candidates) != 1 else "inherited"
+
+
+def _source_supplement(group: dict, summary: str) -> str:
+    """Give the writer and the fallback one complete corroborating account."""
+    angles = set(group.get("evidence_ids", []))
+    if len(angles) < 2 or not summary or group.get("fact_conflicts"):
+        return summary
+    lead = group["representative"]
+    # Prefer an attributed response or a consequence supported by multiple
+    # reports over a differently worded repeat of the leading assertion.
+    supported = {key for f in group["facts"] if f["kind"] in ("number", "stage")
+                 and len(angles.intersection(f["article_ids"])) >= 2 and lead["id"] not in f["article_ids"]
+                 for key in f["article_ids"]}
+    accounts = []
+    for item in sorted(group["articles"], key=representative_key, reverse=True):
+        if item["id"] not in angles or item is lead:
+            continue
+        text = render_fact_text(_plain(item.get("summary"), 1600), group["facts"])
+        if text and text.rstrip("。") != item.get("title"):
+            accounts.append((text, item["id"] in supported))
+    return supplement_summary(summary, accounts)
 
 
 def finish_digest_copy(events: list[dict], written: dict[int, dict]) -> None:
@@ -334,14 +439,23 @@ def finish_digest_copy(events: list[dict], written: dict[int, dict]) -> None:
                 group["category_fallback"] = "invalid category" if category else "writing result missing category"
         def chinese_copy(values, limit):
             for value in values:
-                candidate = render_fact_text(_plain(value, 1600), facts)
+                candidate = render_fact_text(_plain(value, 1600), facts, slot_sources=(
+                    row.get(field) or "" for row in group["articles"] for field in ("title", "standard_title", "summary")
+                ))
                 if candidate and len(candidate) <= limit and has_chinese(candidate):
                     return candidate
             return ""
 
         safe_title = chinese_copy((item.get("headline"), article.get("standard_title"),
                                    article.get("title")), 80)
-        safe_summary = chinese_copy((item.get("sentence"), article.get("summary")), 240)
+        safe_summary = chinese_copy((item.get("sentence"),), 240)
+        source = chinese_copy((article.get("summary"),), 240)
+        if not safe_summary or safe_summary.rstrip("。") in {safe_title.rstrip("。"), source.rstrip("。")}:
+            safe_summary = _source_supplement(group, source) or safe_summary
+        elif group.get("combined_summary"):
+            safe_summary = restore_omitted_account(
+                safe_summary, article.get("title") or "", source, group["combined_summary"],
+            )
         group["headline"] = safe_title or (safe_summary if len(safe_summary) <= 80 else "")
         group["summary"] = safe_summary or safe_title
         group["no_chinese_copy"] = not (safe_title or safe_summary)
@@ -398,7 +512,14 @@ def render_digest(events: list[dict], definitions: list[dict], written: dict[int
         )
         if not links and (url := _article_link(article)):
             links = f"[原文]({url})"
-        entry = f"**{_markdown_text(title)}：** {_markdown_text(sentence)}"
+        if title and title.rstrip("。 ") == sentence.rstrip("。 "):
+            entry = f"**{_markdown_text(title)}**"
+        elif title and sentence.startswith(title) and sentence[len(title):].startswith(("，", "。", "；", "：")):
+            # Retain the exact attributed sentence, including any subsequent
+            # qualification, with the headline as its bold opening only.
+            entry = f"**{_markdown_text(title)}**{_markdown_text(sentence[len(title):])}"
+        else:
+            entry = f"**{_markdown_text(title)}：** {_markdown_text(sentence)}"
         if links:
             entry += f"　来源：{links}"
         sections.setdefault(category, []).append(entry)

@@ -750,6 +750,8 @@ body.tts-active .scroll-top-btn{margin-right:8px;bottom:calc(102px + env(safe-ar
 .tts-config-grid .tts-option{display:flex;align-items:center;gap:8px;margin:12px 0 4px;line-height:1.5}
 .tts-config-grid .tts-option input{flex:none}
 .tts-config-note{font-size:12px;line-height:1.6;color:var(--text-2);margin:4px 0 0}
+#podcastSpeechReview:empty{display:none}
+#podcastSpeechReview button{border:0;background:none;color:var(--accent);font:inherit;font-variant-numeric:tabular-nums;text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:5px 7px}
 .tts-normalization{margin-top:14px;padding:12px;border:1px solid var(--border);border-radius:10px}
 .tts-normalization summary{cursor:pointer;font-size:13px;font-weight:600}
 .tts-normalization-options{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
@@ -1688,6 +1690,7 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
       <button class="ai-save-btn secondary" id="podcastTodayPreview" type="button" hidden>试听本期</button>
     </div>
     <p class="tts-config-status" role="status" id="podcastTodayStatus"></p>
+    <div class="tts-config-note" id="podcastSpeechReview"></div>
     <audio controls hidden id="podcastTodayAudio" style="max-width:100%"></audio>
   </section>
   <form id="podcastTtsForm" class="podcast-config-section" aria-labelledby="podcastTtsHeading">
@@ -1757,7 +1760,7 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
   </form>
   <form id="podcastAsrForm" class="podcast-config-section">
     <label class="ai-toggle"><input id="podcastSpeechTuning" type="checkbox" disabled aria-describedby="podcastSpeechHint"><span>语音识别调优</span></label>
-    <p class="ai-hint" id="podcastSpeechHint">开启后，生成节目时会将人声片段发给识别服务，自动检查漏读、重复和异常停顿。耗时会增加，识别不可用时照常生成。</p>
+    <p class="ai-hint" id="podcastSpeechHint">开启后，人声片段会发送到识别服务，检查漏读、重复、数字读法和异常停顿。系统会尝试重读，仍有疑问的数字可在「今日节目」中试听。生成耗时会增加，识别不可用时照常生成。</p>
     <p class="tts-config-status" role="status" id="podcastSpeechStatus"></p>
     <fieldset id="podcastAsrFields" class="podcast-fields" disabled>
       <div class="tts-config-grid">
@@ -5011,7 +5014,24 @@ async function loadDailyDigestReview() {
     if (token !== authToken || !data?.stats?.semantic_review) return;
     const review = data.stats.semantic_review;
     const labels = {complete:'复核完成', partial:'部分复核', rules_only:'规则分组'};
-    status.textContent = `${data.date} 去重：${labels[review.state]}（${review.reviewed_pairs}/${review.candidate_pairs} 对）`;
+    const details = [`${data.date} 去重${labels[review.state] || "状态未知"}（${review.reviewed_pairs}/${review.candidate_pairs} 对）`];
+    if (review.cross_checks) details.push(`补核 ${review.cross_checks} 对`);
+    const stages = Array.isArray(data.stats.editorial_review) ? data.stats.editorial_review : [];
+    for (const stage of stages) {
+      if (stage?.scope === 'focus' && stage.candidates) {
+        details.push(stage.state === 'failed' ? '热点复核失败，沿用整版复核' :
+          `热点复核 ${stage.candidates} 条，归并后 ${stage.candidates - stage.merges} 条`);
+      }
+      if (stage?.scope === 'excerpt' && stage.candidates) {
+        details.push(stage.state === 'failed' ? '简讯复核失败，保留原条目' :
+          (stage.merges ? '简讯并入完整报道' : '简讯单独保留'));
+      }
+      if (stage?.refocused) details.push(`综合简讯另列 ${stage.refocused} 条`);
+    }
+    if (stages.some(stage => !['focus','excerpt'].includes(stage?.scope) && stage?.state === 'failed')) {
+      details.push('整版复核未完成');
+    }
+    status.textContent = details.join(' · ');
   } catch {
     if (token === authToken) status.textContent = '暂时无法读取日报复核状态。';
   }
@@ -5044,6 +5064,7 @@ function displayPodcastToday(day, episode) {
   todayButton.disabled = !day || episode?.state === 'ai_paused';
   todayButton.textContent = episode ? '重新生成今日节目' : '生成今日节目';
   todayPreview.hidden = !episode?.can_preview;
+  window.RayNewsTTS?.showPodcastReview(episode?.speech_review);
   const previous = episode?.published_revision && episode.state !== 'published' ? '订阅仍保留上一版' : '';
   todayStatus.textContent = day ? [day + ' 日报', episode ? '第 ' + episode.revision + ' 版' : '',
     podcastStates[episode?.state] || '尚未生成', previous, episode?.error].filter(Boolean).join(' · ') : '';
@@ -12727,9 +12748,34 @@ if (window.matchMedia) {
     $('podcastTtsTest').disabled = false;
     $('podcastTtsStatus').textContent = '';
   }
+  function showPodcastReview(review) {
+    const note = $('podcastSpeechReview');
+    note.replaceChildren();
+    if (!review) return;
+    note.textContent = '语音复核 · 采用重读 ' + review.replaced + ' 段 · 缩短静音 ' + review.shortened + ' 处'
+      + (review.incomplete ? ' · 部分片段未能复核' : '');
+    if (!review.number_checks?.length) return;
+    note.append(document.createElement('br'), '识别结果与稿件中的数字不一致，点击时间试听');
+    for (const seconds of review.number_checks) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = formatTime(seconds);
+      button.setAttribute('aria-label', '试听数字 ' + button.textContent);
+      button.addEventListener('click', () => {
+        const player = $('podcastTodayAudio');
+        if (player.hidden || !player.src) {
+          void playPodcastSample(true, seconds);
+        } else {
+          player.currentTime = seconds;
+          void player.play().catch(() => {});
+        }
+      });
+      note.append(button);
+    }
+  }
   todayPreview.addEventListener('click', () => playPodcastSample(true));
   $('podcastTtsTest').addEventListener('click', () => playPodcastSample(false));
-  async function playPodcastSample(full) {
+  async function playPodcastSample(full, start = 0) {
     stopPodcastTest();
     clearTestAudio();
     audio.pause();
@@ -12743,6 +12789,7 @@ if (window.matchMedia) {
       if (full && todayEpisode?.state === 'published') {
         const player = $('podcastTodayAudio');
         player.src = '/podcast/audio/' + todayDay + '/' + todayEpisode.revision + '.mp3';
+        player.currentTime = start;
         player.hidden = false;
         void player.play().catch(() => {});
         return;
@@ -12756,6 +12803,7 @@ if (window.matchMedia) {
       player.src = podcastTestUrl;
       player.hidden = false;
       if (full) {
+        player.currentTime = start;
         void player.play().catch(() => {});
       } else {
         try {
@@ -12811,7 +12859,7 @@ if (window.matchMedia) {
   });
 
   window.ttsButtonHtml=id=>`<button type="button" class="article-ai-btn tts-speaker${Number(state.article?.id)===Number(id)?' active':''}" data-article-id="${Number(id)}" onclick="RayNewsTTS.start(${Number(id)})" aria-label="语音阅读" title="语音阅读">${icon('speaker')}</button>`;
-  window.RayNewsTTS={start,stop,open,collapse,loadConfig,loadPodcastConfig,stopPodcastTest,accessChanged,contentChanged,sourcesChanged:article=>{
+  window.RayNewsTTS={start,stop,open,collapse,loadConfig,loadPodcastConfig,stopPodcastTest,showPodcastReview,accessChanged,contentChanged,sourcesChanged:article=>{
     if (article && Number(article.id || article.article_id) === Number(state.article?.id)
         && (!state.article.display_source || (Number(article.source_labels_read_at) || 0) >= (Number(state.article.source_labels_read_at) || 0))) {
       for (const key of ['display_source', 'display_source_key', 'source_curated', 'source_labels_read_at']) state.article[key] = article[key];

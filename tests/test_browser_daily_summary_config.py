@@ -47,6 +47,9 @@ def setup_page(browser, width):
             data = {'ok':True}
         elif path == '/notifications':data = {'items':[],'unread':0}
         elif path == '/auth/users':data = {'users':[USER]}
+        elif path == '/admin/daily-digest/events':
+            assert r.request.headers['authorization'] == 'Bearer mock'
+            data = state.get('review', {})
         elif path == '/admin/daily-summary-config':
             assert r.request.headers['authorization'] == 'Bearer mock'
             if r.request.method == 'PUT':
@@ -81,6 +84,30 @@ def setup_page(browser, width):
 def open_config(page):
     page.evaluate("openAdminSettings();switchAdminTab('ai');switchAdminAiTab('digest')")
     expect(page.locator('#adminDigestSave')).to_be_enabled()
+
+
+def test_digest_admin_explains_crowded_review_and_handles_previous_editions(browser):
+    context,page,state,errors,logs = setup_page(browser,390)
+    try:
+        state['review'] = {'date':'2026-12-28', 'stats':{
+            'semantic_review':{'state':'complete','reviewed_pairs':32,'candidate_pairs':32, 'cross_checks':6},
+            'editorial_review':[{'scope':'focus','candidates':9,'merges':8,'refocused':1,'state':'complete'},
+                                {'scope':'edition','merges':0,'state':'complete'},
+                                {'scope':'excerpt','candidates':2,'merges':1,'state':'complete'}]}}
+        open_config(page)
+        result = page.locator('#adminDigestReview')
+        expect(result).to_contain_text('热点复核 9 条，归并后 1 条')
+        expect(result).to_contain_text('补核 6 对')
+        expect(result).to_contain_text('综合简讯另列 1 条')
+        expect(result).to_contain_text('简讯并入完整报道')
+        assert result.evaluate('e => e.scrollWidth <= e.clientWidth + 1')
+        state['review']['stats']['editorial_review'] = [{'state':'failed'}]
+        page.evaluate('loadDailyDigestReview()')
+        expect(result).to_contain_text('整版复核未完成')
+        expect(result).not_to_contain_text('热点复核')
+        assert not errors
+    finally:
+        context.close()
 
 
 @pytest.mark.parametrize('width',[390,1280])

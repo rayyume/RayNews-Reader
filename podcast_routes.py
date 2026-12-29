@@ -39,9 +39,18 @@ def register_podcast_routes(app, jobs):
     def today_status(episode):
         if not episode:
             return None
-        return {**{k: episode[k] for k in ("digest_date", "state", "revision", "error")},
-                "published_revision": (episode["published"] or {}).get("revision"),
-                "can_preview": can_preview(episode)}
+        status = {**{k: episode[k] for k in ("digest_date", "state", "revision", "error")},
+                  "published_revision": (episode["published"] or {}).get("revision"),
+                  "can_preview": can_preview(episode)}
+        timing = (episode["draft"].get("audio") or {}).get("timing", {})
+        review = timing.get("recognition")
+        if status["can_preview"] and review and timing.get("version", 0) >= 4:
+            status["speech_review"] = {
+                "replaced": timing["rephrased"], "shortened": timing["shortened"],
+                "incomplete": any(review.get(k) for k in ("unaligned", "unavailable", "skipped")),
+                "number_checks": [cue["start_seconds"] for cue in timing.get("number_review", [])],
+            }
+        return status
 
     @app.route("/admin/podcast/today", methods=["GET", "POST"])
     @require_role("admin")
