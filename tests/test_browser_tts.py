@@ -484,7 +484,7 @@ def enable_stream(page, control):
 
 
 @pytest.mark.parametrize('width',[390,1280])
-def test_stream_starts_after_five_seconds_before_eof(browser,width,tmp_path):
+def test_slow_stream_keeps_five_second_reserve_before_eof(browser,width,tmp_path):
     context,page,_,calls,errors,control=setup_page(browser,{'width':width,'height':900})
     try:
         enable_stream(page,control)
@@ -492,8 +492,9 @@ def test_stream_starts_after_five_seconds_before_eof(browser,width,tmp_path):
         page.locator('.tts-speaker').click()
         page.locator('#ttsDisc').click()
         page.wait_for_function('streamProbe.requests===1')
-        expect(page.locator('#ttsStatus')).to_contain_text('约 5 秒音频就绪')
+        expect(page.locator('#ttsStatus')).to_contain_text('约 1.5 秒音频即可起播')
         assert page.evaluate('streamProbe.authorization')=='Bearer mock'
+        page.wait_for_timeout(1550)
         page.evaluate('streamProbe.push(2)')
         page.wait_for_function('document.getElementById("ttsAudio").buffered.length>0')
         assert page.evaluate('document.getElementById("ttsAudio").paused')
@@ -525,7 +526,7 @@ def test_stream_starts_after_five_seconds_before_eof(browser,width,tmp_path):
     finally:context.close()
 
 
-def test_segmented_stream_starts_at_three_seconds_and_plays_through_next_segment(browser):
+def test_fast_stream_starts_with_two_seconds_and_plays_through_next_segment(browser):
     context, page, _, _, errors, control = setup_page(browser, {'width':390,'height':844})
     try:
         enable_stream(page, control)
@@ -534,12 +535,11 @@ def test_segmented_stream_starts_at_three_seconds_and_plays_through_next_segment
         page.locator('.tts-speaker').click()
         page.locator('#ttsDisc').click()
         page.wait_for_function('streamProbe.requests===1')
-        expect(page.locator('#ttsStatus')).to_contain_text('约 3 秒音频就绪')
+        expect(page.locator('#ttsStatus')).to_contain_text('约 1.5 秒音频即可起播')
         page.evaluate('streamProbe.push(2)')
         page.wait_for_function('document.getElementById("ttsAudio").buffered.length>0')
-        expect(page.locator('#ttsPlay')).to_be_disabled()
+        page.wait_for_function('document.getElementById("ttsAudio").currentTime > 0.3')
         page.evaluate('streamProbe.push(2)')
-        page.wait_for_function('document.getElementById("ttsAudio").currentTime > 0.5')
         page.evaluate('streamProbe.push(4)')
         page.wait_for_function('document.getElementById("ttsAudio").currentTime > 4.25')
         expect(page.locator('#ttsPlay')).to_have_attribute('aria-label', '暂停')

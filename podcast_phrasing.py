@@ -8,7 +8,7 @@ from itertools import groupby
 import logging
 import re
 from tempfile import TemporaryDirectory
-from threading import Lock
+from threading import Event, Lock, Thread
 
 logger = logging.getLogger(__name__)
 _HAN = re.compile(r"[\u3400-\u9fff]+")
@@ -37,8 +37,7 @@ def _load_once(factory):
 
 @_load_once
 def _tokenizer():
-    # Only a podcast worker needs the dictionary. Do not share a mutable
-    # user dictionary or read a marshal cache written by another process.
+    # Never share a mutable user dictionary or read another process’s marshal cache.
     try:
         import jieba
 
@@ -80,6 +79,35 @@ def _word_roles():
     classifiers.difference_update("零〇一二两三四五六七八九十百千万亿点年月日时号分")
     # Productive nominal heads recur in several distinct compound nouns.
     return tags, {word for word in nouns if endings[word] >= 5}, classifiers
+
+
+_warm_lock = Lock()
+_started = Event()
+_ready = Event()
+
+
+def warm_lexicon():
+    """Start once after publishing audio. Readers never wait on dictionary loading."""
+    with _warm_lock:
+        if _started.is_set():
+            return
+        _started.set()
+
+    def load():
+        try:
+            if _tokenizer() and _word_roles()[0]:
+                _ready.set()
+        except Exception:
+            logger.exception("Could not preheat Mandarin word boundaries")
+
+    try:
+        Thread(target=load, name="tts-lexicon", daemon=True).start()
+    except RuntimeError:
+        _started.clear()
+
+
+def lexicon_ready():
+    return _ready.is_set()
 
 
 def is_classifier(char):

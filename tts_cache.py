@@ -10,13 +10,13 @@ import time
 import uuid
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager
 from pathlib import Path
 
-from speech_rules import reading_text
+from podcast_phrasing import lexicon_ready, warm_lexicon
+from speech_rules import kokoro_zh_input, reading_text
 from tts_audio import MP3Stream
-from tts_preparation import (WAIT_SECONDS, english_passage, reading_segments, speech_preparation,
+from tts_preparation import (english_passage, reading_segments, speech_preparation,
                              speech_segments, synthesis_parts)
 from tts_service import TTSError, synthesize, worker_count
 
@@ -157,25 +157,13 @@ class TTSCache:
         language = config.get("lang_code")
         speech_key = speech_preparation.key(namespace, text, speech_config, language)
         mandarin = language == "z" and config.get("model") == "kokoro"
-        segments = [(text, "")]
-        if config.get("stream", True):
-            if mandarin:
-                segments = reading_segments(text)
-            elif speech_key:
-                segments = speech_segments(text)
-        segmented = len(segments) > 1 or (
-            mandarin and config.get("stream", True) and len(synthesis_parts(reading_text(text))) > 1
-        )
-        split_key = f"{speech_key}:{config.get('model')}" if speech_key and len(segments) > 1 else None
-        plan = [
-            (f"{split_key}:{index}" if split_key else speech_key, segment, context)
-            for index, (segment, context) in enumerate(segments)
-        ]
         digest = hashlib.sha256((namespace + "\0" + config["revision"] + "\0" + text + "\0" +
                                  json.dumps(selection, sort_keys=True) + "\0" + (speech_key or "")).encode()).hexdigest()
-        with self.lock:
+
+        claim = (user_id, listener)
+
+        def reuse():
             self.cleanup()
-            claim = (user_id, listener)
             if listener and time.monotonic() - self.cancelled_listeners.get(claim, -60) < 60:
                 raise TTSError("TTS_EXPIRED", "朗读已停止", 410)
             old = self.jobs.get(self.keys.get(digest))
@@ -189,17 +177,41 @@ class TTSCache:
                     listeners.add(interest)
                     return dict(old)
                 if old["status"] == "ready":
-                    ready = [speech_preparation.ready(key) for key, _, _ in plan]
-                    improved = any(value is not None and hashlib.sha256(value.encode()).hexdigest() != spoken
-                                   for value, spoken in zip(ready, old["spoken_hashes"]))
-                    if not improved:
-                        pending = [index for index in old["unprepared_segments"] if ready[index] is None]
-                        for index in pending[:2]:
-                            key, segment, context = plan[index]
-                            speech_preparation.submit(key, segment, speech_config, language, context)
-                        return dict(old)
+                    # Late annotations must not invalidate playable audio.
+                    return dict(old)
                 if old["status"] == "failed":
                     self._discard(old)
+            return None
+
+        with self.lock:
+            if digest in self.keys and (job := reuse()):
+                return job
+
+        segments = [(text, "")]
+        if config.get("stream", True):
+            if mandarin:
+                segments = reading_segments(text)
+            elif speech_key:
+                segments = speech_segments(text)
+        segmented = len(segments) > 1 or (
+            mandarin and config.get("stream", True) and len(synthesis_parts(reading_text(text), first=True)) > 1
+        )
+        # Cold and warm dictionaries may choose different boundaries. Never
+        # reuse a complete AI-prepared passage for a different source slice.
+
+        def segment_key(segment, context):
+            if speech_key and len(segments) > 1:
+                return speech_preparation.key(speech_key + ":" + context, segment, speech_config, language)
+            return speech_key
+
+        plan = [
+            (segment_key(segment, context), segment, context)
+            for segment, context in segments
+        ]
+        with self.lock:
+            # A concurrent request can start the same job during segmentation.
+            if job := reuse():
+                return job
             if any(not j.get("invalid") and j["status"] in {"queued", "generating"} and
                    (user_id in j["legacy_users"] or any(user == user_id for user, _ in j["listeners"]))
                    for j in self.jobs.values()):
@@ -254,8 +266,11 @@ class TTSCache:
                 with self.changed:
                     if self.jobs.get(job["id"]) is not job or job.get("invalid"):
                         raise TTSError("TTS_EXPIRED", "朗读内容已更新，请重新生成语音", 410)
+                    first_audio = not job["published_bytes"] and size > 0
                     job["published_bytes"] = size
                     self.changed.notify_all()
+                if first_audio and config.get("lang_code") == "z" and config.get("model") == "kokoro":
+                    warm_lexicon()
 
             self._synthesize_plan(job, config, plan, speech_config, first_preparation, part, allowance, publish)
             with self.lock:
@@ -290,7 +305,6 @@ class TTSCache:
 
     def _synthesize_plan(self, job, config, plan, speech_config, first_preparation, part, allowance, publish):
         preparations = {0: first_preparation}
-        spoken_hashes = []
         unprepared = []
         optimized = 0
         segmented = job["segmented"]
@@ -312,15 +326,11 @@ class TTSCache:
             prepare_ahead(index)
             future = preparations.pop(index)
             prepared = None
-            if future is not None:
-                try:
-                    prepared = future.result(timeout=WAIT_SECONDS if index == 0 else 0)
-                except FutureTimeout:
-                    pass
+            if future is not None and future.done():
+                prepared = future.result()
             if key is not None and prepared is None:
                 unprepared.append(index)
             spoken = prepared or text
-            spoken_hashes.append(hashlib.sha256(spoken.encode()).hexdigest())
             optimized += spoken != text
             with self.lock:
                 if self.jobs.get(job["id"]) is not job or job.get("invalid"):
@@ -328,7 +338,6 @@ class TTSCache:
                 job["preprocessing"] = "ai" if optimized else "rules"
             # The following segments prepare in parallel with this Kokoro request.
             prepare_ahead(index + 1)
-            # Hash the AI result above, as ready() returns that same pre-rule text.
             return reading_text(spoken) if mandarin else spoken
 
         def render(text, spoken, target, **kwargs):
@@ -343,6 +352,8 @@ class TTSCache:
                     if exc.upstream_status not in {400, 422}:
                         raise
                     english_available = False
+            if mandarin:
+                spoken = kokoro_zh_input(spoken, lexical=lexicon_ready())
             synthesize(config, spoken, target, max_bytes=allowance, cancel_scope=cancel_scope, **kwargs)
 
         if segmented:
@@ -350,7 +361,7 @@ class TTSCache:
                 audio = MP3Stream(output, allowance, publish)
                 for index, (key, text, _) in enumerate(plan):
                     spoken = begin_segment(index, key, text)
-                    for phrase in synthesis_parts(spoken) if mandarin else [spoken]:
+                    for phrase in synthesis_parts(spoken, first=index == 0) if mandarin else [spoken]:
                         sentence = phrase.rstrip().endswith(("。", "！", "？", ".", "!", "?"))
                         audio.start_segment((0.30 if sentence else 0.12) if mandarin else None)
                         render(text, phrase, None, write_audio=audio.write)
@@ -359,7 +370,7 @@ class TTSCache:
             spoken = begin_segment(0, plan[0][0], plan[0][1])
             render(plan[0][1], spoken, part, on_progress=publish)
         with self.lock:
-            job.update(spoken_hashes=spoken_hashes, unprepared_segments=unprepared)
+            job["unprepared_segments"] = unprepared
 
     def get(self, job_id):
         with self.lock:
