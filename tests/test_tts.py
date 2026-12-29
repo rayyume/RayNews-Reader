@@ -332,6 +332,13 @@ def test_tts_uses_contextual_ai_edits_without_rewriting_figures(app, monkeypatch
         path.write_bytes(MP3)
 
     monkeypatch.setattr(tts_preparation.AIService, "chat", chat)
+    # Simulate an already completed annotation, independent of thread scheduling.
+    submit = tts_preparation.speech_preparation.submit
+    def cached(*args):
+        task = submit(*args)
+        task.result(timeout=2)
+        return task
+    monkeypatch.setattr(tts_preparation.speech_preparation, "submit", cached)
     monkeypatch.setattr(tts_cache, "synthesize", synthesize)
     job = client.post(path, headers=user_headers).json["id"]
     assert ready(cache, job)["status"] == "ready"
@@ -362,7 +369,6 @@ def test_tts_keeps_rule_audio_available_when_ai_cannot_answer(app, monkeypatch, 
 
     monkeypatch.setattr(tts_preparation, "prepare", prepare)
     monkeypatch.setattr(tts_cache, "synthesize", synthesize)
-    monkeypatch.setattr(tts_cache, "WAIT_SECONDS", 0.05)
     try:
         job = client.post('/ai/tts/1', headers=user_headers).json["id"]
         first = ready(cache, job)
@@ -377,10 +383,10 @@ def test_tts_keeps_rule_audio_available_when_ai_cannot_answer(app, monkeypatch, 
             )
             while time.monotonic() < until and tts_preparation.speech_preparation.ready(key) is None:
                 time.sleep(.005)
-            improved = client.post('/ai/tts/1', headers=user_headers).json["id"]
-            assert improved != job
-            assert ready(cache, improved)["preprocessing"] == "ai"
-            assert "正文，包含" in spoken[1] and len(calls) == 1
+            assert tts_preparation.speech_preparation.ready(key) is not None
+            monkeypatch.setattr(tts_cache, "reading_segments", lambda _: pytest.fail("cache hit replanned"))
+            replay = client.post('/ai/tts/1', headers=user_headers).json["id"]
+            assert replay == job and len(spoken) == 1 and len(calls) == 1
             assert client.get(f'/ai/tts/audio/{job}', headers=user_headers).data == MP3
     finally:
         release.set()
@@ -411,10 +417,11 @@ def test_long_tts_prepares_ahead_and_streams_multiple_segments_as_one_mp3(app, m
     with sqlite3.connect(web_server.NEWS_DB) as db:
         db.execute("UPDATE articles SET body_html=? WHERE id=1", (body,))
     plain, _ = listening_text("原始标题", body)
-    expected = [part for text, _ in tts_preparation.speech_segments(plain)
-                for part in tts_preparation.synthesis_parts(text.replace("委员会介绍", "委员会，介绍"))]
+    expected = [part for i, (text, _) in enumerate(tts_preparation.speech_segments(plain))
+                for part in tts_preparation.synthesis_parts(
+                    text if not i else text.replace("委员会介绍", "委员会，介绍"), first=i == 0)]
     assert all(segment.strip() for segment in expected)
-    assert len(expected) > 1 and "".join(expected) == plain.replace("委员会介绍", "委员会，介绍")
+    assert len(expected) > 1 and "".join(expected).replace("委员会，介绍", "委员会介绍") == plain
 
     later_prepared = threading.Event()
     release = threading.Event()
@@ -427,6 +434,8 @@ def test_long_tts_prepares_ahead_and_streams_multiple_segments_as_one_mp3(app, m
         if context:
             assert "段" in context
             later_prepared.set()
+        else:
+            assert release.wait(3)
         return text.replace("委员会介绍", "委员会，介绍")
 
     def synthesize(config, text, target, **kwargs):
@@ -1123,3 +1132,30 @@ def test_preview_uses_draft_without_persisting_secrets(app, monkeypatch, preview
     assert error.status_code == 502 and error.json["code"] == "TTS_INCOMPATIBLE"
     assert "Bearer" not in error.get_data(as_text=True)
     assert before == tts_service.get_config(config_key=config_key)
+
+
+def test_article_starts_before_annotation_and_dictionary_load(app, monkeypatch):
+    client, admin, headers, user, cache = app
+    enable(client, admin, user)
+    models.set_system_ai_config(enabled=True, api_key="mock-key", model="mock-model")
+    with sqlite3.connect(web_server.NEWS_DB) as db:
+        db.execute("UPDATE articles SET body_html=? WHERE id=1", ("<p>请拨打110报警。现场有2名记者。</p>",))
+    from concurrent.futures import Future
+    pending = Future()
+    monkeypatch.setattr(tts_preparation.speech_preparation, "submit", lambda *_: pending)
+    monkeypatch.setattr(tts_cache, "lexicon_ready", lambda: False)
+    events = []
+    monkeypatch.setattr(tts_cache, "warm_lexicon", lambda: events.append("warm"))
+    def render(config, text, target, **kwargs):
+        events.append(text)
+        target.write_bytes(MP3)
+        kwargs["on_progress"](len(MP3))
+    monkeypatch.setattr(tts_cache, "synthesize", render)
+    try:
+        job = client.post("/ai/tts/1", headers=headers).json["id"]
+        assert ready(cache, job)["status"] == "ready"
+        assert not pending.done()
+        assert "请拨打幺幺零报警。现场有两名记者。" in events[0]
+        assert events[1:] == ["warm"]
+    finally:
+        pending.set_result(None)

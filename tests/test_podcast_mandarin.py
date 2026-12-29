@@ -49,7 +49,7 @@ def test_phone_and_identifiers_are_not_cardinals(mode):
     assert prepare_spoken("拨打911报警，致电12345，航班号为007。", number_mode=mode) == (
         "拨打九一一报警，致电一二三四五，航班号为零零七。")
     assert prepare_spoken("报警电话是110，编号20261227。", number_mode=mode) == (
-        "报警电话是一一零，编号二零二六一二二七。")
+        "报警电话是幺幺零，编号二零二六一二二七。")
     assert prepare_spoken("热线电话：12345。", number_mode=mode) == "热线电话，一二三四五。"
     assert prepare_spoken("911报警电话。", number_mode=mode) == "九一一报警电话。"
     assert prepare_spoken("请拨打911后等待，致电12345问询。", number_mode=mode) == (

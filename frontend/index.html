@@ -12125,7 +12125,7 @@ if (window.matchMedia) {
     const reading = state.article?.digestDate ? '每日总结' : '文章';
     $('ttsStatus').textContent = state.error || (
       state.status === 'waiting' ? '语音生成名额暂时占用，空出后会自动开始当前' + reading + '。'
-      : state.streaming ? (busy() ? `正在缓冲语音，约 ${state.segmented ? 3 : 5} 秒音频就绪后开始播放…` : '边生成边播放，剩余语音正在加载…')
+      : state.streaming ? (busy() ? '正在缓冲语音，加载顺畅时约 1.5 秒音频即可起播…' : '边生成边播放，剩余语音正在加载…')
       : busy() ? '正在整理' + reading + '并生成语音，请稍候…'
       : state.partial ? '当前语音仅包含已获取的文章内容。' : '');
     $('ttsStatus').classList.toggle('error', !!state.error);
@@ -12289,6 +12289,7 @@ if (window.matchMedia) {
       clearAudio();return false;
     }
     let started=false,trimmed=false;
+    const streamStart=performance.now();
     const begin=()=>{
       if (started) return;
       started=true;state.status='ready';state.validated=Date.now();render();if(autoplay)void play();
@@ -12318,8 +12319,13 @@ if (window.matchMedia) {
                 touch();await delay(500,signal);
               }
             }
-            const needSeconds=(state.segmented ? 3 : 5)*state.speed;
-            if (buffer.buffered.length && buffer.buffered.end(0)-audio.currentTime >= needSeconds) begin();
+            if (!started && buffer.buffered.length) {
+              // Include time to first byte. Keep a larger reserve on slow streams.
+              const available=(buffer.buffered.end(0)-audio.currentTime)/state.speed;
+              const elapsed=(performance.now()-streamStart)/1000;
+              const reserve=available >= 1.5*elapsed ? 1.5 : (state.segmented ? 3 : 5);
+              if (available >= reserve) begin();
+            }
           }
           const job=await requestData('/ai/tts/jobs/'+state.job,{},signal);
           if (job.status==='failed') throw new Error(job.error || '语音生成失败，请重试');
@@ -12576,7 +12582,7 @@ if (window.matchMedia) {
       <div><label for="ttsVolumeMultiplier">音量倍数</label><input class="ai-input" id="ttsVolumeMultiplier" type="number" min="0" step="0.1" placeholder="留空使用接口默认 1.0"></div>
       <div><label for="ttsResponseFormat">播放音频格式</label><input class="ai-input" id="ttsResponseFormat" value="MP3" readonly></div>
       <div><label for="ttsDownloadFormat">下载链接格式</label><input class="ai-input" id="ttsDownloadFormat" value="MP3" readonly></div>
-      <label class="tts-option tts-config-wide"><input id="ttsStream" type="checkbox">流式生成并播放（缓冲约 3～5 秒音频后起播）</label>
+      <label class="tts-option tts-config-wide"><input id="ttsStream" type="checkbox">流式生成并播放（根据生成速度自动调整起播缓冲）</label>
       <p class="ai-hint tts-config-wide">需上游支持 stream；浏览器不支持 MP3 流式播放时等待完整音频。已有配置若关闭此项，请勾选后保存。</p>
       <label class="tts-option tts-config-wide"><input id="ttsReturnDownloadLink" type="checkbox">请求上游生成下载链接</label>
       <p class="tts-config-note tts-config-wide">播放和下载统一使用 MP3；上游下载链接目前不会展示。</p>
@@ -12696,7 +12702,7 @@ if (window.matchMedia) {
   const readingTtsFields = bindTtsFields($('adminTabTts'), 'tts');
   $('podcastTtsInputs').innerHTML = commonTtsFields
     .replace(/\b(id|for)="tts/g, '$1="podcastTts')
-    .replace('流式生成并播放（缓冲约 3～5 秒音频后起播）', '向上游请求流式合成')
+    .replace('流式生成并播放（根据生成速度自动调整起播缓冲）', '向上游请求流式合成')
     .replace('需上游支持 stream；浏览器不支持 MP3 流式播放时等待完整音频。已有配置若关闭此项，请勾选后保存。', '节目完成合成与混音后即可播放。')
     .replace('RayNews 会先移除文章中的裸链接，因此网址规范化对已移除的链接不起作用。', '控制语音接口对文字、数字和符号的规范化。')
     .replace('step="0.1" placeholder="留空使用接口默认 1.0"', 'step="any" placeholder="留空使用接口默认 1.0"');

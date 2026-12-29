@@ -84,7 +84,7 @@ def probe_recognition(config, path, text):
 
 def _normalize(text, offsets, reference=""):
     """Expand ITN numbers as a group. Never fabricate times for individual digits."""
-    text = text.translate(_WIDTH).replace("壹", "一")
+    text = text.translate(_WIDTH).replace("壹", "一").replace("幺", "一")
     chars, refs = [], []
     for m in _TOKEN.finditer(text):
         value = m[0].lower()

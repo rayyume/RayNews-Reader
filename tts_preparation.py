@@ -11,10 +11,10 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
 from ai_service import AIService
+from podcast_phrasing import lexical_spans, lexicon_ready
 from speech_rules import protected_tokens, safe_cut
 
 
-WAIT_SECONDS = 3.0
 _INPUT_LIMIT = 6000
 _WINDOW_SIZE = 320
 _SEGMENT_LIMIT = 60
@@ -55,10 +55,18 @@ def reading_segments(text):
             for offset, value in _with_offsets(values)]
 
 
-def synthesis_parts(text):
+def synthesis_parts(text, *, first=False):
     """Bound expanded Mandarin requests separately from larger AI context windows."""
     if not re.search(r"[\u3400-\u9fff]", text):
         return [text]
+    # Prefer an early natural break. Never force a short cut through a phrase.
+    if first and len(text) > 60:
+        tokens = protected_tokens(text)
+        cuts = [m.end() for m in _SEGMENT_BOUNDARY.finditer(text, 0, 52)
+                if 28 <= m.end() and safe_cut(tokens, 0, m.end()) == m.end()]
+        for cut in sorted(cuts, key=lambda i: text[i - 1] in "，、："):
+            if len(text.rstrip()) - cut >= 12:
+                return [text[:cut], *synthesis_parts(text[cut:])]
     return [value for value, _ in speech_segments(text, maximum=100)]
 
 
@@ -87,6 +95,16 @@ def speech_segments(text, *, maximum=None):
             space = text.rfind(" ", start + target // 2, start + target)
             end = space + 1 if space > start else start + target
         end = safe_cut(tokens, start, end)
+        if end == start + target and lexicon_ready():
+            # Inspect only the neighborhood of a forced cut, including the
+            # larger context windows built before pronunciation expansion.
+            offset = max(start, end - 48)
+            window = text[offset:end + 48]
+            reserved = [m.span() for m in protected_tokens(window)]
+            for left, right in lexical_spans(window, reserved):
+                if start < offset + left < end < offset + right:
+                    end = offset + left
+                    break
         if not text[start:end].strip():
             while end < content_end and text[end].isspace():
                 end += 1
