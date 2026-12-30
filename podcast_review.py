@@ -85,7 +85,7 @@ def _conflict(left, right, *, focused=False):
         return "different_time"
     if not compatible(*({**row, "title": row.get("_comparison_title", row["headline"])} for row in (left, right))):
         return "incompatible_facts"
-    # A previous conflict or contradictory quantities cannot be resolved by
+    # Contradictory quantities cannot be resolved by
     # simply combining the text. Keep both attributed accounts in that case.
     def amounts(row):
         result = {}
@@ -187,8 +187,7 @@ def _review_snapshot(snapshot, service_factory):
              "before": len(events), "after": len(events), "rejection_reasons": {}}
     candidates = {}
     for index, event in enumerate(events, 1):
-        if (event.get("no_chinese_copy") or event.get("fact_conflicts")
-                or any(f.get("disputed") for f in event.get("facts", []))):
+        if event.get("no_chinese_copy"):
             continue
         headline = plain(event.get("headline") or event.get("standard_title"))
         summary = plain(event.get("summary"))

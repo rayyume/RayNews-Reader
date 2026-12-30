@@ -37,17 +37,77 @@ def members(groups):
     return sorted(sorted(a["id"] for a in g["articles"]) for g in groups)
 
 
+@pytest.mark.parametrize("title,first,second,values,sentence", [
+    ("孟加拉国骚乱及后续进展", "孟加拉国骚乱造成至少17人死亡。", "印度警方逮捕了涉嫌密谋对哈西娜不利的3人。",
+     ("17人", "3人"), "孟加拉国骚乱造成至少{0}死亡，另有{1}在印度因涉嫌密谋对哈西娜不利被捕。"),
+    ("美国国会公布AI听证会日期", "美国国会在2月9日举行AI听证会。", "美国国会在2027年2月9日举行AI听证会。",
+     ("2月9日", "2027年2月9日"), "美国国会在{1}举行AI听证会。"),
+    ("银企直联资金被盗", "上海企业损失超1800万元。", "深圳部分企业被盗金额最高达数千万元。",
+     ("1800万元", "数千万元"), "上海企业损失超{0}，深圳部分企业被盗金额最高达{1}。"),
+], ids=["casualties-and-arrests", "optional-year", "estimated-loss"])
+def test_source_values_survive_writing_and_fallback(monkeypatch, title, first, second, values, sentence):
+    rows = [article(1, title, first), article(2, title, second)]
+    group, = edition(engine.group_events(rows))
+    assert group["summary"] == first
+    record = engine.event_record(group)
+    assert "fact_conflicts" not in record and all("disputed" not in f for f in record["facts"])
+
+    def chat(messages, **kwargs):
+        item, = json.loads(messages[1]["content"].splitlines()[0])
+        slots = {text: "{" + key + "}" for key, text in item["facts"].items()}
+        assert "千万元" not in slots
+        body = sentence.format(*(slots[value] for value in values))
+        return json.dumps({"items": [{"id": item["id"], "sentence": body}]})
+
+    service = AIService(api_key="unused", endpoint="https://example.test", model="mock")
+    monkeypatch.setattr(service, "chat", chat)
+    written = service.write_digest_events([group])
+    engine.finish_digest_copy([group], written)
+    assert sentence.format(*values) in engine.render_digest([group], DEFINITIONS, written)
+    engine.finish_digest_copy([group], {1: {"sentence": "已有999人被捕。"}})
+    assert group["summary"] == first
+
+
+@pytest.mark.parametrize("use_signals", [False, True])
+def test_topic_tags_alone_cannot_merge_unrelated_security_reports(use_signals):
+    tags = "#互联网观察#网络安全"
+    rows = [
+        article(1, tags, "iVerify于12月29日发布了对iPhone窃密程序P7的分析。"),
+        article(2, tags, "美国CISA要求在2027年1月1日前修复漏洞。"),
+    ]
+    if use_signals:
+        for row, event in zip(rows, ["iVerify分析窃密程序", "美国CISA发布修复通知"]):
+            row["digest_signals"]["event"] = event
+    groups = engine.group_events(rows)
+    assert members(groups) == [[1], [2]]
+    groups, _ = review.review_events(groups, groups, [], lambda pairs, _: [
+        {"id": pair["id"], "verdict": "same_progress"} for pair in pairs
+    ])
+    selected = edition(groups)
+    result, _ = review.review_digest_selection(groups, selected, lambda *_: [
+        {"ids": [1, 2], "relation": "duplicate"}
+    ])
+    assert members(result) == [[1], [2]]
+    text = engine.render_digest(result, DEFINITIONS, {})
+    assert all(row["summary"] in text for row in rows)
+
+
+def test_shared_topic_tags_still_allow_a_specific_event_match():
+    rows = [article(i, "#互联网观察#网络安全", event="iVerify发布P7窃密程序分析") for i in (1, 2)]
+    assert members(engine.group_events(rows)) == [[1, 2]]
+
+
 def bulletin():
     return [
         article(1, "特朗普宣布美军精确打击古巴哈瓦那港", "特朗普称美军已摧毁哈瓦那港军事设施、海军造船厂及古巴进攻性武器。"),
         article(2, "特朗普宣布对古巴发动军事打击", "特朗普称美国对古巴发动军事打击，此前数月美方持续威胁古巴政府。"),
-        article(3, "特朗普拒签AI芯片出口管制法案但允许其生效"),
+        article(3, "特朗普拒签AI芯片出口管制法案但允许其生效", "白宫表示，总统不会否决这项法案。"),
         article(4, "古巴主席称将避免冲突升级 特朗普称事先通知古方", "古巴主席称美国军机袭击古巴军事设施，一人受伤。特朗普称美方事先通知古方。"),
         article(5, "美军F-35精确打击古巴哈瓦那海军基地", "特朗普称美军对古巴哈瓦那海军基地实施精确打击。古巴总统称袭击致1人受伤。"),
         article(6, "美国打击古巴哈瓦那海军基地仓库", "美国对古巴哈瓦那一处古巴海军基地仓库发动打击，现场浓烟滚滚；同时一场东北风暴威胁年末出行。"),
         article(10, "特朗普称空袭前数小时已通知古巴领导层", "特朗普称美军空袭古巴哈瓦那前数小时已通知古巴领导层，宣布摧毁哈瓦那港军事设施。"),
-        article(13, "美国MATCH法案将生效，芯片管制延伸至设备"),
-        article(15, "特朗普警告芯片出口管制法案或迫使中国对台动武"),
+        article(13, "美国MATCH法案将生效，芯片管制延伸至设备", "新规的适用范围包括芯片制造设备。"),
+        article(15, "特朗普警告芯片出口管制法案或迫使中国对台动武", "特朗普称，相关限制可能加剧台海紧张局势。"),
         article(18, "特朗普称美军打击古巴，Megaspeed因涉嫌非法转移芯片被起诉",
                 "特朗普称美军对古巴发动军事打击，摧毁其无人机与导弹项目；Megaspeed因涉嫌非法转移芯片被起诉。"),
         article(22, "特朗普宣布对古巴军事打击", "美国总统特朗普宣布对古巴发动军事打击，报道同时回顾冷战以来美国在拉丁美洲的多次军事干预。"),
@@ -81,7 +141,7 @@ def test_crowded_edition_recovers_missing_angles_without_a_roundup_bridge():
     assert prosecution["headline"] == prosecution["event"] == "Megaspeed因涉嫌非法转移芯片被起诉"
     assert "古巴" not in prosecution["summary"]
     rendered = engine.render_digest(published, DEFINITIONS, {})
-    assert rendered.count("Megaspeed") == rendered.count("美国MATCH法案") == 1
+    assert "Megaspeed" not in rendered and rendered.count("美国MATCH法案") == 1
     assert rows == original
 
 
@@ -231,6 +291,7 @@ def test_private_podcast_review_keeps_the_unrelated_story_once(cross_section):
         rows.append(article(25, "新加坡指控Megaspeed非法转移英伟达芯片",
                             "新加坡警方指控Megaspeed涉嫌购买并转移含英伟达芯片的服务器。"))
     snapshot = _legacy(rows)
+    snapshot["events"][0]["fact_conflicts"] = [{"kind": "date"}]
     if cross_section:
         snapshot["events"][-1]["primary_category"] = "Tech"
     original = deepcopy(snapshot)
@@ -299,6 +360,7 @@ def test_podcast_keeps_the_attributed_reply_when_model_repeats_only_the_lead(leg
     event = {"event_id": "e", "headline": "星港集团宣布迁走北岸物流中心", "summary": opening}
     if legacy:
         event["fallback_summary"] = opening + response
+        event["fact_conflicts"] = [{"kind": "number"}]
     else:
         event.update(summary=opening + response,
                      review={"editorial": [{"scope": "focus", "relation": "complementary"}]})
@@ -463,10 +525,10 @@ def test_two_fragments_of_a_large_story_are_checked_with_a_binary_verdict(monkey
 
 
 def test_fallback_uses_an_attributed_account_and_preserves_the_writers_evidence_budget(monkeypatch):
-    first = article(1, "星港工厂突发火灾", "星港消防通报，星港工厂突发火灾，现场已有消防员前往救援。")
+    first = article(1, "星港工厂突发火灾", "星港消防通报，星港工厂突发火灾，消防员已有30人前往救援。")
     rows = [first] + [{**first, "id": i, "summary": f"星港工厂起火，{i}号媒体转述通报。"} for i in range(2, 10)]
     group = engine.group_events(rows)[0]
-    supplement = article(20, "星港工厂起火后全员撤离", "园区管委会表示，星港工厂的员工已安全撤离，暂无人员伤亡。")
+    supplement = article(20, "星港工厂起火后全员撤离", "园区管委会表示，星港工厂员工共80人已安全撤离，暂无人员伤亡。")
     engine.merge_reviewed_group(group, engine.group_events([supplement])[0])
     edition([group])
     assert group["summary"] == first["summary"] + supplement["summary"]
@@ -528,9 +590,10 @@ def test_generated_snapshot_backfills_the_same_section_and_keeps_every_source(tm
     day = "2026-12-28"
     path = tmp_path / "news.db"
     path.touch()
-    rows = bulletin() + [article(i, f"铁路第{i}号线路公布新时刻表") for i in range(31, 52)]
+    rows = bulletin() + [article(i, f"铁路第{i}号线路公布新时刻表", f"第{i}号线路的首班车将提前发车。")
+                         for i in range(31, 52)]
     tech = (article(70, "新加坡指控Megaspeed非法转移英伟达芯片", "警方指控Megaspeed涉嫌购买并转移含英伟达芯片的服务器。")
-            if cross_section else article(70, "天文台公布深空巡天图像"))
+            if cross_section else article(70, "天文台公布深空巡天图像", "图像展示了银河系外围的星团。"))
     tech["category"] = tech["digest_signals"]["primary_category"] = "Tech"
     rows.append(tech)
     monkeypatch.setattr(server, "NEWS_DB", str(path))
@@ -567,7 +630,7 @@ def test_generated_snapshot_backfills_the_same_section_and_keeps_every_source(tm
     assert len(snapshot["events"]) == len(snapshot["event_ids"]) == 25
     assert sum(e["primary_category"] == "News" for e in snapshot["events"]) == 24
     assert sorted(a for row in snapshot["events"] for a in row["article_ids"]) == sorted(
-        [row["id"] for row in bulletin()] + list(range(31, 49 + cross_section)) + [70]
+        [row["id"] for row in bulletin() if cross_section or row["id"] != 18] + list(range(31, 50)) + [70]
     )
     assert [1, 2, 4, 5, 6, 10, 22] in written and written.count([70]) == 1
     assert result["stats"]["rule_merges"] == 1
@@ -576,7 +639,8 @@ def test_generated_snapshot_backfills_the_same_section_and_keeps_every_source(tm
         case, = [row for row in snapshot["events"] if "Megaspeed" in row["headline"]]
         assert case["article_ids"] == [18, 70] and case["primary_category"] == "Tech"
     else:
-        assert result["summary"].count("Megaspeed") == 1
+        assert "Megaspeed" not in result["summary"]
+        assert written.count([49]) == 1
     assert "风暴" not in result["summary"]
     assert server._generate_daily_summary_global(day)["summary"] == result["summary"] and len(calls) == 2 + cross_section
 
@@ -707,7 +771,7 @@ def test_a_negated_signature_cannot_turn_into_a_signed_bill_or_immediate_effect(
     assert "signed" not in {value for _, value, *_ in atoms(text)}
     assert not compatible({"title": text}, {"title": "总统已签署国会一致通过的出口法案"})
     assert not compatible({"title": "贸易立法", "stage": "已签署"}, {"title": "贸易立法", "stage": "已生效"})
-    facts, _ = collect_facts([article(1, "总统拒签出口法案但允许其生效", text)])
+    facts = collect_facts([article(1, "总统拒签出口法案但允许其生效", text)])
     displays = {fact["display"] for fact in facts}
     assert "拒签" in displays and "签署" not in displays
     assert render_fact_text("该法案将立即生效。", facts) is None

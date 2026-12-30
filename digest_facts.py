@@ -16,7 +16,12 @@ _UNITS = r"万亿美元|亿美元|万美元|万欧元|亿欧元|万元|亿元|�
 # Preserve the identifier in evidence instead of exposing e.g. F-35 as
 # a detached negative count. Keep signs on ordinary and monetary values.
 _IDENTIFIER = r"(?<![A-Za-z0-9])(?!(?:USD|CNY|EUR|HKD|JPY|GBP)-)[A-Za-z]{1,8}-\d+(?:[.-]\d+)*[A-Za-z]?(?![A-Za-z0-9])"
-_VALUE = re.compile(rf"{_DATE}|{_DURATION.pattern}|{_IDENTIFIER}|(?:US\$|\$|€)\s*{_NUMBER}(?:\s*[亿万])?|{_NUMBER}\s*(?:{_UNITS})?|[零〇一二两三四五六七八九十百千万亿点]+\s*(?:{_UNITS})")
+_VALUE = re.compile(
+    rf"{_DATE}|{_DURATION.pattern}|{_IDENTIFIER}|(?:US\$|\$|€)\s*{_NUMBER}(?:\s*[亿万])?"
+    rf"|{_NUMBER}\s*(?:{_UNITS})?"
+    # Keep an estimate like 数千万元 as a literal, never an exact 千万元.
+    rf"|(?:数[十百千万亿]+|[零〇一二两三四五六七八九十百千万亿点]+)\s*(?:{_UNITS})"
+)
 _STAGES = {
     "planned": r"拟于|拟将|预计|计划|即将|将于|预定|expected to|plans to|scheduled",
     "upper_house": r"参议院.{0,12}(?:通过|批准)|senate (?:passes|passed|approves|approved)",
@@ -208,40 +213,18 @@ def compatible(left: dict, right: dict) -> bool:
     return True
 
 
-def collect_facts(articles: list[dict]) -> tuple[list[dict], list[dict]]:
+def collect_facts(articles: list[dict]) -> list[dict]:
+    """Assign stable slots to source values and retain their article IDs."""
     unique = {}
-    fields = defaultdict(lambda: defaultdict(set))
     for article in articles:
         for fact in article_facts(article):
             key = tuple(fact[field] for field in ("kind", "value", "unit", "status"))
             if key in unique:
                 unique[key]["article_ids"].append(article["id"])
             else:
+                fact["key"] = f"f{len(unique) + 1}"
                 unique[key] = fact
-            if fact["kind"] in {"stage", "date", "number"}:
-                field = fact["kind"], fact["unit"], fact["status"]
-                fields[field][article["id"]].add(fact["value"])
-    conflicts = []
-    for field, by_article in fields.items():
-        if field[0] == "number" and not field[1]:
-            continue  # Bare numbers frequently represent unrelated versions and identifiers.
-        single = {next(iter(values)) for values in by_article.values() if len(values) == 1}
-        opposing_service_outcome = field == ("stage", "", "reported") and any(
-            {"suspended", "resumed"} <= values for values in by_article.values()
-        )
-        if opposing_service_outcome:
-            single.update({"suspended", "resumed"})
-        if len(single) > 1:
-            conflicts.append({"kind": field[0], "unit": field[1], "status": field[2],
-                              "values": sorted(single)})
-    for index, fact in enumerate(unique.values(), 1):
-        fact["key"] = f"f{index}"
-        fact["disputed"] = any(
-            fact["kind"] == conflict["kind"] and fact["unit"] == conflict["unit"]
-            and fact["status"] == conflict["status"] and fact["value"] in conflict["values"]
-            for conflict in conflicts
-        )
-    return list(unique.values()), conflicts
+    return list(unique.values())
 
 
 def normalize_repeated_units(text: str) -> str:
@@ -264,7 +247,7 @@ def mark_fact_slots(text: str, facts: list[dict]) -> str:
     for fact in facts:
         by_display[fact["display"]].append(fact)
     slots = {display: "{" + entries[0]["key"] + "}" for display, entries in by_display.items()
-             if len(entries) == 1 and not entries[0].get("disputed")}
+             if len(entries) == 1}
     # Match exactly the same complete values as fact extraction. Do not do
     # substring replacement (e.g. '3' in '33%' or '5' inside a date).
     matches = sorted([*_STAGE.finditer(text), *_VALUE.finditer(text)], key=lambda m: m.start())
@@ -312,21 +295,20 @@ def render_fact_text(template: str, facts: list[dict], *, require_slots: bool = 
                      source_evidence: str = "", slot_sources=()) -> str | None:
     if not isinstance(template, str) or not template.strip():
         return None
-    allowed = {fact["key"]: fact for fact in facts if not fact.get("disputed")}
+    allowed = {fact["key"]: fact for fact in facts}
     matches = list(_SLOT.finditer(template))
     bare = _SLOT.sub("", template)
     if re.search(r"[{}\[\]]", bare) or any(match[1] not in allowed for match in matches):
         return None
     if matches and slot_sources and not _slots_consistent(template, facts, slot_sources):
         return None
-    values = {(f["kind"], f["value"], f["unit"], f["status"]) for f in allowed.values()}
-    all_values = {(f["kind"], f["value"], f["unit"], f["status"]) for f in facts}
+    values = {(f["kind"], f["value"], f["unit"], f["status"]) for f in facts}
     evidenced = {(kind, value, unit, status) for kind, value, unit, _, status in atoms(source_evidence)}
     for kind, value, unit, _, status in atoms(bare):
         fact = kind, value, unit, status
         if fact in values and (not require_slots or kind == "identifier" or (kind == "number" and not unit)):
             continue
-        if (fact in all_values or fact not in evidenced or kind != "number"
+        if (fact in values or fact not in evidenced or kind != "number"
                 or unit not in {"人", "家", "项", "架", "吨", "公里"}):
             return None
     rendered = _SLOT.sub(lambda match: allowed[match[1]]["display"], template).strip()

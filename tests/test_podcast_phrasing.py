@@ -646,9 +646,12 @@ def test_sparse_event_ids_and_exact_fact_slots_guide_the_script_without_rewritin
     summaries = ["初步计票显示，得票率为84.7%。", "草案共6章81条。"]
     events = []
     for n, text in zip((911, 52), summaries):
-        facts, _ = collect_facts([dict(id=n, title="简讯", summary=text)])
+        facts = collect_facts([dict(id=n, title="简讯", summary=text)])
         events.append(dict(event_id=f"article-{n}", primary_category="News", headline="议会公布最新进展",
                            position=len(events), score=90, summary=text, facts=facts))
+    # Legacy digests can still carry the retired flags.
+    events[1]["facts"][0]["disputed"] = True
+    events[1]["fact_conflicts"] = [{"kind": "number"}]
     events[1]["supplements"] = [{"headline": "草案条文", "summary": "共有81条。"}]
     snapshot = {"events": events}
     original = deepcopy(snapshot)
@@ -665,6 +668,7 @@ def test_sparse_event_ids_and_exact_fact_slots_guide_the_script_without_rewritin
             first, second = payload["script_items"]
             assert first["summary"] == "初步计票显示，得票率为{f1}。"
             assert second["summary"] == "草案共{f1}章{f2}条。"
+            assert second["facts"]["f1"] == "6"
             assert second["supplements"][0]["summary"] == "共有{f2}条。"
             items[0]["text"], items[1]["text"] = first["summary"], second["summary"]
             return json.dumps(template)
@@ -678,5 +682,4 @@ def test_sparse_event_ids_and_exact_fact_slots_guide_the_script_without_rewritin
     assert snapshot == original
     six = events[1]["facts"][0]
     assert mark_fact_slots("6章，16章，6.5%，2026年。", [six]) == "{f1}章，16章，6.5%，2026年。"
-    assert mark_fact_slots("6章", [dict(six, disputed=True)]) == "6章"
     assert mark_fact_slots("6章", [six, dict(six, key="f3")]) == "6章"

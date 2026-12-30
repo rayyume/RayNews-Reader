@@ -477,7 +477,7 @@ def test_admin_regeneration_updates_today_notification_and_email(app, monkeypatc
         def write_digest_events(self, events):
             if self.headline is None:
                 raise RuntimeError('401 private123')
-            return {1: {'headline': self.headline, 'sentence': '闪存降价。'}}
+            return {1: {'headline': self.headline, 'sentence': '多家供应商下调闪存报价。'}}
 
     svc = Service()
     monkeypatch.setattr(web_server, '_digest_ai_service', lambda *_: svc)

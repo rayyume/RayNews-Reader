@@ -68,7 +68,7 @@ from image_validation import detect_image_content_type
 from ai_service import AIService, _redact_api_error, validate_ai_endpoint_base_url
 from digest_engine import (MAX_DIGEST_EVENTS, SEMANTIC_CANDIDATE_LIMIT, SIGNAL_VERSION,
                            SNAPSHOT_VERSION, digest_quotas, normalize_signals, group_events, rank_events,
-                           render_digest, prepare_digest_copy, finish_digest_copy, event_record)
+                           render_digest, prepare_digest_copy, finish_digest_copy, event_record, source_summary)
 from digest_review import review_digest_selection, review_events
 from daily_summary_config import (
     DAILY_SUMMARY_MAX_RETRIES, DAILY_SUMMARY_RETRY_INTERVAL_SECONDS, scheduled_ai_retry_delay,
@@ -2464,11 +2464,11 @@ def _generate_daily_summary_global(date_str: str, *, regenerate: bool = False) -
                     app.logger.warning("Daily digest writing batch failed: %s", _redact_api_error(str(exc)))
             finish_digest_copy(pending, written)
 
-        def select_edition():
-            return rank_events(groups, [], cutoff=cutoff, min_events=MAX_DIGEST_EVENTS,
+        def select_edition(pool):
+            return rank_events(pool, [], cutoff=cutoff, min_events=MAX_DIGEST_EVENTS,
                                edition_quotas=quotas)
 
-        selected = select_edition()
+        selected = select_edition(groups)
         write_selection(selected)
         # A single optional lead-story comparison precedes the two full
         # edition reviews. No extra request on ordinary, dispersed editions.
@@ -2492,9 +2492,33 @@ def _generate_daily_summary_global(date_str: str, *, regenerate: bool = False) -
                 continue
             for group in selected:
                 group.pop("position", None)
-            selected = select_edition()
+            selected = select_edition(groups)
             write_selection(selected)
-        if not any(not group.get("no_chinese_copy") for group in selected):
+
+        # A headline-only excerpt may still match a full report during review.
+        # Once review is complete, release empty slots and refill only from
+        # candidates with a usable fallback, without an unbounded writing loop.
+        def publishable(selection):
+            ready = []
+            for group in selection:
+                if group.get("no_chinese_copy"):
+                    group["reason"] = "no usable summary"
+                    group.pop("position", None)
+                else:
+                    group["position"] = len(ready) + 1
+                    ready.append(group)
+            return ready
+
+        vacancies = {g["primary_category"] for g in selected if g.get("no_chinese_copy")}
+        if vacancies:
+            ready = publishable(selected)
+            replacements = [g for g in groups if g["reason"] in ("daily category limit", "daily limit")
+                            and g.get("primary_category") in vacancies
+                            and any(source_summary(row) for row in g["articles"])]
+            selected = select_edition(ready + replacements)
+            write_selection(selected)
+            selected = publishable(selected)
+        if not selected:
             raise RuntimeError("当前参与日报的栏目没有可发布的新闻")
         summary = render_digest(selected, definitions, written)
         snapshot = {
@@ -2502,7 +2526,7 @@ def _generate_daily_summary_global(date_str: str, *, regenerate: bool = False) -
             "generated_at": _dt.datetime.now(_dt.timezone.utc).isoformat(), "state": "finalized",
             "timezone": get_daily_summary_config()["timezone"], "window_start": start, "window_end": cutoff,
             "event_ids": [group["event_id"] for group in selected],
-            "visible_event_ids": [group["event_id"] for group in selected if not group.get("no_chinese_copy")],
+            "visible_event_ids": [group["event_id"] for group in selected],
             "category_quotas": quotas,
             "categories": {item["category"]: item["label"] for item in definitions},
         }

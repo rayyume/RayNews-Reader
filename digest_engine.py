@@ -13,9 +13,9 @@ from urllib.parse import urlsplit
 from difflib import SequenceMatcher
 
 
-from digest_facts import atoms, collect_facts, compatible, has_chinese, render_fact_text
+from digest_facts import atoms, collect_facts, compatible, has_chinese, plain, render_fact_text
 from digest_focus import (covered_lead, organization_prefixes, restore_omitted_account,
-                          roundup_parts, single_story, supplement_summary)
+                          roundup_parts, single_story, story_heading, supplement_summary)
 from public_urls import safe_absolute_http_url
 from source_categories import local_short_source_name, lookup_source_by_domain
 
@@ -24,6 +24,7 @@ SNAPSHOT_VERSION = 1
 SIGNAL_VERSION = 2
 MIN_EVENT_SCORE = 55
 MAX_DIGEST_EVENTS = 60
+SUMMARY_LIMIT = 240
 SEMANTIC_CANDIDATE_LIMIT = 90
 
 
@@ -80,7 +81,7 @@ def _event_similarity(left: str, right: str, names: set[str]) -> float:
 
 
 def same_event(left: dict, right: dict) -> bool:
-    left_event, right_event = _key(left.get("event")), _key(right.get("event"))
+    left_event, right_event = (_key(story_heading(row.get("event"))) for row in (left, right))
     if not left_event or not right_event:
         return False
     left_entities, right_entities = _entity_keys(left), _entity_keys(right)
@@ -101,8 +102,8 @@ def same_event(left: dict, right: dict) -> bool:
 
 def _same_article_event(left: dict, right: dict) -> bool:
     """Use the source headlines when AI entity extraction disagrees across publishers."""
-    left_title, right_title = _key(left.get("original_title") or left.get("title")), _key(
-        right.get("original_title") or right.get("title")
+    left_title, right_title = (
+        _key(story_heading(row.get("original_title") or row.get("title"))) for row in (left, right)
     )
     if min(len(left_title), len(right_title)) < 8:
         return False
@@ -112,8 +113,7 @@ def _same_article_event(left: dict, right: dict) -> bool:
     if left_title[:4] == right_title[:4]:
         names = _entity_keys(left["digest_signals"]) & _entity_keys(right["digest_signals"])
     title_similarity = _event_similarity(left_title, right_title, names)
-    left_event = _key(left["digest_signals"].get("event"))
-    right_event = _key(right["digest_signals"].get("event"))
+    left_event, right_event = (_key(story_heading(row["digest_signals"].get("event"))) for row in (left, right))
     if left_event == right_event and len(left_event) >= 14 and title_similarity >= 0.7:
         return True
     if title_similarity < 0.88 or min(len(left_title), len(right_title)) < 12:
@@ -206,8 +206,10 @@ def focus_roundups(selected: list[dict]) -> int:
             articles.append(item)
         group["articles"] = articles
         _select_representative(group)
-        group["facts"], group["fact_conflicts"] = collect_facts(articles)
-        group.update(headline=story, summary=story + "。", no_chinese_copy=False)
+        group["facts"] = collect_facts(articles)
+        # Keep the excerpt for matching a fuller report during editorial review.
+        # By itself it would only repeat the headline.
+        group.update(headline=story, summary="", no_chinese_copy=True)
         group.setdefault("review", {})["roundup"] = {"covered": head, "retained": story}
         count += 1
     return count
@@ -375,6 +377,40 @@ def rank_events(groups: list[dict], previous: list[dict], *, cutoff: int,
     return sorted(selected, key=rank_key)
 
 
+_SENTENCE_END = re.compile(r"""(?:[。！？!?]+|\.(?=\s|$|[”’"']))[”’」』）】"')]*""")
+
+
+def _is_body(text: str, headline: str, article: dict) -> bool:
+    def normalized(value):
+        return re.sub(r"\s+", "", value or "").rstrip("。！？!?.：:")
+
+    titles = (headline, article.get("title"), article.get("standard_title"), article.get("original_title"))
+    body = normalized(text)
+    return has_chinese(text) and all(body != normalized(title) for title in titles)
+
+
+def source_summary(article: dict, headline: str = "") -> str:
+    """Keep the longest complete opening within the limit, without rewriting the source."""
+    text = plain(article.get("summary"))
+    if len(text) > SUMMARY_LIMIT:
+        end = 0
+        for match in _SENTENCE_END.finditer(text):
+            if match.end() > SUMMARY_LIMIT:
+                break
+            # A quoted passage can span several sentences. Keep the whole
+            # quotation and its closing mark, or stop before it starts.
+            prefix = text[:match.end()]
+            if any(prefix.count(left) > prefix.count(right) for left, right in ("“”", "‘’", "「」", "『』", "（）")):
+                continue
+            if prefix.count('"') % 2:
+                continue
+            end = match.end()
+        text = text[:end]
+    if re.search(r"\{f\d+\}", text) or not _is_body(text, headline, article):
+        return ""
+    return text
+
+
 def prepare_digest_copy(events: list[dict], definitions: list[dict]) -> None:
     enabled = {item["category"]: item["label"] for item in definitions if item["category"] != "Uncategorized"}
     for group in events:
@@ -393,9 +429,9 @@ def prepare_digest_copy(events: list[dict], definitions: list[dict]) -> None:
                              if a.get("category") in enabled})
         group["category_candidates"] = candidates
         group["enabled_categories"] = enabled
-        group["facts"], group["fact_conflicts"] = collect_facts(group["articles"])
+        group["facts"] = collect_facts(group["articles"])
         if len(group.get("evidence_ids", [])) >= 3:
-            source = _plain(group["representative"].get("summary"), 450)
+            source = source_summary(group["representative"])
             combined = _source_supplement(group, source)
             if combined != source:
                 group["combined_summary"] = combined
@@ -411,7 +447,7 @@ def prepare_digest_copy(events: list[dict], definitions: list[dict]) -> None:
 def _source_supplement(group: dict, summary: str) -> str:
     """Give the writer and the fallback one complete corroborating account."""
     angles = set(group.get("evidence_ids", []))
-    if len(angles) < 2 or not summary or group.get("fact_conflicts"):
+    if len(angles) < 2 or not summary:
         return summary
     lead = group["representative"]
     # Prefer an attributed response or a consequence supported by multiple
@@ -423,8 +459,8 @@ def _source_supplement(group: dict, summary: str) -> str:
     for item in sorted(group["articles"], key=representative_key, reverse=True):
         if item["id"] not in angles or item is lead:
             continue
-        text = render_fact_text(_plain(item.get("summary"), 1600), group["facts"])
-        if text and text.rstrip("。") != item.get("title"):
+        text = source_summary(item)
+        if text:
             accounts.append((text, item["id"] in supported))
     return supplement_summary(summary, accounts)
 
@@ -451,24 +487,32 @@ def finish_digest_copy(events: list[dict], written: dict[int, dict]) -> None:
 
         safe_title = chinese_copy((item.get("headline"), article.get("standard_title"),
                                    article.get("title")), 80)
-        safe_summary = chinese_copy((item.get("sentence"),), 240)
-        source = chinese_copy((article.get("summary"),), 240)
-        if not safe_summary or safe_summary.rstrip("。") in {safe_title.rstrip("。"), source.rstrip("。")}:
-            safe_summary = _source_supplement(group, source) or safe_summary
+        safe_summary = chinese_copy((item.get("sentence"),), SUMMARY_LIMIT)
+        source = source_summary(article, safe_title)
+        if not _is_body(safe_summary, safe_title, article) or safe_summary.rstrip("。") == source.rstrip("。"):
+            safe_summary = _source_supplement(group, source)
+            if not safe_summary:
+                for other in sorted(group["articles"], key=representative_key, reverse=True):
+                    if other is article:
+                        continue
+                    alternative = source_summary(other, safe_title)
+                    if _is_body(alternative, safe_title, article):
+                        safe_summary = alternative
+                        break
         elif group.get("combined_summary"):
             safe_summary = restore_omitted_account(
                 safe_summary, article.get("title") or "", source, group["combined_summary"],
             )
-        group["headline"] = safe_title or (safe_summary if len(safe_summary) <= 80 else "")
-        group["summary"] = safe_summary or safe_title
-        group["no_chinese_copy"] = not (safe_title or safe_summary)
+        group["headline"] = safe_title
+        group["summary"] = safe_summary
+        group["no_chinese_copy"] = not safe_summary
 
 
 def event_record(group: dict) -> dict:
     article = group["representative"]
     keys = ("event_id", "headline", "summary", "primary_category", "score", "base_score",
             "source_bonus", "sources", "independent_sources", "publisher_count", "facts",
-            "fact_conflicts", "prior_coverage", "category_candidates", "category_source",
+            "prior_coverage", "category_candidates", "category_source",
             "category_fallback", "review", "position", "no_chinese_copy")
     facts = group.get("facts", [])
     # A headline or summary can contain unrelated dates. Only use an explicit
@@ -477,7 +521,7 @@ def event_record(group: dict) -> dict:
         group["signal"].get("event", "") + "。 " + group["signal"].get("action", "")
     ) if kind == "date" and state == "reported"}
     dates = {f["value"] for f in facts if f["kind"] == "date" and f["status"] == "reported"
-             and not f["disputed"] and f["value"] in event_dates}
+             and f["value"] in event_dates}
     reported_date = next(iter(dates)) if len(dates) == 1 else None
     return {**group["signal"], **{key: group[key] for key in keys if key in group},
             "article_ids": sorted(a["id"] for a in group["articles"]),
@@ -490,7 +534,7 @@ def event_record(group: dict) -> dict:
                 {1: "year", 2: "month-day", 3: "day"}[len(reported_date.split("-"))]
                 if reported_date else None
             ),
-            "progress": [f["value"] for f in facts if f["kind"] == "stage" and not f["disputed"]],
+            "progress": [f["value"] for f in facts if f["kind"] == "stage"],
             "selection_basis": group.get("selection_basis", "threshold")}
 
 
@@ -505,19 +549,22 @@ def render_digest(events: list[dict], definitions: list[dict], written: dict[int
         category = event.get("primary_category") or article.get("category") or "Uncategorized"
         if event.get("no_chinese_copy"):
             continue
-        title = event.get("headline") or _plain(written.get(article["id"], {}).get("headline") or article.get("title"), 55)
-        sentence = event.get("summary") or _plain(
-            written.get(article["id"], {}).get("sentence") or article.get("summary") or article.get("title"), 125
-        )
+        item = written.get(article["id"], {})
+        title = event.get("headline", _plain(item.get("headline") or article.get("title"), 80))
+        sentence = event.get("summary")
+        if sentence is None:
+            sentence = source_summary({**article, "summary": item.get("sentence") or article.get("summary")}, title)
+        if not _is_body(sentence, title, article):
+            continue
         links = " · ".join(
             f"[{_markdown_text(source['media'])}]({source['url']})"
             for source in event.get("sources", []) if source["url"]
         )
         if not links and (url := _article_link(article)):
             links = f"[原文]({url})"
-        if title and title.rstrip("。 ") == sentence.rstrip("。 "):
-            entry = f"**{_markdown_text(title)}**"
-        elif title and sentence.startswith(title) and sentence[len(title):].startswith(("，", "。", "；", "：")):
+        if not title:
+            entry = _markdown_text(sentence)
+        elif sentence.startswith(title) and sentence[len(title):].startswith(("，", "。", "；", "：")):
             # Retain the exact attributed sentence, including any subsequent
             # qualification, with the headline as its bold opening only.
             entry = f"**{_markdown_text(title)}**{_markdown_text(sentence[len(title):])}"
