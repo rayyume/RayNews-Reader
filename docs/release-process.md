@@ -23,7 +23,7 @@
 
 ## 镜像构建
 
-由 [Container Image](../.github/workflows/image.yml) 执行。工作流上线后，停止对同一批标签并行执行本地构建和推送。首次启用前确认 GHCR 包 `rayyume/raynews` 已授权本仓库 Actions 写入。手动触发需要默认分支 `main` 也包含工作流。
+由 [Container Image](../.github/workflows/image.yml) 执行。旧的本地发布脚本已移除，勿手动推送相同的镜像标签。首次启用前确认 GHCR 包 `rayyume/raynews` 已授权本仓库 Actions 写入。手动触发需要默认分支 `main` 也包含工作流。
 
 | 操作 | 发布到 `ghcr.io/rayyume/raynews` 的标签（按顺序） |
 |---|---|
@@ -31,9 +31,11 @@
 | 推送热修复注释标签 | `vX.Y.Z-hotfix.N`、`vX.Y.Z`、`latest` |
 | 在 `dev` 手动运行 `gh workflow run image.yml --ref dev` | `sha-<短提交号>`、`vX.Y.Z-beta.N`、`dev` |
 
-普通分支推送和 PR 仅运行测试。发布任务在测试前和上传前核对远端状态。正式版和热修复须指向当前 `main` 顶端，版本须与 `VERSION` 一致，不能落后于已有的更高版本标签。Beta 须指向当前 `dev` 顶端。
+普通分支推送和 PR 仅运行测试。发布任务在测试前和上传前核对远端状态。正式版和热修复须指向当前 `main` 顶端，版本须与 `VERSION` 一致，不能落后于已有的更高版本标签。手动运行时选错分支会直接报错，Beta 须指向当前 `dev` 顶端。
 
-工作流复用全量回归测试，构建 `linux/amd64` 镜像，在隔离容器内检查三个服务及页面与 Service Worker 的版本，再推送同一份镜像。发布后核对各标签的摘要。以任务摘要中的提交号、镜像标签和 Digest 确认结果。推送多个标签并非原子操作，失败时应先检查已更新的标签。
+Beta 发布前两次读取 GHCR 公开镜像元数据。仅当版本标签尚不存在，或已有镜像的 `org.opencontainers.image.revision` 与当前完整提交号一致时允许发布。标签已被其他提交占用时，递增 `BETA_REVISION` 并提交。旧镜像缺少完整提交号时，人工核对并选择未占用的序号。查询失败时先排查网络和读取权限。
+
+工作流复用全量回归测试，构建 `linux/amd64` 镜像，在隔离容器内检查三个服务及页面与 Service Worker 的版本，再推送同一份镜像。多个标签依次更新，任一步失败即停止。查看任务摘要中每个标签的状态和 Digest。推送中断或校验失败时，先在 GHCR 核对该标签的实际状态，再决定是否重试。已推送的标签不会自动回滚。
 
 ## 发版顺序
 
