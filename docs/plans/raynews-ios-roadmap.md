@@ -89,6 +89,16 @@
 - 「我的」统一管理个人资料、已绑定的网站、账号安全、AI、阅读、播放、通知、外观、缓存和退出登录。管理员设置按角色显示。点击个人资料可修改昵称和头像。
 - 「我的 → 阅读设置」提供字体、字号、行距、边距、背景、已读标题淡化和恢复阅读位置选项。
 
+### 图标与文字
+
+**全 App 禁止使用 Emoji 充当界面图标。** 范围包括导航、按钮、菜单、设置、播放器、提示、空状态和缺省占位。验收时检查正常、选中、禁用、加载失败及无头像状态。文章标题和正文按来源原样展示，保留原文中的 Emoji。
+
+建议按用途选择图标和文字。
+
+- 通用操作优先使用 [SF Symbols](https://developer.apple.com/sf-symbols/)。例如更新胶囊中的「↑」代表系统图标 `arrow.up`，旁边单独显示「12 条更新」。图标按钮提供清楚的 VoiceOver 标签。
+- RayNews 品牌标志和 App 图标使用专属设计。每日总结可沿用[网页端的 AI 标志](../../frontend/index.html#L1326)，适配成原生矢量资源。
+- 底栏保留图标与文字。文章页的「摘要」「翻译」保留文字按钮。新闻行保持左图右文，来源、时间和「全文」等信息用文字表达，避免重复添加装饰图标。
+
 ### 原生 Liquid Glass
 
 最低部署版本为 **iOS 26.0**。遵循 [Apple 的 Liquid Glass 指南](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass)，优先使用 SwiftUI 的 `TabView`、`NavigationStack`、`ToolbarItemGroup`、`Menu` 和 `sheet`，让系统绘制标签栏、导航、工具栏及菜单。自定义悬浮控件按需使用原生 `glassEffect`。新闻行和文章正文保持清晰的实色阅读背景，避免叠加玻璃。真机检查深浅色、加大字体、降低透明度和增强对比度下的可读性。
