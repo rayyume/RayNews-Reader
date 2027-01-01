@@ -175,7 +175,9 @@
 
 ## 5. 在 MacBook 上分阶段交付
 
-开发机为 2019 款 16 英寸 Intel MacBook Pro。先确认 macOS 版本，按 [Xcode 兼容表](https://developer.apple.com/xcode/system-requirements/) 选择工具链。首选 macOS Tahoe 26.2 或更高的 26.x 搭配 Xcode 26.6，设置 `IPHONEOS_DEPLOYMENT_TARGET = 26.0`。以 iPhone 18 Pro Max 个人签名安装为目标，先验证实际配对和调试能力。首版无需引入 Windows 交叉编译、App Store 或 TestFlight 流程。
+开发机为 2019 款 16 英寸 Intel MacBook Pro，目前运行 macOS Sequoia 15.7.7，尚未安装 Xcode。先用 Apple Developer 提供的 Xcode 26.3 启动开发。它包含 iOS 26.2 SDK，足以构建采用原生 Liquid Glass 的 SwiftUI 客户端。部署目标仍为 `IPHONEOS_DEPLOYMENT_TARGET = 26.0`。[Xcode 兼容表](https://developer.apple.com/xcode/system-requirements/)
+
+阶段 0 先在 iOS 26 模拟器跑通最小 SwiftUI 工程，再用免费 Apple 账号的 Personal Team 尝试在 iPhone 18 Pro Max 上运行。分别记录安装启动和断点调试结果。若真机配对或调试受限，可根据实测考虑将 Mac 升级至 macOS Tahoe 26.2 或更高的 26.x，再使用 Xcode 26.6 验证。Xcode 27 需要 Apple Silicon。[Xcode 27 发布说明](https://developer.apple.com/documentation/xcode-release-notes/xcode-27-release-notes)
 
 | 阶段 | 交付内容 | 完成条件 |
 | --- | --- | --- |
