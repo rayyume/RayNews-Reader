@@ -53,7 +53,7 @@ App 先匿名请求 `GET /auth/ios/capabilities`。站点需返回 `product=RayN
 - 首页的来源、时间和全文标识对齐封面底部。账号有权查看且已生成摘要或正文翻译时，右下角显示彩边 AI 标记。底部「我的」使用账号原色头像，没有头像时显示系统人像。
 - 在「我的 → AI 设置」中开启正文翻译后，打开有可用译文的文章会优先显示译文。点「原文」切换回原文，在这次阅读中后台更新不会覆盖手动选择。标题翻译由独立开关控制。
 - 每日总结按栏目分组编号。点来源进入本站的原生文章页，返回后继续读日报。支持本站绝对链接和相对链接，例如 `/#/article/27-01-02-75`。其他网站的 HTTP(S) 链接交给系统打开。部署时请让 `RAYNEWS_PUBLIC_URL` 与登录站点的 HTTPS 域名、端口一致。
-- 点底部迷你播放器的封面或标题打开播放页。音频生成完成后可以拖动进度或前后跳转 15 秒。文章朗读还可从播放页查看当前文章。点「完成」收起，点「停止播放」结束本次播放。
+- 点底部迷你播放器的封面或标题打开播放页。优先显示文章配图，缺图时使用不透明的 RayNews R 图标，由播放器统一裁切轮廓。音频生成完成后可以拖动进度或前后跳转 15 秒。文章朗读还可从播放页查看当前文章。点「完成」收起，点「停止播放」结束本次播放。
 
 ## 朗读故障排查
 
@@ -69,7 +69,7 @@ App 先匿名请求 `GET /auth/ios/capabilities`。站点需返回 `product=RayN
 ```sh
 export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 ./iOS/package-ipa.sh
-(cd iOS/build && shasum -a 256 -c RayNews-1.0-3-unsigned.ipa.sha256)
+(cd iOS/build && shasum -a 256 -c RayNews-1.0-4-unsigned.ipa.sha256)
 ```
 
 [打包脚本](package-ipa.sh) 使用真机 SDK 归档 Release 构建，检查 arm64、应用清单与隐私清单，再生成 `iOS/build/RayNews-<版本>-<构建号>-unsigned.ipa` 和同名 `.sha256` 文件。文件名采用 Xcode 工程中的版本和构建号，修改后相应替换上面的校验文件名。同版本再次打包会更新本地文件。请在校验通过后将 [IPA 和校验文件](build/) 一起提交到 `iOS` 分支。脚本不会自动提交、上传或发布。

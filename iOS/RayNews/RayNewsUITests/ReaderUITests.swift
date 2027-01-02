@@ -260,6 +260,16 @@ final class ReaderUITests: XCTestCase {
         tap(app.buttons["暂停"].firstMatch, timeout: 16)
         XCTAssertTrue(playback.waitForExistence(timeout: 5) && playback.isHittable)
         screenshot("Digest")
+        tap(app.buttons["now-playing"].firstMatch)
+        XCTAssertTrue(app.sliders["播放进度"].waitForExistence(timeout: 8))
+        let appearance = XCUIDevice.shared.appearance
+        defer { XCUIDevice.shared.appearance = appearance }
+        for dark in [false, true] {
+            XCUIDevice.shared.appearance = dark ? .dark : .light
+            XCTAssertTrue(app.buttons["完成"].firstMatch.waitForExistence(timeout: 5))
+            screenshot(dark ? "DefaultDark" : "DefaultLight")
+        }
+        tap(app.buttons["完成"].firstMatch)
         tap(app.buttons["关闭"].firstMatch)
         tap(app.buttons["完成"])
         XCTAssertFalse(app.buttons["now-playing"].exists)

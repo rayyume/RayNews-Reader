@@ -7,15 +7,18 @@ private struct PlaybackCover: View {
     @State private var artwork: UIImage?
 
     var body: some View {
-        ZStack {
+        Group {
             if let artwork {
-                Image(uiImage: artwork).resizable().scaledToFill()
+                let cover = Image(uiImage: artwork).resizable().scaledToFill()
+                cover.frame(width: size, height: size).background {
+                    // A site may supply an icon with transparent corners as its thumbnail.
+                    if let alpha = artwork.cgImage?.alphaInfo,
+                       ![.none, .noneSkipFirst, .noneSkipLast].contains(alpha) {
+                        cover.scaleEffect(1.3).blur(radius: size * 0.04)
+                    }
+                }
             } else {
-                AIStyle.spectrum
-                RadialGradient(colors: [.white.opacity(0.35), .clear], center: .topLeading,
-                               startRadius: 0, endRadius: size * 0.85)
-                Image(systemName: track.url == nil ? "waveform" : "mic.fill")
-                    .font(.system(size: size * 0.43, weight: .medium)).foregroundStyle(.white)
+                Image(.rayNewsLogo).renderingMode(.original).resizable().scaledToFill()
             }
         }
         .frame(width: size, height: size)
