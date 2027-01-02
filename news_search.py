@@ -93,7 +93,7 @@ def _rank_expression(access, full):
 
 
 def read_article_page(conn, query, page, size, *, access=None, full=False, since=None,
-                      article_date="", sources=(), category=""):
+                      article_date="", sources=(), category="", before=None, after=None):
     clauses, args = [], {}
     if article_date:
         clauses.append("date = :date")
@@ -119,6 +119,9 @@ def read_article_page(conn, query, page, size, *, access=None, full=False, since
     if since:
         clauses.append("timestamp >= :since")
         args["since"] = int(since)
+    if after is not None:
+        clauses.append("(timestamp,id) > (:newer_stamp,:newer_id)")
+        args.update(newer_stamp=after[0], newer_id=after[1])
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
     offset = 0 if since else (page - 1) * size
     args.update(size=size, offset=offset)
@@ -149,8 +152,14 @@ def read_article_page(conn, query, page, size, *, access=None, full=False, since
         if rows[0]["id"] is None:
             rows = []
     else:
+        # Keep the original filter for total. A keyset boundary remains valid
+        # even when newer rows are inserted or the anchor itself is deleted.
+        page_where = where
+        if before is not None:
+            page_where += (" AND " if where else " WHERE ") + "(timestamp,id) < (:stamp,:anchor)"
+            args.update(stamp=before[0], anchor=before[1], offset=0)
         rows = conn.execute(
-            f"SELECT {LIST_FIELDS} FROM articles{where} ORDER BY timestamp DESC, id DESC LIMIT :size OFFSET :offset",
+            f"SELECT {LIST_FIELDS} FROM articles{page_where} ORDER BY timestamp DESC, id DESC LIMIT :size OFFSET :offset",
             args,
         ).fetchall()
         total = conn.execute(f"SELECT COUNT(*) FROM articles{where}", args).fetchone()[0]

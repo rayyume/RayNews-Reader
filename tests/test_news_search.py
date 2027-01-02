@@ -103,6 +103,42 @@ def test_api_news_search_handles_special_characters(tmp_path):
     assert result["items"] == []
 
 
+def test_chronological_cursor_survives_simultaneous_insert_and_removal(tmp_path):
+    path = _setup_news_db(tmp_path)
+    first = _api_news({"cursor": ["start"], "size": ["1"]})
+    assert first["next_cursor"] == "300:1"
+    with sqlite3.connect(path) as conn:
+        conn.execute("DELETE FROM articles WHERE id=1")
+        conn.execute("INSERT INTO articles(id,title,timestamp) VALUES (4,'new',400),(5,'tie',200)")
+    second = _api_news({"cursor": [first["next_cursor"]], "page": ["2"], "size": ["1"]})
+    assert [item["id"] for item in second["items"]] == [5]
+    assert second["total"] == 4
+    last = _api_news({"cursor": [second["next_cursor"]], "page": ["3"]})
+    assert [item["id"] for item in last["items"]] == [2, 3]
+    assert last["next_cursor"] == ""
+    assert "error" in _api_news({"cursor": ["-1:2"]})
+    assert "error" in _api_news({"cursor": ["start"], "q": ["search"]})
+
+
+def test_newer_count_uses_same_filters_and_tiebreaker(tmp_path):
+    path = _setup_news_db(tmp_path)
+    with sqlite3.connect(path) as db:
+        db.executemany("INSERT INTO articles(id,title,timestamp,source) VALUES (?,?,?,?)",
+                       [(4, "same second", 300, "QA"), (5, "new", 301, "QA"), (6, "other", 400, "Other")])
+    result = _api_news({"after": ["300:1"], "source": ["QA"], "size": ["1"], "cursor": ["start"]})
+    assert result["after"] == "300:1" and result["total"] == 2
+    assert [item["id"] for item in result["items"]] == [5]
+    assert result["next_cursor"] == "301:5"
+    other = _api_news({"after": ["300:1"], "source": ["QA"], "cursor": [result["next_cursor"]]})
+    assert other["total"] == 2 and [item["id"] for item in other["items"]] == [4]
+    assert _api_news({"after": ["400:6"]})["total"] == 0
+    assert "after" not in _api_news({})
+    for invalid in ("not-a-pair", "0:-1", "-1:1", "0:0", f"0:{2**63}"):
+        assert "error" in _api_news({"after": [invalid]})
+    assert "error" in _api_news({"after": ["300:1"], "since": ["1"]})
+    assert "error" in _api_news({"after": ["300:1"], "q": ["news"]})
+
+
 def test_uncategorized_filter_includes_sources_not_yet_registered(tmp_path):
     db_path = _setup_news_db(tmp_path)
     _api_news({})  # Complete schema initialization before simulating a new source.

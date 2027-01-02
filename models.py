@@ -117,6 +117,36 @@ CREATE TABLE IF NOT EXISTS notifications (
 
 CREATE INDEX IF NOT EXISTS idx_notifications_user_time ON notifications(user_id, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS ios_bindings (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    installation_digest TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    revoked_at TEXT,
+    UNIQUE(user_id, installation_digest)
+);
+
+CREATE TABLE IF NOT EXISTS ios_binding_operations (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    operation_id TEXT NOT NULL,
+    binding_id TEXT NOT NULL REFERENCES ios_bindings(id) ON DELETE CASCADE,
+    PRIMARY KEY(user_id, operation_id)
+);
+
+CREATE TABLE IF NOT EXISTS ios_binding_mail (
+    binding_id TEXT PRIMARY KEY REFERENCES ios_bindings(id) ON DELETE CASCADE,
+    recipient TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    html TEXT NOT NULL,
+    status TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    first_attempt INTEGER,
+    due_at INTEGER,
+    last_error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ios_mail_due ON ios_binding_mail(due_at) WHERE due_at IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS broadcast_publications (
     broadcast_id TEXT    PRIMARY KEY,
     title        TEXT    NOT NULL DEFAULT '',
@@ -1230,6 +1260,13 @@ def add_notification(user_id: int, ntype: str, title: str, body: str = "",
     every client render path escapes/sanitizes, so markup here is inert.
     """
     db = get_db()
+    with db:
+        return insert_notification(db, user_id, ntype, title, body, fmt)
+
+
+def insert_notification(db, user_id: int, ntype: str, title: str, body: str,
+                        fmt: str = "plain") -> int:
+    """Participate in the caller's transaction, including device bindings."""
     # Local timestamps match other account notification records.
     now = datetime.now().isoformat(timespec="seconds")
     cur = db.execute(
@@ -1237,7 +1274,6 @@ def add_notification(user_id: int, ntype: str, title: str, body: str = "",
         "VALUES (?, ?, ?, ?, ?, ?)",
         (user_id, ntype, title, body, fmt, now),
     )
-    db.commit()
     return cur.lastrowid
 
 
