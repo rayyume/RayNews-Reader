@@ -48,7 +48,7 @@ struct ProfileView: View {
             }
             if reader.signedIn {
                 Section {
-                    NavigationLink { AccountSettings(page: .ai) } label: { Label("AI 设置", systemImage: "sparkles") }
+                    NavigationLink { AccountSettings(page: .ai) } label: { Label("AI 设置", systemImage: "sparkles").labelStyle(AILabelStyle()) }
                     NavigationLink { AccountSettings(page: .notifications) } label: { Label("通知设置", systemImage: "bell") }
                     NavigationLink { AccountSettings(page: .appearance) } label: { Label("外观", systemImage: "circle.lefthalf.filled") }
                 }.disabled(!reader.canUseAccount)

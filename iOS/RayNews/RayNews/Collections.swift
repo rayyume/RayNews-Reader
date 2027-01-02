@@ -142,9 +142,9 @@ struct SearchView: View {
     }
 }
 
-func plainMarkdown(_ raw: String) -> AttributedString {
+func plainMarkdown(_ raw: String, base: URL? = nil) -> AttributedString {
     let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-    guard var value = try? AttributedString(markdown: raw, options: options) else { return AttributedString(raw) }
+    guard var value = try? AttributedString(markdown: raw, options: options, baseURL: base) else { return AttributedString(raw) }
     for run in value.runs {
         if let link = run.link, !link.isWebLink { value[run.range].link = nil }
     }
@@ -220,8 +220,11 @@ private struct MessageView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(item.title).font(.title2.bold())
                     Text(item.createdAt).font(.caption).foregroundStyle(.secondary)
-                    Text(item.format == "markdown" ? plainMarkdown(item.body) : AttributedString(item.body))
-                        .lineSpacing(6).textSelection(.enabled)
+                    if item.format == "markdown" {
+                        SummaryText(raw: item.body).modifier(SummaryLinks())
+                    } else {
+                        Text(item.body).lineSpacing(6).textSelection(.enabled)
+                    }
                     if item.readAt == nil {
                         Button("标为已读", systemImage: "envelope.open") {
                             Task { await reader.updateInbox("\(id)/read") }
@@ -249,15 +252,25 @@ struct DigestView: View {
             } else if let digest = reader.digest {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        if let date = digest.date {
-                            Text(date).font(.headline).foregroundStyle(.secondary)
+                        HStack {
+                            Image(systemName: "sparkles").font(.title2).foregroundStyle(AIStyle.spectrum)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 3) {
+                                if let date = digest.date { Text(date).font(.headline.monospacedDigit()) }
+                                if let count = digest.articleCount, digest.status == "completed" {
+                                    Text("基于 \(count) 篇文章生成").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            if digest.status == "completed", digest.summary != nil,
+                               let date = digest.date, reader.access?.viewTts == true {
+                                Button("朗读", systemImage: "waveform") { reader.player.play(digest: date, reader: reader) }
+                                    .buttonStyle(AIButtonStyle())
+                            }
                         }
                         if digest.status == "completed", let summary = digest.summary {
-                            if let date = digest.date, reader.access?.viewTts == true {
-                                Button("朗读", systemImage: "speaker.wave.2") { reader.player.play(digest: date, reader: reader) }
-                                    .buttonStyle(.bordered)
-                            }
-                            Text(plainMarkdown(summary)).textSelection(.enabled).lineSpacing(7)
+                            AICard { SummaryText(raw: summary, digest: true) }
+                                .modifier(SummaryLinks())
                                 .onAppear { reader.library.history.lastDigest = digest.date }
                         } else if ["generating", "retrying"].contains(digest.status) {
                             ProgressView("正在生成每日总结…").frame(maxWidth: .infinity)
@@ -280,7 +293,7 @@ struct DigestView: View {
                 MiniPlayer().frame(height: 52).glassEffect().padding(.horizontal).padding(.bottom, 8)
             }
         }
-        .navigationTitle("每日总结").task { await reader.loadDigest() }
+        .navigationTitle("每日总结").navigationBarTitleDisplayMode(.inline).task { await reader.loadDigest() }
         .alert("RayNews", isPresented: Binding(get: { reader.alert != nil }, set: { if !$0 { reader.alert = nil } })) {
             Button("好", role: .cancel) {}
         } message: { Text(reader.alert ?? "") }

@@ -78,6 +78,46 @@ final class ReaderTests: XCTestCase {
         XCTAssertThrowsError(try PodcastFeed.read(Data("<rss>".utf8)))
     }
 
+    func testTranslationFormats() throws {
+        func html(_ value: String) throws -> String? {
+            let json = try JSONSerialization.data(withJSONObject: ["translation": value])
+            return try JSONDecoder().decode(AIResult.self, from: json).translatedHTML
+        }
+        XCTAssertEqual(try html("  <p>旧版译文</p>"), "<p>旧版译文</p>")
+        XCTAssertEqual(try html(#"{"html":"<p>译文</p>"}"#), "<p>译文</p>")
+        XCTAssertNil(try html(#"{"title":"只有标题"}"#))
+        XCTAssertNil(try html("invalid"))
+    }
+
+    func testDigestSectionsSourcesAndArticleRouting() throws {
+        let site = try Site("https://news.example.test:8443/reader")
+        let blocks = SummaryBlock.parse("""
+            ## 要闻
+            1. **标题：** 一段正文。　来源：[报社](/#/article/27-01-02-75) · [原文](https://example.test)
+
+            - 第二条
+            ### 科技
+            1. [详情](#/article/27-01-02-76) [无效](javascript:alert)
+            """, site: site, digest: true)
+        XCTAssertEqual(blocks.map(\.kind), [.heading, .number(1), .number(2), .heading, .number(1)])
+        XCTAssertEqual(String(blocks[1].text.characters), "标题： 一段正文。")
+        XCTAssertTrue(blocks[1].text.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        let sources = try XCTUnwrap(blocks[1].sources).runs.compactMap(\.link)
+        XCTAssertEqual(sources.count, 2)
+        XCTAssertEqual(sources.compactMap(site.articleID), [75])
+        let links = blocks[4].text.runs.compactMap(\.link)
+        XCTAssertEqual(links.count, 1)
+        XCTAssertEqual(links.compactMap(site.articleID), [76])
+        XCTAssertEqual(site.articleID(for: site.permalink(try article())), 75)
+        for bad in ["https://news.example.test/#/article/27-01-02-75",
+                    "https://other.test:8443/#/article/27-01-02-75",
+                    "https://news.example.test:8443/other/#/article/27-01-02-75",
+                    "https://news.example.test:8443/#/article/27-01-02-75extra",
+                    "https://news.example.test:8443/#/article/0"] {
+            XCTAssertNil(site.articleID(for: try XCTUnwrap(URL(string: bad))))
+        }
+    }
+
     func testParserKeepsTextAndOnlyWebLinks() {
         let input = """
         <h2>标题 &amp; 提要</h2><p>甲 <strong>乙</strong></p><script>bad()</script>

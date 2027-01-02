@@ -40,7 +40,9 @@ private struct GenerationSettings: View {
     }
 
     private func flag(_ title: String, key: String) -> some View {
-        Toggle(title, isOn: Binding(get: { flags[key] == true }, set: { flags[key] = $0 }))
+        Toggle(isOn: Binding(get: { flags[key] == true }, set: { flags[key] = $0 })) {
+            AIServiceLabel(title: title, service: key)
+        }
     }
 
     private func request(save: Bool = false) async {
@@ -249,7 +251,7 @@ struct AdminView: View {
             Section {
                 NavigationLink { ManageUsers() } label: { Label("用户和权限", systemImage: "person.2") }
                 NavigationLink { ManageSources() } label: { Label("订阅源", systemImage: "antenna.radiowaves.left.and.right") }
-                NavigationLink { GenerationSettings() } label: { Label("AI 自动生成", systemImage: "sparkles") }
+                NavigationLink { GenerationSettings() } label: { Label("AI 自动生成", systemImage: "sparkles").labelStyle(AILabelStyle()) }
                 NavigationLink { BroadcastEditor() } label: { Label("发布站内通知", systemImage: "megaphone") }
                 NavigationLink { ManageEpisodes() } label: { Label("播客管理", systemImage: "waveform") }
             }
@@ -508,7 +510,9 @@ private struct ManageMember: View {
     }
 
     private func permission(_ label: String, key: String) -> some View {
-        Toggle(label, isOn: Binding(get: { grants[key] == true }, set: { grants[key] = $0 }))
+        Toggle(isOn: Binding(get: { grants[key] == true }, set: { grants[key] = $0 })) {
+            AIServiceLabel(title: label, service: key)
+        }
     }
 
     private func submit(_ operation: Operation) {

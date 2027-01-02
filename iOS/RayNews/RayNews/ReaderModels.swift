@@ -172,6 +172,7 @@ struct DailyDigest: Decodable {
     let date: String?
     let summary: String?
     let updatedAt: String?
+    let articleCount: Int?
     let generateAt: String?
     let timezone: String?
     let error: String?
@@ -189,7 +190,9 @@ struct AIResult: Decodable {
 
     var translatedHTML: String? {
         struct Translation: Decodable { let html: String }
-        guard let translation, let value = try? JSONDecoder().decode(Translation.self, from: Data(translation.utf8)),
+        guard let translation = translation?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        if translation.hasPrefix("<") { return translation } // Older sites stored the sanitized HTML directly.
+        guard let value = try? JSONDecoder().decode(Translation.self, from: Data(translation.utf8)),
               !value.html.isEmpty else { return nil }
         return value.html
     }

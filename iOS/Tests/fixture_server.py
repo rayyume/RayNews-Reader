@@ -103,13 +103,23 @@ def main():
             account = models.create_user(user + "@example.test", "local-test-password", user, role)
             if role == "user":
                 ai_access.set_permissions(account["id"], {s: True for s in ai_access.SERVICES})
+            if user == "narrator":
+                folder = Path(web_server.AVATARS_DIR)
+                folder.mkdir(exist_ok=True)
+                filename = f"{account['id']}.png"
+                (folder / filename).write_bytes((ROOT / "frontend/android-chrome-192x192.png").read_bytes())
+                models.update_user(account["id"], avatar_url=f"/avatars/{filename}?v=1")
             models.set_user_settings(account["id"], view_daily_digest=1, view_summary=1, view_translation=1,
                                      view_tts=int(user == "narrator"))
         web_server._init_ai_results_table()
         web_server._save_ai_result(75, summary="仅授权用户能看到的摘要。", translation=json.dumps(
             {"html": "<p>仅授权用户能看到的译文。</p>"}, ensure_ascii=False))
         day = web_server._daily_summary_run_date(web_server._daily_summary_now(), web_server.get_daily_summary_config())
-        web_server._save_daily_summary_global_cache(day, "**今日要闻**\n\n仅授权用户能看到的日报。", 75, {})
+        web_server._save_daily_summary_global_cache(day, (
+            "## 今日要闻\n1. **社区图书馆开放：** 老车站改建的图书馆开放至晚上十点。　来源：[城市日报](/#/article/27-01-02-74)\n"
+            "2. **周末出行**，新增河岸接驳车，末班车将在闭馆后十五分钟发车。\n"
+            "## 科技\n- **天文观测：** 高原天文台首次公开深空观测影像。"
+        ), 75, {})
         image = (ROOT / "frontend/android-chrome-192x192.png").read_bytes()
 
         # Render the same RSS as the production website, with local media that supports byte ranges.

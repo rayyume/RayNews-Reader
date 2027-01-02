@@ -173,7 +173,7 @@ private struct ReaderTabs: View {
                     Label {
                         Text("我的")
                     } icon: {
-                        Image(uiImage: avatar.tabIcon).renderingMode(.original)
+                        Image(uiImage: avatar.tabIcon)
                     }
                 } else {
                     Label("我的", systemImage: "person.crop.circle")
@@ -226,7 +226,7 @@ extension UIImage {
             let height = self.size.height * scale
             draw(in: CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2,
                             width: width, height: height))
-        }
+        }.withRenderingMode(.alwaysOriginal)
     }
 }
 

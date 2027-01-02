@@ -9,6 +9,7 @@ import SwiftUI
         var url: URL?
         var publishedAt: Date?
         var length: Int?
+        var article: Article?
         var id: String { path }
     }
 
@@ -54,7 +55,7 @@ import SwiftUI
         let list = articles.map {
             let article = reader.library.corrected($0)
             return Track(title: reader.titles[$0.id]?.title(for: article, access: reader.access) ?? article.title,
-                         path: "ai/tts/\($0.id)")
+                         path: "ai/tts/\($0.id)", article: article.metadata)
         }
         play(list, from: articles.firstIndex { $0.id == start } ?? 0, reader: reader)
     }
@@ -333,106 +334,5 @@ import SwiftUI
         index = 0
         elapsed = 0
         duration = 0
-    }
-}
-
-struct MiniPlayer: View {
-    @Environment(ReaderSession.self) private var reader
-    @State private var expanded = false
-
-    var body: some View {
-        let player = reader.player
-        HStack(spacing: 0) {
-            Button { expanded = true } label: {
-                HStack {
-                    Image(systemName: "waveform").accessibilityHidden(true)
-                    Text(player.waitingForService ? player.loadingTitle : player.title)
-                        .font(.subheadline.weight(.medium)).lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .accessibilityHint("打开播放设置")
-            .accessibilityIdentifier("now-playing")
-            if player.loading {
-                ProgressView().frame(width: 44, height: 44).accessibilityLabel(player.loadingTitle)
-            } else {
-                control(player.playing ? "暂停" : "播放", player.playing ? "pause.fill" : "play.fill", player.toggle)
-            }
-            control("关闭", "xmark", player.stop)
-        }
-        .padding(.leading, 16).padding(.trailing, 6).buttonStyle(.plain)
-        .sheet(isPresented: $expanded) {
-            NavigationStack {
-                AudioSettings()
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) { Button("完成") { expanded = false } }
-                    }
-            }.presentationDetents([.medium, .large])
-        }
-    }
-
-    private func control(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon).frame(width: 44, height: 44).contentShape(Rectangle())
-        }
-        .accessibilityLabel(title)
-    }
-}
-
-struct AudioSettings: View {
-    @Environment(ReaderSession.self) private var reader
-    @AppStorage("continuousPlay") private var continuous = false
-
-    private func time(_ seconds: Double) -> String {
-        let value = Duration.seconds(max(0, seconds.rounded(.down)))
-        return value.formatted(.time(pattern: reader.player.duration >= 3600 ? .hourMinuteSecond : .minuteSecond))
-    }
-
-    var body: some View {
-        let player = reader.player
-        Form {
-            if player.visible {
-                Section {
-                    Text(player.title).font(.headline)
-                    if player.loading { ProgressView(player.loadingTitle) }
-                    else if player.duration > 0 {
-                        VStack(spacing: 4) {
-                            Slider(value: Binding(get: { min(max(0, player.elapsed), player.duration) }, set: player.seek),
-                                   in: 0...player.duration)
-                                .accessibilityLabel("播放进度")
-                                .accessibilityValue("\(time(player.elapsed))，共 \(time(player.duration))")
-                            HStack {
-                                Text(time(player.elapsed))
-                                Spacer()
-                                Text(time(player.duration))
-                            }
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                        }
-                    } else if player.streaming {
-                        LabeledContent("正在生成朗读", value: time(player.elapsed)).monospacedDigit()
-                    }
-                    HStack {
-                        Button("上一篇", systemImage: "backward.end.fill") { player.move(-1) }.disabled(!player.hasPrevious)
-                        Spacer()
-                        Button(player.playing ? "暂停" : "播放", systemImage: player.playing ? "pause.fill" : "play.fill",
-                               action: player.toggle).disabled(player.loading)
-                        Spacer()
-                        Button("下一篇", systemImage: "forward.end.fill") { player.move(1) }.disabled(!player.hasNext)
-                    }.labelStyle(.iconOnly).buttonStyle(.borderless).font(.title2)
-                    Button("停止播放", action: player.stop)
-                }
-            }
-            Section {
-                Picker("播放速度", selection: Binding(get: { player.rate }, set: player.changeRate)) {
-                    ForEach([0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
-                        Text("\(rate.formatted())×").tag(rate)
-                    }
-                }
-                Toggle("连续播放", isOn: $continuous)
-            }
-        }.navigationTitle("播放设置")
     }
 }
