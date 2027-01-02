@@ -181,7 +181,7 @@ private struct ReaderTabs: View {
             }
         }
         .modifier(PlayerAccessory(visible: reader.player.visible && feedPanel != .digest))
-        .alert("RayNews", isPresented: Binding(get: { reader.alert != nil }, set: { if !$0 { reader.alert = nil } })) {
+        .alert("RayNews", isPresented: Binding(get: { feedPanel != .digest && reader.alert != nil }, set: { if !$0 { reader.alert = nil } })) {
             Button("好", role: .cancel) {}
         } message: { Text(reader.alert ?? "") }
         .task(id: mode) {

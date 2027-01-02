@@ -281,5 +281,8 @@ struct DigestView: View {
             }
         }
         .navigationTitle("每日总结").task { await reader.loadDigest() }
+        .alert("RayNews", isPresented: Binding(get: { reader.alert != nil }, set: { if !$0 { reader.alert = nil } })) {
+            Button("好", role: .cancel) {}
+        } message: { Text(reader.alert ?? "") }
     }
 }

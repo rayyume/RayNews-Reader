@@ -85,15 +85,18 @@ def main():
 
         frame = bytes.fromhex("fffb90c0") + bytes(413)  # MPEG-1 Layer III, 44.1 kHz, mono
 
-        def synthesize_silence(config, text, target, *, on_progress, **kwargs):
+        sample = os.environ.get("RAYNEWS_TEST_SPEECH_MP3")
+        speech = Path(sample).read_bytes() if sample else frame * 504
+
+        def synthesize_fixture(config, text, target, *, on_progress, **kwargs):
             with target.open("wb") as output:
-                for _ in range(12):
-                    output.write(frame * 42)
+                for part in range(12):
+                    output.write(speech[part * len(speech) // 12:(part + 1) * len(speech) // 12])
                     output.flush()
                     on_progress(output.tell())
                     time.sleep(0.25)
 
-        tts_cache.synthesize = synthesize_silence
+        tts_cache.synthesize = synthesize_fixture
 
         for user, role in (("reader", "user"), ("narrator", "user"), ("manager", "admin"),
                            ("offline", "user")):
@@ -123,8 +126,17 @@ def main():
             os.environ["RAYNEWS_PUBLIC_URL"],
         )
 
+        busy_listeners = set()
+
         @site.before_request
         def public_requests_are_anonymous():
+            if request.method == "POST" and request.path == "/ai/tts/72":
+                return {"code": "TTS_DISABLED", "error": "请先开启语音阅读"}, 403
+            if request.method == "POST" and request.path == "/ai/tts/73":
+                listener = request.headers.get("X-TTS-Listener")
+                if listener not in busy_listeners:
+                    busy_listeners.add(listener)
+                    return {"code": "TTS_BUSY", "error": "已有语音正在生成，请稍后再试"}, 429
             if request.path in ("/auth/ios/bind", "/auth/ios/capabilities", "/sources/public",
                                 "/img-cache") or request.path.startswith(("/api/", "/podcast/", "/avatars/")):
                 if "Authorization" in request.headers or "Cookie" in request.headers:
