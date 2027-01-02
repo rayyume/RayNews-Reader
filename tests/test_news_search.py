@@ -133,10 +133,31 @@ def test_newer_count_uses_same_filters_and_tiebreaker(tmp_path):
     assert other["total"] == 2 and [item["id"] for item in other["items"]] == [4]
     assert _api_news({"after": ["400:6"]})["total"] == 0
     assert "after" not in _api_news({})
-    for invalid in ("not-a-pair", "0:-1", "-1:1", "0:0", f"0:{2**63}"):
+    for invalid in ("not-a-pair", "0:-1", "-1:1", "0:0", "1_0:1", "0:+1", f"0:{2**63}", f"{2**63}:1"):
         assert "error" in _api_news({"after": [invalid]})
     assert "error" in _api_news({"after": ["300:1"], "since": ["1"]})
     assert "error" in _api_news({"after": ["300:1"], "q": ["news"]})
+
+
+def test_cursor_and_filtered_count_share_one_snapshot(tmp_path, monkeypatch):
+    path = _setup_news_db(tmp_path)
+    params = {"category": ["Tech"], "date": ["2026-06-07"], "source": ["Tech Feed", "Biz Feed"],
+              "cursor": ["start"], "after": ["0:1"], "size": ["1"]}
+    def refresh_before_count(sql):
+        if sql.startswith("SELECT COUNT(*) FROM articles"):
+            with sqlite3.connect(path) as writer:
+                writer.execute("INSERT INTO articles(id,source,date,timestamp) VALUES "
+                               "(4,'Tech Feed','2026-06-07',400),(5,'Tech Feed','2026-06-06',500)")
+
+    with monkeypatch.context() as patch:
+        reader = refresh_server.get_db()
+        reader.set_trace_callback(refresh_before_count)
+        patch.setattr(refresh_server, "get_db", lambda: reader)
+        first = _api_news(params)
+    assert first["total"] == 1 and first["next_cursor"] == ""
+    assert [item["id"] for item in first["items"]] == [1]
+    updated = _api_news(params)
+    assert updated["total"] == 2 and updated["next_cursor"] == "400:4"
 
 
 def test_uncategorized_filter_includes_sources_not_yet_registered(tmp_path):

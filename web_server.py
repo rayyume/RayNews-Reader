@@ -63,7 +63,7 @@ from models import (
 )
 from ai_access import SERVICES, PREFERENCES, GENERATION_FLAGS, permissions as ai_permissions, access as ai_access, daily_enabled, set_permissions, generation_settings
 from model_catalog import ai_models
-from auth import init_auth, create_token, require_auth, require_role, JWT_EXPIRY
+from auth import init_auth, create_token, create_token_with_expiry, require_auth, require_role
 from auth_validation import is_valid_email
 from image_validation import detect_image_content_type
 from ai_service import AIService, _redact_api_error, validate_ai_endpoint_base_url
@@ -483,7 +483,9 @@ def ios_bind():
         return jsonify(error="invalid binding"), 400
     installation = data.get("installation_secret")
     operation = data.get("operation_id")
-    if (not isinstance(installation, str) or not re.fullmatch("[0-9a-f]{64}", installation)
+    if (not isinstance(data.get("login"), str) or not data["login"].strip()
+            or not isinstance(data.get("password"), str) or not data["password"]
+            or not isinstance(installation, str) or not re.fullmatch("[0-9a-f]{64}", installation)
             or not isinstance(operation, str) or not re.fullmatch("[0-9a-f]{32}", operation)):
         return jsonify(error="invalid binding"), 400
     user, error = _check_login(data)
@@ -493,8 +495,9 @@ def ios_bind():
         binding = ios_bindings.bind(user, installation, operation, _daily_summary_now())
     except ios_bindings.BindingConflict as exc:
         return jsonify(error="binding conflict", code=str(exc)), 409
-    expires_at = int(time.time()) + JWT_EXPIRY
-    token = create_token(user["id"], user["role"], user["token_version"], binding_id=binding["id"])
+    token, expires_at = create_token_with_expiry(
+        user["id"], user["role"], user["token_version"], binding_id=binding["id"],
+    )
     return jsonify(token=token, expires_at=expires_at, user=user, binding=binding)
 
 

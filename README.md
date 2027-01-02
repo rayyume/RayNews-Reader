@@ -34,6 +34,7 @@
 - **搜索翻页**：搜索标题、来源和摘要，支持翻页浏览；断网时标记缓存结果
 - **横滑切类**：首页左右横滑切换顶部分类，切换期间保留当前分类直到新内容就绪
 - **收藏**：收藏文章并在多设备登录后同步
+- **iOS 绑定**：从 6.5.0 起，[原生 iOS 客户端](https://github.com/rayyume/RayNews-Reader/blob/iOS/iOS/README.md) 可通过 HTTPS 绑定账号。首次绑定会收到站内提醒，可在网页「用户设置 → 账号 → 已绑定设备」撤销单台设备。见[站点升级与验证](docs/ios-server-adaptation.md)
 - **分享**：分享文章链接，或生成带标题、来源、摘要和二维码的分享图片
 - **图片缓存**：文章图片经服务端缓存，收藏文章的图片永久保留、不被清理
 - **主题与离线**：明暗主题跟随系统，可安装为 PWA，断网可读已缓存内容
@@ -97,7 +98,7 @@ docker compose up -d
 | `TZ` | `Asia/Shanghai` | 容器时区，也是每日总结的计划时区 |
 | `RAYNEWS_SECRET` | 自动生成 | 登录令牌签名密钥，未设置时生成后保存在 `/app/data` |
 | `DATA_DIR` | `/app/data` | 数据目录 |
-| `RESEND_API_KEY` | 空 | 邮件服务，配置后才启用邀请码、注册和每日总结邮件 |
+| `RESEND_API_KEY` | 空 | 配合发件地址启用邀请码、注册、设备绑定和每日总结邮件 |
 | `RAYNEWS_ADMIN_EMAIL` | 首个管理员邮箱 | 接收邀请码申请、注册通知和清理结果 |
 | `RAYNEWS_FROM_EMAIL` | 空 | 发送邮件时必填，请使用已验证域名 |
 | `IMAGE_CACHE_MAX_MB` | `5120` | 图片缓存容量上限，收藏文章的图片不计入 |
@@ -204,7 +205,7 @@ volumes:
 - [ ] 集成 [RSStT](https://github.com/Rongronggg9/RSS-to-Telegram-Bot)，无需单独部署
 - [ ] 关键词过滤
 - [x] 新闻 Podcast
-- [ ] 原生 iOS 客户端
+- [x] 原生 iOS 客户端（[iOS 分支](https://github.com/rayyume/RayNews-Reader/tree/iOS/iOS)）
 
 ## License
 

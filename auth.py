@@ -28,16 +28,23 @@ def init_auth(secret_key: str):
 
 def create_token(user_id: int, role: str, token_version: int = 0, *,
                  binding_id: str | None = None) -> str:
+    token, _ = create_token_with_expiry(user_id, role, token_version, binding_id=binding_id)
+    return token
+
+
+def create_token_with_expiry(user_id: int, role: str, token_version: int = 0, *,
+                             binding_id: str | None = None) -> tuple[str, int]:
+    issued_at = int(time.time())
     payload = {
         "user_id": user_id,
         "role": role,
         "ver": int(token_version),
-        "exp": int(time.time()) + JWT_EXPIRY,
-        "iat": int(time.time()),
+        "exp": issued_at + JWT_EXPIRY,
+        "iat": issued_at,
     }
     if binding_id is not None:
         payload["ios_binding"] = binding_id
-    return jwt.encode(payload, SECRET_KEY, algorithm="HS256")
+    return jwt.encode(payload, SECRET_KEY, algorithm="HS256"), payload["exp"]
 
 
 def decode_token(token: str) -> dict | None:

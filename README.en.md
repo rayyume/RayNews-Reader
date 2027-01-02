@@ -34,6 +34,7 @@ An AI-powered self-hosted news reader: it pulls news from a public Telegram chan
 - **Search and paging**: search titles, sources and summaries, with cached results marked when you are offline
 - **Swipe navigation**: swipe left or right on the home page to switch categories; the current one stays until the next is ready
 - **Favorites**: save articles and have them sync across your logged-in devices
+- **iOS devices**: starting with 6.5.0, sign in to the [native iOS client](https://github.com/rayyume/RayNews-Reader/blob/iOS/iOS/README.md) over HTTPS. Each new device triggers an in-app alert. Revoke a device in the web app under User Settings → Account → Linked Devices. See the [server upgrade guide](docs/ios-server-adaptation.md) (Chinese).
 - **Sharing**: share a link, or generate a share image with title, source, summary and QR code
 - **Image cache**: article images are cached server-side; images of favorited articles are kept permanently and never evicted
 - **Themes and offline**: light, dark or system theme, installable as a PWA, and previously read content stays available offline
@@ -95,7 +96,7 @@ The two values above are required; everything else is optional.
 | `TZ` | `Asia/Shanghai` | Container timezone, also the schedule timezone for daily digests |
 | `RAYNEWS_SECRET` | generated | Token signing key; generated and stored in `/app/data` when unset |
 | `DATA_DIR` | `/app/data` | Data directory |
-| `RESEND_API_KEY` | empty | Enables email: invite codes, signup notices and daily digest mail |
+| `RESEND_API_KEY` | empty | With a sender address, enables invite codes, signup notices, device alerts and daily digest mail |
 | `RAYNEWS_ADMIN_EMAIL` | first admin's email | Receives invite requests, signup notices and cleanup results |
 | `RAYNEWS_FROM_EMAIL` | Empty | Required for email delivery. Use a verified domain |
 | `IMAGE_CACHE_MAX_MB` | `5120` | Image cache size limit; favorited articles' images are excluded |
@@ -202,7 +203,7 @@ See [architecture and migration notes](docs/architecture.md) for details.
 - [ ] Bundled [RSStT](https://github.com/Rongronggg9/RSS-to-Telegram-Bot) integration, no separate deployment
 - [ ] Keyword filtering
 - [x] News podcast generation
-- [ ] Native iOS client
+- [x] Native iOS client ([iOS branch](https://github.com/rayyume/RayNews-Reader/tree/iOS/iOS))
 
 ## License
 

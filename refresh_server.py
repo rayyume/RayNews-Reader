@@ -1126,6 +1126,8 @@ def _clean_article_display_fields(item: dict) -> dict:
 
 
 def _news_boundary(value: str) -> tuple[int, int]:
+    if not re.fullmatch(r"[0-9]+:[0-9]+", value):
+        raise ValueError("invalid news boundary")
     stamp, anchor = map(int, value.split(":"))
     if not (0 <= stamp < 2**63 and 0 < anchor < 2**63):
         raise ValueError("invalid news boundary")
@@ -1162,6 +1164,9 @@ def api_news_list(params: dict) -> bytes:
         conn = get_db()
         if category and not valid_category(conn, category):
             return json.dumps({"error": "invalid category"}).encode()
+        if cursor or newer:
+            # Keep the page and its count on one snapshot during feed refreshes.
+            conn.execute("BEGIN")
         items, total = read_article_page(
             conn, query, 1 if cursor else page, size + int(bool(cursor)), since=since,
             article_date=article_date, sources=sources, category=category, before=before, after=after,

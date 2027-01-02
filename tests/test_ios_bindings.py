@@ -1,10 +1,12 @@
 """Exercise the public iOS contract with the real account DB and a fake mail provider."""
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 
+import auth
 import ios_bindings
 import models
 import notifier
@@ -38,11 +40,17 @@ def headers(result):
 
 def test_contract_and_durable_alert(client):
     discovery = client.get("/auth/ios/capabilities")
+    assert discovery.status_code == 200 and discovery.cache_control.no_store
+    assert {"bind", "revoke"} <= set(discovery.json["capabilities"])
     assert discovery.json["product"] == "RayNews" and discovery.json["protocol_version"] == 1
     payload = credentials()
     response = client.post("/auth/ios/bind", json=payload, headers={"Host": "untrusted.test"})
     assert response.status_code == 200 and response.cache_control.no_store
     first = response.json
+    claims = auth.decode_token(first["token"])
+    assert claims["exp"] == first["expires_at"] == claims["iat"] + auth.JWT_EXPIRY
+    assert claims["ios_binding"] == first["binding"]["id"]
+    assert datetime.fromisoformat(first["binding"]["created_at"]).utcoffset() is not None
     assert "password" not in first["user"]
     assert first["binding"]["email_status"] == "pending"
     assert payload["installation_secret"] not in response.get_data(as_text=True)
@@ -77,7 +85,8 @@ def test_concurrent_retry_and_conflicts(client):
         assert len(set(pool.map(login, range(4)))) == 1
     for table in ("ios_bindings", "ios_binding_operations", "notifications", "ios_binding_mail"):
         assert models.get_db().execute("SELECT count(*) FROM " + table).fetchone()[0] == 1
-    assert client.post("/auth/ios/bind", json=credentials(operation_id=body["operation_id"])).status_code == 409
+    conflict = client.post("/auth/ios/bind", json=credentials(operation_id=body["operation_id"]))
+    assert conflict.status_code == 409 and conflict.json["code"] == "operation_conflict"
     assert client.post("/auth/ios/bind", json={**body, "password": "wrong"}).status_code == 401
 
 
@@ -86,6 +95,7 @@ def test_revocation_is_scoped_and_permanent(client):
     first = client.post("/auth/ios/bind", json=payload).json
     second = client.post("/auth/ios/bind", json=credentials()).json
     web = client.post("/auth/login", json=payload).json
+    assert "ios_binding" not in auth.decode_token(web["token"])
     other = models.create_user("other@example.test", "another-password", "other")
     other_auth = headers({"token": web_server.create_token(other["id"], "user")})
     url = "/auth/ios/bindings/" + first["binding"]["id"]
@@ -96,9 +106,12 @@ def test_revocation_is_scoped_and_permanent(client):
     assert client.get("/auth/me", headers=headers(first)).status_code == 200
     assert client.delete(url, headers=headers(web)).status_code == 200
     assert client.delete(url, headers=headers(web)).status_code == 200
-    assert client.get("/auth/me", headers=headers(first)).json["code"] == "binding_revoked"
-    assert client.get("/favorites", headers=headers(first)).status_code == 401
-    assert client.post("/auth/ios/bind", json=payload).status_code == 409
+    for path in ("/auth/me", "/favorites", "/settings", "/ai/result/1", "/ai/tts/audio/job",
+                 "/auth/users", "/notifications", "/auth/ios/bindings"):
+        denied = client.get(path, headers=headers(first))
+        assert denied.status_code == 401 and denied.json["code"] == "binding_revoked", path
+    retry = client.post("/auth/ios/bind", json=payload)
+    assert retry.status_code == 409 and retry.json["code"] == "binding_revoked"
     assert client.post("/auth/ios/bind", json={**payload, "operation_id": uuid4().hex}).status_code == 409
     assert client.get("/auth/me", headers=headers(second)).status_code == 200
     assert client.get("/auth/ios/bindings", headers=headers(web)).json["items"] == [second["binding"]]
@@ -109,16 +122,19 @@ def test_revocation_is_scoped_and_permanent(client):
 
 
 def test_invalid_input_and_shared_limit(client):
-    for invalid in ([], {}, credentials(operation_id=[]), credentials(installation_secret="x")):
+    for invalid in ([], {}, credentials(login="  "), credentials(password=None),
+                    credentials(password=[]), credentials(operation_id=[]), credentials(installation_secret="x")):
         assert client.post("/auth/ios/bind", json=invalid).status_code == 400
     for path in ["/auth/login", "/auth/ios/bind", "/auth/login", "/auth/ios/bind", "/auth/login"]:
         assert client.post(path, json=credentials(password="wrong")).status_code == 401
     denied = client.post("/auth/ios/bind", json=credentials())
     assert denied.status_code == 429 and int(denied.headers["Retry-After"]) > 0
+    assert denied.json["retry_after"] == int(denied.headers["Retry-After"])
+    assert denied.cache_control.private and denied.cache_control.no_store
     assert not ios_bindings.list_bindings(1)
 
 
-@pytest.mark.parametrize("table", ["notifications", "ios_binding_mail"])
+@pytest.mark.parametrize("table", ["notifications", "ios_binding_mail", "ios_binding_operations"])
 def test_abort_binding_transaction(client, table):
     db = models.get_db()
     db.execute(f"CREATE TRIGGER fail BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT, 'fault'); END")
