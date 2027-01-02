@@ -28,6 +28,7 @@ from ai_result_updates import ensure_result_versions, read_updates, track_genera
 from bs4 import BeautifulSoup
 from flask import Flask, request, jsonify, g
 import email_templates
+import ios_bindings
 from notifier import render_notification_email_body, send_email
 
 # Ensure the project root is on the path
@@ -62,13 +63,13 @@ from models import (
 )
 from ai_access import SERVICES, PREFERENCES, GENERATION_FLAGS, permissions as ai_permissions, access as ai_access, daily_enabled, set_permissions, generation_settings
 from model_catalog import ai_models
-from auth import init_auth, create_token, require_auth, require_role
+from auth import init_auth, create_token, create_token_with_expiry, require_auth, require_role
 from auth_validation import is_valid_email
 from image_validation import detect_image_content_type
 from ai_service import AIService, _redact_api_error, validate_ai_endpoint_base_url
 from digest_engine import (MAX_DIGEST_EVENTS, SEMANTIC_CANDIDATE_LIMIT, SIGNAL_VERSION,
                            SNAPSHOT_VERSION, digest_quotas, normalize_signals, group_events, rank_events,
-                           render_digest, prepare_digest_copy, finish_digest_copy, event_record)
+                           render_digest, prepare_digest_copy, finish_digest_copy, event_record, source_summary)
 from digest_review import review_digest_selection, review_events
 from daily_summary_config import (
     DAILY_SUMMARY_MAX_RETRIES, DAILY_SUMMARY_RETRY_INTERVAL_SECONDS, scheduled_ai_retry_delay,
@@ -209,7 +210,7 @@ def finish_request_timing(response):
 # ─── JSON error handler — prevent HTML responses on errors ─────
 @app.after_request
 def protect_ai_responses(response):
-    if request.path.startswith(("/ai/", "/settings", "/auth/users", "/admin/system-ai-config", "/admin/ai-generation", "/admin/daily-summary-config")):
+    if request.path.startswith(("/ai/", "/settings", "/auth/users", "/auth/ios/", "/admin/system-ai-config", "/admin/ai-generation", "/admin/daily-summary-config")):
         response.headers["Cache-Control"] = "private, no-store"
     return response
 
@@ -435,30 +436,83 @@ def request_invite():
     return jsonify({"ok": True, "message": "邀请码已发送至管理员邮箱，请等待审核"}), 201
 
 
-@app.route("/auth/login", methods=["POST"])
-def login():
-    data = request.get_json(silent=True) or {}
-    login_val = (data.get("login") or data.get("email") or "").strip()
+def _check_login(data):
+    if not isinstance(data, dict):
+        return None, (jsonify(error="invalid credentials"), 400)
+    login_val = data.get("login") or data.get("email") or ""
     password = data.get("password") or ""
+    if not isinstance(login_val, str) or not isinstance(password, str):
+        return None, (jsonify(error="invalid credentials"), 400)
+    login_val = login_val.strip()
     client_ip = _trusted_client_ip()
 
     admitted, retry_after = admit_login_attempt(client_ip, login_val)
     if not admitted:
-        return _rate_limited_response(retry_after)
+        return None, _rate_limited_response(retry_after)
 
     # Try email first (case-insensitive), then username (case-sensitive)
     user = get_user_by_email(login_val.lower())
     if not user:
         user = get_user_by_username(login_val)
     if not user or not verify_password(password, user["password"]):
-        return jsonify({"error": "invalid email/username or password"}), 401
+        return None, (jsonify({"error": "invalid email/username or password"}), 401)
 
     reset_login_failures(client_ip, login_val)
+    user.pop("password", None)
+    return user, None
+
+
+@app.route("/auth/login", methods=["POST"])
+def login():
+    user, error = _check_login(request.get_json(silent=True) or {})
+    if error is not None:
+        return error
     token = create_token(user["id"], user["role"], user["token_version"])
-    return jsonify({
-        "token": token,
-        "user": {k: v for k, v in user.items() if k != "password"},
-    })
+    return jsonify(token=token, user=user)
+
+
+@app.get("/auth/ios/capabilities")
+def ios_capabilities():
+    return jsonify(product="RayNews", protocol_version=1, capabilities=["bind", "revoke"])
+
+
+@app.post("/auth/ios/bind")
+def ios_bind():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="invalid binding"), 400
+    installation = data.get("installation_secret")
+    operation = data.get("operation_id")
+    if (not isinstance(data.get("login"), str) or not data["login"].strip()
+            or not isinstance(data.get("password"), str) or not data["password"]
+            or not isinstance(installation, str) or not re.fullmatch("[0-9a-f]{64}", installation)
+            or not isinstance(operation, str) or not re.fullmatch("[0-9a-f]{32}", operation)):
+        return jsonify(error="invalid binding"), 400
+    user, error = _check_login(data)
+    if error is not None:
+        return error
+    try:
+        binding = ios_bindings.bind(user, installation, operation, _daily_summary_now())
+    except ios_bindings.BindingConflict as exc:
+        return jsonify(error="binding conflict", code=str(exc)), 409
+    token, expires_at = create_token_with_expiry(
+        user["id"], user["role"], user["token_version"], binding_id=binding["id"],
+    )
+    return jsonify(token=token, expires_at=expires_at, user=user, binding=binding)
+
+
+@app.get("/auth/ios/bindings")
+@require_auth
+def ios_devices():
+    return jsonify(items=ios_bindings.list_bindings(g.user_id))
+
+
+@app.delete("/auth/ios/bindings/<binding_id>")
+@require_auth
+def ios_revoke(binding_id):
+    if not ios_bindings.revoke(g.user_id, binding_id):
+        return jsonify(error="not found"), 404
+    return jsonify(ok=True)
 
 
 @app.route("/auth/me", methods=["GET"])
@@ -2464,11 +2518,11 @@ def _generate_daily_summary_global(date_str: str, *, regenerate: bool = False) -
                     app.logger.warning("Daily digest writing batch failed: %s", _redact_api_error(str(exc)))
             finish_digest_copy(pending, written)
 
-        def select_edition():
-            return rank_events(groups, [], cutoff=cutoff, min_events=MAX_DIGEST_EVENTS,
+        def select_edition(pool):
+            return rank_events(pool, [], cutoff=cutoff, min_events=MAX_DIGEST_EVENTS,
                                edition_quotas=quotas)
 
-        selected = select_edition()
+        selected = select_edition(groups)
         write_selection(selected)
         # A single optional lead-story comparison precedes the two full
         # edition reviews. No extra request on ordinary, dispersed editions.
@@ -2492,9 +2546,33 @@ def _generate_daily_summary_global(date_str: str, *, regenerate: bool = False) -
                 continue
             for group in selected:
                 group.pop("position", None)
-            selected = select_edition()
+            selected = select_edition(groups)
             write_selection(selected)
-        if not any(not group.get("no_chinese_copy") for group in selected):
+
+        # A headline-only excerpt may still match a full report during review.
+        # Once review is complete, release empty slots and refill only from
+        # candidates with a usable fallback, without an unbounded writing loop.
+        def publishable(selection):
+            ready = []
+            for group in selection:
+                if group.get("no_chinese_copy"):
+                    group["reason"] = "no usable summary"
+                    group.pop("position", None)
+                else:
+                    group["position"] = len(ready) + 1
+                    ready.append(group)
+            return ready
+
+        vacancies = {g["primary_category"] for g in selected if g.get("no_chinese_copy")}
+        if vacancies:
+            ready = publishable(selected)
+            replacements = [g for g in groups if g["reason"] in ("daily category limit", "daily limit")
+                            and g.get("primary_category") in vacancies
+                            and any(source_summary(row) for row in g["articles"])]
+            selected = select_edition(ready + replacements)
+            write_selection(selected)
+            selected = publishable(selected)
+        if not selected:
             raise RuntimeError("当前参与日报的栏目没有可发布的新闻")
         summary = render_digest(selected, definitions, written)
         snapshot = {
@@ -2502,7 +2580,7 @@ def _generate_daily_summary_global(date_str: str, *, regenerate: bool = False) -
             "generated_at": _dt.datetime.now(_dt.timezone.utc).isoformat(), "state": "finalized",
             "timezone": get_daily_summary_config()["timezone"], "window_start": start, "window_end": cutoff,
             "event_ids": [group["event_id"] for group in selected],
-            "visible_event_ids": [group["event_id"] for group in selected if not group.get("no_chinese_copy")],
+            "visible_event_ids": [group["event_id"] for group in selected],
             "category_quotas": quotas,
             "categories": {item["category"]: item["label"] for item in definitions},
         }
@@ -7192,6 +7270,7 @@ if __name__ == "__main__":
     _init_daily_summary_sends_table()
     _init_daily_summary_failures_table()
     import threading as _th
+    _th.Thread(target=ios_bindings.delivery_loop, daemon=True, name="ios-binding-mail").start()
     _th.Thread(target=_daily_summary_loop, daemon=True).start()
     _th.Thread(target=_podcast_loop, daemon=True).start()
     _th.Thread(target=_auto_summary_loop, daemon=True).start()

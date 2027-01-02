@@ -15,7 +15,7 @@ BEIJING = dt.timezone(dt.timedelta(hours=8))
 def article(article_id, source, event, impact=3, *, ingested_at=1000, entity="A"):
     return {
         "id": article_id, "title": event, "source": source, "category": "News",
-        "summary": event, "url": f"https://example.com/{article_id}",
+        "summary": f"{source}报道，{event}。", "url": f"https://example.com/{article_id}",
         "ingested_at": ingested_at,
         "digest_signals": engine.normalize_signals({"title": event}, {
             "event": event, "entities": [entity], "action": "发布", "impact": impact,
@@ -262,6 +262,84 @@ def test_selected_unclassified_event_is_rendered():
     assert "## 待分类\n1." in text
 
 
+@pytest.mark.parametrize("prefix,tail", [
+    ("甲" * 239 + "。", "后续。"),
+    ("商户称：“销量增长了3.5%。”记者问：是否会扩产？", "成本为1.25万元，" + "乙" * 240),
+    ("报告发布。", "发言人称：“计划已获批。" + "丙" * 240 + "。”"),
+    ("", "甲" * 240 + "。后续短句。"),
+    ("", "“" + "甲" * 238 + "。”"),
+    ("", "首句有3.14万元，" + "乙" * 260),
+], ids=["exact-limit", "quoted", "open-quote", "long-first", "closing-quote", "decimal"])
+def test_long_source_keeps_only_complete_opening_sentences(prefix, tail):
+    row = article(1, "甲报", "情况通报")
+    row["summary"] = prefix + tail
+    assert engine.source_summary(row) == prefix
+
+
+@pytest.mark.parametrize("body", ["", None, "   ", "港口恢复运营。", "港口 恢复运营！", "英文" + "x" * 100,
+                                  "长" * 241, "待核实的值为{f99}。"])
+def test_empty_or_title_only_copy_is_not_rendered(body):
+    row = article(1, "甲报", "港口恢复运营", 5)
+    row["summary"] = body
+    selected = engine.rank_events(engine.group_events([row]), [], cutoff=2000)
+    engine.prepare_digest_copy(selected, [])
+    engine.finish_digest_copy(selected, {1: {"headline": "港口复运", "sentence": row["title"] + "。"}})
+    group, = selected
+    assert group["no_chinese_copy"] and not group["summary"]
+    assert row["title"] not in engine.render_digest(selected, [], {})
+
+
+def test_invalid_ai_copy_uses_another_source_without_revalidating_verbatim_text():
+    first, second = [article(i, f"媒体{i}", "海湾港口恢复运营", 5) for i in (1, 2)]
+    first["summary"] = "长" * 241
+    second["summary"] = "港务局[通告]称，客运航线已重开。" + "长" * 241
+    selected = engine.rank_events(engine.group_events([first, second]), [], cutoff=2000)
+    engine.prepare_digest_copy(selected, [])
+    engine.finish_digest_copy(selected, {1: {"sentence": "已有999人抵达。"}})
+    group, = selected
+    assert group["representative"] is first
+    assert group["summary"] == "港务局[通告]称，客运航线已重开。"
+    assert not group["no_chinese_copy"]
+
+
+@pytest.mark.parametrize("has_body", [False, True])
+def test_bodyless_entries_do_not_enter_snapshot_or_history(tmp_path, monkeypatch, has_body):
+    path = tmp_path / "digest.db"
+    path.touch()
+    day = "2026-12-28"
+    rows = [article(1, "甲报", "空稿标题", 5), article(2, "乙报", "港口开放", 4)]
+    rows[0]["summary"] = None
+    rows[1]["summary"] = "客运码头今日已恢复运营。" if has_body else "港口开放。"
+
+    class Editor:
+        def write_digest_events(self, groups):
+            return {g["anchor_id"]: {"headline": g["representative"]["title"]} for g in groups}
+
+        def review_digest_selection(self, events):
+            return []
+
+    monkeypatch.setattr(web_server, "NEWS_DB", str(path))
+    monkeypatch.setattr(web_server, "_digest_ai_service", lambda *_: Editor())
+    monkeypatch.setattr(web_server, "get_system_ai_config", lambda: {"enabled": True, "api_key": "test"})
+    monkeypatch.setattr(web_server, "_fetch_articles_by_date", lambda *_, **kw: rows)
+    monkeypatch.setattr(web_server, "_digest_category_definitions", lambda: [
+        {"category": "News", "label": "新闻", "digest_weight": 100}])
+    result = web_server._generate_daily_summary_global(day)
+    if not has_body:
+        assert result is None and "没有可发布的新闻" in web_server._daily_summary_last_error
+        assert web_server._load_finalized_digest(day) is None
+        return
+    assert "空稿标题" not in result["summary"] and "1. **港口开放" in result["summary"]
+    assert result["stats"]["digest_item_count"] == result["stats"]["selected_events"] == 1
+    snapshot = web_server._load_finalized_digest(day)
+    assert snapshot["event_ids"] == snapshot["visible_event_ids"] == ["article-2"]
+    assert snapshot["events"][0]["position"] == 1
+    assert [e["event_id"] for e in web_server._previous_digest_signals("2026-12-29")] == ["article-2"]
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT selected, reason FROM daily_digest_events WHERE representative_article_id=1"
+                          ).fetchone() == (0, "no usable summary")
+
+
 def test_beijing_cutoff_and_shared_category_mapping(tmp_path, monkeypatch):
     db_path = tmp_path / "news.db"
     monkeypatch.setattr(fetcher, "DB_FILE", db_path)
@@ -324,7 +402,7 @@ def test_generation_persists_selected_and_rejected_events(tmp_path, monkeypatch,
 
         def write_digest_events(self, events):
             return {g["representative"]["id"]: {
-                "headline": "重大决定", "sentence": "A公司公布重大决定。"
+                "headline": "重大决定", "sentence": "A公司表示，董事会批准了该决定。"
             } for g in events}
 
         def compare_digest_pairs(self, pairs):

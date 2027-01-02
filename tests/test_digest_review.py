@@ -69,7 +69,7 @@ def test_neighbors_use_cached_summary_across_category_and_beyond_shortlist():
     assert payload[0]["right"]["title"] == second["title"]
 
 
-def test_stage_guard_prevents_merge_and_conflicting_directions_drop_to_fallback():
+def test_stage_guard_separates_progress_without_discarding_source_copy():
     rows = [article(1, "参议院通过海湾港口法案"), article(2, "两院通过海湾港口法案")]
     for row in rows:
         row["digest_signals"]["event"] = "海湾港口法案通过审议"
@@ -83,9 +83,9 @@ def test_stage_guard_prevents_merge_and_conflicting_directions_drop_to_fallback(
 
     row = article(3, "商超网购已恢复")
     row["summary"] = "这家商超网购仍暂停。"
-    facts, conflicts = collect_facts([row])
-    assert conflicts and {"suspended", "resumed"} <= set(conflicts[0]["values"])
-    assert render_fact_text("网购已恢复。", facts) is None
+    facts = collect_facts([row])
+    assert render_fact_text("网购已恢复。", facts) == "网购已恢复。"
+    assert render_fact_text(row["summary"], facts) == row["summary"]
     assert render_fact_text("具体开放情况以商家公告为准。", facts)
 
 
@@ -99,6 +99,7 @@ def test_sources_are_canonical_and_wire_copies_share_independence():
     selected = engine.rank_events(engine.group_events(rows), [], cutoff=2000)
     assert len(selected) == 1
     group = selected[0]
+    group["representative"]["summary"] = "港口管理部门公布了首批测试航线。"
     assert group["event_id"] == "article-1" and group["representative"]["id"] == 2
     assert group["publisher_count"] == 3 and group["independent_sources"] == 2
     assert group["score"] == group["base_score"] + 6
@@ -118,8 +119,7 @@ def test_sources_are_canonical_and_wire_copies_share_independence():
 def test_equal_duration_values_and_slot_validation():
     first = article(1, "法院判处他35年5个月监禁")
     second = article(2, "法院判处他425个月监禁")
-    facts, conflicts = collect_facts([first, second])
-    assert conflicts == []
+    facts = collect_facts([first, second])
     duration = next(f for f in facts if f["unit"] == "月")
     assert duration["value"] == "425" and duration["article_ids"] == [1, 2]
     assert render_fact_text("刑期为{" + duration["key"] + "}。", facts, require_slots=True) == "刑期为35年5个月。"

@@ -169,8 +169,6 @@ def _render_script(event, text):
 
 def _omits_response(event, text):
     """Keep an attributed response if the script just copied the opening sentence."""
-    if event.get("fact_conflicts"):
-        return False
     fallback = event.get("fallback_summary")
     review = event.get("review") or {}
     if not fallback and not any(
@@ -223,7 +221,7 @@ def _candidate(event, seconds, rate, section):
             "summary": mark_fact_slots(event["summary"], facts), "supplements": supplements,
             "seconds": seconds, "target_units": round(seconds * rate),
             "publishers": [source["media"] for source in event.get("sources", [])][:5],
-            "facts": {f["key"]: f["display"] for f in facts if not f.get("disputed")}}
+            "facts": {f["key"]: f["display"] for f in facts}}
 
 
 def digest_headlines_by_section(snapshot):

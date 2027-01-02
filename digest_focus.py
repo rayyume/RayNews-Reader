@@ -8,6 +8,12 @@ import re
 from digest_facts import atoms, compatible, has_chinese, plain
 
 
+def story_heading(value):
+    """A feed's topic tags alone cannot identify a particular story."""
+    text = str(value or "").strip()
+    return "" if re.fullmatch(r"(?:[#＃][\w-]+[#＃]?\s*)+", text) else text
+
+
 def tokens(value):
     for word in re.findall(r"[\u3400-\u9fff]+|[a-z0-9]+(?:[.-][a-z0-9]+)*", value.casefold()):
         if "\u3400" <= word[0] <= "\u9fff":
@@ -53,8 +59,8 @@ def comparison_cues(row):
     """Index original evidence, excluding generated edition copy and publisher metadata."""
     # Use inferred objects and locations for retrieval, not as extra proof.
     fields = ("title", "standard", "original")
-    source = " ".join(dict.fromkeys(row[k] for k in fields if row.get(k)))
-    heading = _REPORTING.sub(" ", (source or row.get("event") or "").casefold())
+    source = " ".join(dict.fromkeys(text for k in fields if (text := story_heading(row.get(k)))))
+    heading = _REPORTING.sub(" ", (source or story_heading(row.get("event"))).casefold())
     summary = (row.get("summary") or "").casefold()
     text = heading + " " + _REPORTING.sub(" ", summary)
     words = set(tokens(text))

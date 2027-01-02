@@ -18,7 +18,7 @@
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `RESEND_API_KEY` | 空 | Resend API Key，用于邀请码、注册通知、测试邮件、每日总结和历史清理结果通知 |
+| `RESEND_API_KEY` | 空 | Resend API Key，用于邀请码、注册通知、[iOS 设备绑定提醒](ios-server-adaptation.md)、测试邮件、每日总结和历史清理结果通知 |
 | `RAYNEWS_ADMIN_EMAIL` | 首个管理员邮箱 | 接收邀请码申请、新用户注册和历史清理结果通知 |
 | `RAYNEWS_WSRV_FALLBACK` | true | 图片直连失败后将图片 URL 发送至 wsrv.nl，设置为 false 可关闭 |
 | `RAYNEWS_FROM_EMAIL` | 空 | 发送邮件时必填，请使用 Resend 已验证域名 |
