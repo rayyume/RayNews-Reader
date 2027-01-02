@@ -7,6 +7,12 @@ __pycache__/
 .superpowers/
 !.env.example
 raynews_secret
+.DS_Store
+xcuserdata/
+*.xcuserstate
+DerivedData/
+/iOS/build/.package.*/
+/iOS/*.xcarchive/
 
 # stray test scratch DBs — tests clean up in tearDown, but an interrupted run
 # (or a killed process) leaves these behind

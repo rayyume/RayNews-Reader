@@ -11,6 +11,8 @@
 > **⚠️ 前置条件：RayNews 只读取 Telegram 公开频道，不负责把 RSS 内容推送进频道。**
 > 先准备一个公开频道，并用 [RSS-to-Telegram-Bot](https://github.com/Rongronggg9/RSS-to-Telegram-Bot) 或其他机器人、或手工发消息，把你的新闻源转成频道消息，RayNews 再从该频道抓取。
 
+本分支提供 [原生 iOS 客户端](iOS/README.md)，支持 iOS 26 及以上版本。可用 Xcode 打开 [RayNews 工程](iOS/RayNews/RayNews.xcodeproj)。账号绑定需要站点完成[服务端适配](docs/ios-server-adaptation.md)，旧站可使用公开阅读。
+
 ## 页面预览
 
 <table>
