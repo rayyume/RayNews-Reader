@@ -173,7 +173,7 @@ private struct ReaderTabs: View {
                     Label {
                         Text("我的")
                     } icon: {
-                        Image(uiImage: avatar.tabIcon).renderingMode(.original)
+                        Image(uiImage: avatar.tabIcon)
                     }
                 } else {
                     Label("我的", systemImage: "person.crop.circle")
@@ -181,7 +181,7 @@ private struct ReaderTabs: View {
             }
         }
         .modifier(PlayerAccessory(visible: reader.player.visible && feedPanel != .digest))
-        .alert("RayNews", isPresented: Binding(get: { reader.alert != nil }, set: { if !$0 { reader.alert = nil } })) {
+        .alert("RayNews", isPresented: Binding(get: { feedPanel != .digest && reader.alert != nil }, set: { if !$0 { reader.alert = nil } })) {
             Button("好", role: .cancel) {}
         } message: { Text(reader.alert ?? "") }
         .task(id: mode) {
@@ -226,7 +226,7 @@ extension UIImage {
             let height = self.size.height * scale
             draw(in: CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2,
                             width: width, height: height))
-        }
+        }.withRenderingMode(.alwaysOriginal)
     }
 }
 

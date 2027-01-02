@@ -132,8 +132,10 @@ struct AccountSettings: View {
     }
 
     private func preference(_ label: String, _ key: String, _ value: Bool, service: String) -> some View {
-        Toggle(label, isOn: Binding(get: { value }, set: { save([key: $0]) }))
-            .disabled(reader.access?.permissions[service] != true || reader.access?.services[service] != true)
+        Toggle(isOn: Binding(get: { value }, set: { save([key: $0]) })) {
+            AIServiceLabel(title: label, service: key == "view_title_translation" ? key : service)
+        }
+        .disabled(reader.access?.permissions[service] != true || reader.access?.services[service] != true)
     }
 
     private func notifications(_ settings: Preferences) -> some View {

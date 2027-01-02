@@ -12,6 +12,18 @@ enum ReaderError: LocalizedError {
         case .unsupported: return "站点尚未支持 iOS 绑定，未发送密码。请升级网站服务端，或先查看公开新闻。"
         case .message(let message): return message
         case .response(let status, let code, let wait):
+            switch code {
+            case "TTS_DISABLED": return "请在「我的 → AI 设置」中开启语音朗读。"
+            case "TTS_UNAVAILABLE": return "站点尚未配置或开启语音服务，请联系管理员。"
+            case "TTS_EXPIRED": return "朗读内容或语音设置已更新，请重新点朗读。"
+            case "TTS_EMPTY_CONTENT", "TTS_DIGEST_NOT_FOUND": return "当前内容暂无可供朗读的正文。"
+            case "TTS_TEXT_TOO_LONG": return "文章过长，站点暂时无法生成完整语音。"
+            case "TTS_BUSY": return "语音服务繁忙，请稍后重试。"
+            case "TTS_TIMEOUT": return "站点生成语音超时，请稍后重试。"
+            case "TTS_UPSTREAM_ERROR": return "站点无法从语音服务获取音频，请联系管理员检查服务。"
+            case "TTS_INVALID_AUDIO": return "语音服务返回的 MP3 无法播放，请联系管理员。"
+            default: break
+            }
             switch status {
             case 401 where code == "binding_revoked": return "此设备的绑定已撤销。"
             case 401: return "请检查账号和密码，或重新登录。"
@@ -102,6 +114,19 @@ private final class DirectRequest: NSObject, URLSessionTaskDelegate {
     let site: Site
     private let token: String?
     private let session: URLSession
+    private var speechSession: URLSession?
+
+    private func streamingSession() -> URLSession {
+        if let speechSession { return speechSession }
+        // A live response spans the whole synthesis job. Keep the normal
+        // timeout for settings, login and other short requests.
+        let config = session.configuration
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 720
+        let transport = URLSession(configuration: config, delegate: DirectRequest(), delegateQueue: nil)
+        speechSession = transport
+        return transport
+    }
     private(set) var closed = false
     var unauthorized: ((Bool) -> Void)?
     var denied: (() -> Void)?
@@ -121,6 +146,7 @@ private final class DirectRequest: NSObject, URLSessionTaskDelegate {
     func close() {
         closed = true
         session.invalidateAndCancel()
+        speechSession?.invalidateAndCancel()
     }
 
     func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
@@ -187,8 +213,9 @@ private final class DirectRequest: NSObject, URLSessionTaskDelegate {
     /// Use only a local API path. No tokens in URLs, redirect requests or media players.
     func streamSpeech(_ job: String, receive: @escaping @MainActor @Sendable (Data) throws -> Void) async throws {
         let path = "ai/tts/stream/" + job
-        let request = try makeRequest(path)
-        let (bytes, response) = try await session.bytes(for: request)
+        var request = try makeRequest(path)
+        request.setValue("audio/mpeg", forHTTPHeaderField: "Accept")
+        let (bytes, response) = try await streamingSession().bytes(for: request)
         var errorBody = Data()
         if (response as? HTTPURLResponse)?.statusCode != 200 {
             for try await byte in bytes.prefix(4096) { errorBody.append(byte) }
@@ -203,7 +230,7 @@ private final class DirectRequest: NSObject, URLSessionTaskDelegate {
         var block = Data()
         for try await byte in bytes {
             block.append(byte)
-            if block.count >= 16_384 {
+            if block.count >= 4_096 {
                 try Task.checkCancellation()
                 try await receive(block)
                 block.removeAll(keepingCapacity: true)

@@ -333,7 +333,8 @@ struct NewsFeed: View {
             Spacer()
             HStack(spacing: 2) {
                 Button { panel = .digest } label: {
-                    Image(systemName: "sparkles.rectangle.stack")
+                    Image(systemName: "sparkles.rectangle.stack.fill")
+                        .foregroundStyle(AIStyle.spectrum)
                         .overlay(alignment: .topTrailing) {
                             if reader.digestUnread { Indicator() }
                             else if reader.digest?.status == "failed" { Indicator(color: .orange) }

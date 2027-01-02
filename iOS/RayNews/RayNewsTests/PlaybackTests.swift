@@ -35,7 +35,42 @@ final class PlaybackTests: XCTestCase {
         throw CancellationError()
     }
 
-    func testSilentStreamRemoteControlsAndAccessWithdrawal() async throws {
+    func testBusyJobResumesAndPlaysThroughHandoff() async throws {
+        let reader = try await fixture("narrator")
+        defer { reader.close() }
+        let article = try await reader.article(73)
+        let player = reader.player
+        player.play(articles: [article], start: article.id, reader: reader)
+        try await waitFor(reader) { player.waitingForService }
+        try await waitFor(reader) { player.streaming && player.playing && player.elapsed > 0 }
+        XCTAssertFalse(player.waitingForService)
+        let streamed = player.elapsed
+        try await waitFor(reader) { player.duration > 10 && player.playing && player.elapsed > streamed + 1 }
+        player.stop()
+        player.play(articles: [article], start: article.id, reader: reader)
+        try await waitFor(reader) { player.duration > 10 && player.elapsed > 0 && player.playing }
+    }
+
+    func testCancelBusySpeechAndReportDisabledService() async throws {
+        let reader = try await fixture("narrator", port: 18444)
+        defer { reader.close() }
+        let player = reader.player
+        let waiting = try await reader.article(73)
+        player.play(articles: [waiting], start: waiting.id, reader: reader)
+        try await waitFor(reader) { player.waitingForService }
+        player.stop()
+        XCTAssertFalse(player.waitingForService)
+        try await Task.sleep(for: .milliseconds(3400))
+        XCTAssertFalse(player.visible)
+        XCTAssertNil(reader.alert)
+        let disabled = try await reader.article(72)
+        player.play(articles: [disabled], start: disabled.id, reader: reader)
+        try await waitFor(reader) { reader.alert != nil }
+        XCTAssertTrue(reader.alert?.contains("语音朗读") == true)
+        XCTAssertFalse(player.visible)
+    }
+
+    func testStreamRemoteControlsAndAccessWithdrawal() async throws {
         let reader = try await fixture("narrator")
         let admin = try await fixture("manager")
         defer { reader.close(); admin.close() }

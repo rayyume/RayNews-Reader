@@ -85,28 +85,41 @@ def main():
 
         frame = bytes.fromhex("fffb90c0") + bytes(413)  # MPEG-1 Layer III, 44.1 kHz, mono
 
-        def synthesize_silence(config, text, target, *, on_progress, **kwargs):
+        sample = os.environ.get("RAYNEWS_TEST_SPEECH_MP3")
+        speech = Path(sample).read_bytes() if sample else frame * 504
+
+        def synthesize_fixture(config, text, target, *, on_progress, **kwargs):
             with target.open("wb") as output:
-                for _ in range(12):
-                    output.write(frame * 42)
+                for part in range(12):
+                    output.write(speech[part * len(speech) // 12:(part + 1) * len(speech) // 12])
                     output.flush()
                     on_progress(output.tell())
                     time.sleep(0.25)
 
-        tts_cache.synthesize = synthesize_silence
+        tts_cache.synthesize = synthesize_fixture
 
         for user, role in (("reader", "user"), ("narrator", "user"), ("manager", "admin"),
                            ("offline", "user")):
             account = models.create_user(user + "@example.test", "local-test-password", user, role)
             if role == "user":
                 ai_access.set_permissions(account["id"], {s: True for s in ai_access.SERVICES})
+            if user == "narrator":
+                folder = Path(web_server.AVATARS_DIR)
+                folder.mkdir(exist_ok=True)
+                filename = f"{account['id']}.png"
+                (folder / filename).write_bytes((ROOT / "frontend/android-chrome-192x192.png").read_bytes())
+                models.update_user(account["id"], avatar_url=f"/avatars/{filename}?v=1")
             models.set_user_settings(account["id"], view_daily_digest=1, view_summary=1, view_translation=1,
                                      view_tts=int(user == "narrator"))
         web_server._init_ai_results_table()
         web_server._save_ai_result(75, summary="仅授权用户能看到的摘要。", translation=json.dumps(
             {"html": "<p>仅授权用户能看到的译文。</p>"}, ensure_ascii=False))
         day = web_server._daily_summary_run_date(web_server._daily_summary_now(), web_server.get_daily_summary_config())
-        web_server._save_daily_summary_global_cache(day, "**今日要闻**\n\n仅授权用户能看到的日报。", 75, {})
+        web_server._save_daily_summary_global_cache(day, (
+            "## 今日要闻\n1. **社区图书馆开放：** 老车站改建的图书馆开放至晚上十点。　来源：[城市日报](/#/article/27-01-02-74)\n"
+            "2. **周末出行**，新增河岸接驳车，末班车将在闭馆后十五分钟发车。\n"
+            "## 科技\n- **天文观测：** 高原天文台首次公开深空观测影像。"
+        ), 75, {})
         image = (ROOT / "frontend/android-chrome-192x192.png").read_bytes()
 
         # Render the same RSS as the production website, with local media that supports byte ranges.
@@ -123,8 +136,17 @@ def main():
             os.environ["RAYNEWS_PUBLIC_URL"],
         )
 
+        busy_listeners = set()
+
         @site.before_request
         def public_requests_are_anonymous():
+            if request.method == "POST" and request.path == "/ai/tts/72":
+                return {"code": "TTS_DISABLED", "error": "请先开启语音阅读"}, 403
+            if request.method == "POST" and request.path == "/ai/tts/73":
+                listener = request.headers.get("X-TTS-Listener")
+                if listener not in busy_listeners:
+                    busy_listeners.add(listener)
+                    return {"code": "TTS_BUSY", "error": "已有语音正在生成，请稍后再试"}, 429
             if request.path in ("/auth/ios/bind", "/auth/ios/capabilities", "/sources/public",
                                 "/img-cache") or request.path.startswith(("/api/", "/podcast/", "/avatars/")):
                 if "Authorization" in request.headers or "Cookie" in request.headers:

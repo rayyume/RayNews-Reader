@@ -57,36 +57,47 @@ struct ArticleButton: View {
         let ai = reader.titles[article.id]
         let read = reader.library.history.read.contains(article.id)
         let url = reader.site.imageURL(article.thumb)
+        let showCover = url != nil && !failed && !typeSize.isAccessibilitySize
+        let coverHeight: CGFloat = 72
+        let hasAI = (reader.access?.viewSummary == true && ai?.hasSummary == true)
+            || (reader.access?.viewTranslation == true && ai?.hasTranslation == true)
         Button(action: action) {
             HStack(alignment: .top, spacing: 13) {
-                if url != nil && !failed && !typeSize.isAccessibilitySize {
+                if showCover {
                     ZStack {
                         Color(uiColor: .secondarySystemBackground)
                         if let thumbnail { Image(uiImage: thumbnail).resizable().scaledToFill() }
                     }
-                    .frame(width: 102, height: 76)
+                    .frame(width: 102, height: coverHeight)
                     .clipShape(.rect(cornerRadius: 10))
                     .accessibilityHidden(true)
                 }
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 0) {
                     Text(ai?.title(for: article, access: reader.access) ?? article.title)
-                        .font(.body.weight(.medium))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(read && dimRead ? Color.secondary : Color.primary)
                         .multilineTextAlignment(.leading)
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
                         .fixedSize(horizontal: false, vertical: true)
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 7) {
-                            SourceBadge(article: article)
-                            metadata(ai)
+                    Spacer(minLength: 7)
+                    HStack(alignment: .bottom, spacing: 6) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 7) {
+                                SourceBadge(article: article)
+                                metadata
+                            }
+                            VStack(alignment: .leading, spacing: 5) {
+                                SourceBadge(article: article)
+                                metadata
+                            }
                         }
-                        VStack(alignment: .leading, spacing: 5) {
-                            SourceBadge(article: article)
-                            metadata(ai)
+                        if hasAI {
+                            Spacer(minLength: 0)
+                            AIBadge().accessibilityLabel("有 AI 内容")
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: showCover ? coverHeight : 0, alignment: .leading)
             }
             .padding(.horizontal, 17)
             .padding(.vertical, 14)
@@ -121,13 +132,10 @@ struct ArticleButton: View {
         }
     }
 
-    private func metadata(_ ai: AIResult?) -> some View {
+    private var metadata: some View {
         HStack(spacing: 7) {
             if let time = article.time { Text(time) }
             if article.hasFullContent == 1 { Text("全文") }
-            if ai?.hasTranslation == true || ai?.hasSummary == true {
-                Text("AI").fontWeight(.semibold).foregroundStyle(.tint)
-            }
             if reader.isFavorite(article.id) {
                 Image(systemName: "star.fill").foregroundStyle(.orange).accessibilityLabel("已收藏")
             }

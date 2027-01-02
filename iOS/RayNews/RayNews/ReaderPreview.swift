@@ -85,7 +85,8 @@ private final class CanvasProtocol: URLProtocol, @unchecked Sendable {
                     "translation": #"{"html":"<p>老火车站改造为公共图书馆，重新向市民开放。曾经等车的地方，如今可以读书到晚上十点。</p><p>木椅和站钟仍留在原处。一旁的小展厅陈列着当地居民捐赠的车票和照片。</p>"}"#]
         case "/ai/daily-summary/today":
             return ["status": "completed", "date": "2027-01-02",
-                    "summary": "**今日要闻 · 示例**\n\n老车站改建的社区图书馆今日开馆。晚间阅览区开放至十点，旧候车厅同步展出市民捐赠的铁路老照片。\n\n**城市出行**\n\n周末到访的读者可搭乘河岸接驳车。末班车将在闭馆十五分钟后从站前广场发车。"]
+                    "article_count": 12,
+                    "summary": "## 今日要闻 · 示例\n1. **老车站重新开放：** 社区图书馆晚间开放至十点，旧候车厅同步展出铁路老照片。　来源：[社区新闻](/#/article/27-01-02-1)\n## 城市出行\n1. **河岸接驳车**将在闭馆十五分钟后从站前广场发车。"]
         case "/sources/public": return ["categories": [], "category_names": [:], "sources": []]
         case "/notifications": return ["items": [], "unread": 0]
         case "/favorites", "/auth/ios/bindings": return ["items": []]

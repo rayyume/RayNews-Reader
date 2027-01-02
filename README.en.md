@@ -11,7 +11,7 @@ An AI-powered self-hosted news reader: it pulls news from a public Telegram chan
 > **⚠️ Prerequisite: RayNews only reads a public Telegram channel — it does not push RSS content into one.**
 > First set up a public channel, then use [RSS-to-Telegram-Bot](https://github.com/Rongronggg9/RSS-to-Telegram-Bot), another bot, or manual posts to turn your news sources into channel messages. RayNews reads from that channel.
 
-This branch includes a [native iOS client](iOS/README.md) for iOS 26 and later. Open the [RayNews project](iOS/RayNews/RayNews.xcodeproj) in Xcode. Account binding requires the [matching server update](docs/ios-server-adaptation.md). Public reading remains available on older sites.
+RayNews includes a [native iOS client](iOS/README.md) for iOS 26 and later. A prebuilt [unsigned IPA](iOS/build/RayNews-1.0-4-unsigned.ipa) is included: sign it yourself with AltStore, SideStore, Sideloadly or similar and install — no local build required. You can also open the [RayNews project](iOS/RayNews/RayNews.xcodeproj) in Xcode. Account binding requires the [matching server update](docs/ios-server-adaptation.md). Public reading remains available on older sites.
 
 ## Preview
 

@@ -9,6 +9,7 @@ import SwiftUI
         var url: URL?
         var publishedAt: Date?
         var length: Int?
+        var article: Article?
         var id: String { path }
     }
 
@@ -21,6 +22,8 @@ import SwiftUI
     private(set) var tracks: [Track] = []
     private(set) var index = 0
     private(set) var loading = false
+    private(set) var waitingForService = false
+    var loadingTitle: String { waitingForService ? "语音服务繁忙，正在等待…" : "正在准备音频…" }
     private(set) var playing = false
     private(set) var elapsed = 0.0
     private(set) var duration = 0.0
@@ -52,7 +55,7 @@ import SwiftUI
         let list = articles.map {
             let article = reader.library.corrected($0)
             return Track(title: reader.titles[$0.id]?.title(for: article, access: reader.access) ?? article.title,
-                         path: "ai/tts/\($0.id)")
+                         path: "ai/tts/\($0.id)", article: article.metadata)
         }
         play(list, from: articles.firstIndex { $0.id == start } ?? 0, reader: reader)
     }
@@ -86,7 +89,12 @@ import SwiftUI
                     let audio = try await generate(track, reader: reader)
                     try Task.checkCancellation()
                     guard reader.canUseAccount, reader.access?.viewTts == true else { throw CancellationError() }
-                    let voice = try AVAudioPlayer(data: audio)
+                    let voice: AVAudioPlayer
+                    do {
+                        voice = try AVAudioPlayer(data: audio, fileTypeHint: AVFileType.mp3.rawValue)
+                    } catch {
+                        throw ReaderError.message("无法解码朗读音频，请检查站点的 MP3 输出。")
+                    }
                     voice.enableRate = true
                     guard voice.prepareToPlay() else { throw ReaderError.message("无法解码朗读音频。") }
                     endStream()
@@ -134,11 +142,37 @@ import SwiftUI
         }
     }
 
+    private func requestJob(_ track: Track, reader: ReaderSession, key: String) async throws -> Job {
+        // A previous listener may still occupy the account's synthesis slot.
+        // Reuse this playback's listener so stopping cancels even a late POST.
+        let deadline = ContinuousClock.now + .seconds(720)
+        while true {
+            try Task.checkCancellation()
+            guard listener == key, reader.canUseAccount, reader.access?.viewTts == true else {
+                throw CancellationError()
+            }
+            do {
+                let job: Job = try await reader.api.call(track.path, method: "POST", listener: key)
+                try Task.checkCancellation()
+                waitingForService = false
+                return job
+            } catch ReaderError.response(429, "TTS_BUSY", let retryAfter) {
+                try Task.checkCancellation()
+                let delay = max(3, retryAfter ?? 3)
+                guard delay <= 720, ContinuousClock.now + .seconds(delay) < deadline else {
+                    throw ReaderError.message("语音服务持续繁忙，请稍后重新朗读。")
+                }
+                waitingForService = true
+                try await Task.sleep(for: .seconds(delay))
+            }
+        }
+    }
+
     private func generate(_ track: Track, reader: ReaderSession) async throws -> Data {
         guard reader.canUseAccount, reader.access?.viewTts == true else { throw CancellationError() }
         let key = UUID().compact
         listener = key
-        var job: Job = try await reader.api.call(track.path, method: "POST", listener: key)
+        var job = try await requestJob(track, reader: reader, key: key)
         let id = job.id
         guard id.count == 32, id.allSatisfy(\.isHexDigit) else { throw ReaderError.message("语音任务编号无效。") }
         if job.status == "queued" || job.status == "generating" {
@@ -149,7 +183,7 @@ import SwiftUI
                     guard let self, self.stream === decoder, !Task.isCancelled, reader.canUseAccount,
                           reader.access?.viewTts == true else { throw CancellationError() }
                     try decoder.append(block)
-                    if self.loading && decoder.buffered {
+                    if self.loading && decoder.readyToStart {
                         self.loading = false
                         try self.applyPlayback()
                         self.startClock()
@@ -172,7 +206,8 @@ import SwiftUI
             playing = false
             controls.update()
         }
-        for _ in 0..<180 {
+        let deadline = ContinuousClock.now + .seconds(720)
+        while ContinuousClock.now < deadline {
             if job.status == "ready" { return try await reader.api.bytes("ai/tts/audio/" + id) }
             if job.status == "failed" { throw ReaderError.message(job.error ?? "语音生成失败。") }
             try await Task.sleep(for: .seconds(2))
@@ -291,6 +326,7 @@ import SwiftUI
         if visible { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
         reader = nil
         tracks.removeAll()
+        waitingForService = false
         wantsPlayback = false
         interrupted = false
         playing = false
@@ -298,105 +334,5 @@ import SwiftUI
         index = 0
         elapsed = 0
         duration = 0
-    }
-}
-
-struct MiniPlayer: View {
-    @Environment(ReaderSession.self) private var reader
-    @State private var expanded = false
-
-    var body: some View {
-        let player = reader.player
-        HStack(spacing: 0) {
-            Button { expanded = true } label: {
-                HStack {
-                    Image(systemName: "waveform").accessibilityHidden(true)
-                    Text(player.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .accessibilityHint("打开播放设置")
-            .accessibilityIdentifier("now-playing")
-            if player.loading {
-                ProgressView().frame(width: 44, height: 44).accessibilityLabel("正在准备音频")
-            } else {
-                control(player.playing ? "暂停" : "播放", player.playing ? "pause.fill" : "play.fill", player.toggle)
-            }
-            control("关闭", "xmark", player.stop)
-        }
-        .padding(.leading, 16).padding(.trailing, 6).buttonStyle(.plain)
-        .sheet(isPresented: $expanded) {
-            NavigationStack {
-                AudioSettings()
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) { Button("完成") { expanded = false } }
-                    }
-            }.presentationDetents([.medium, .large])
-        }
-    }
-
-    private func control(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon).frame(width: 44, height: 44).contentShape(Rectangle())
-        }
-        .accessibilityLabel(title)
-    }
-}
-
-struct AudioSettings: View {
-    @Environment(ReaderSession.self) private var reader
-    @AppStorage("continuousPlay") private var continuous = false
-
-    private func time(_ seconds: Double) -> String {
-        let value = Duration.seconds(max(0, seconds.rounded(.down)))
-        return value.formatted(.time(pattern: reader.player.duration >= 3600 ? .hourMinuteSecond : .minuteSecond))
-    }
-
-    var body: some View {
-        let player = reader.player
-        Form {
-            if player.visible {
-                Section {
-                    Text(player.title).font(.headline)
-                    if player.loading { ProgressView("正在准备音频…") }
-                    else if player.duration > 0 {
-                        VStack(spacing: 4) {
-                            Slider(value: Binding(get: { min(max(0, player.elapsed), player.duration) }, set: player.seek),
-                                   in: 0...player.duration)
-                                .accessibilityLabel("播放进度")
-                                .accessibilityValue("\(time(player.elapsed))，共 \(time(player.duration))")
-                            HStack {
-                                Text(time(player.elapsed))
-                                Spacer()
-                                Text(time(player.duration))
-                            }
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                        }
-                    } else if player.streaming {
-                        LabeledContent("正在生成朗读", value: time(player.elapsed)).monospacedDigit()
-                    }
-                    HStack {
-                        Button("上一篇", systemImage: "backward.end.fill") { player.move(-1) }.disabled(!player.hasPrevious)
-                        Spacer()
-                        Button(player.playing ? "暂停" : "播放", systemImage: player.playing ? "pause.fill" : "play.fill",
-                               action: player.toggle).disabled(player.loading)
-                        Spacer()
-                        Button("下一篇", systemImage: "forward.end.fill") { player.move(1) }.disabled(!player.hasNext)
-                    }.labelStyle(.iconOnly).buttonStyle(.borderless).font(.title2)
-                    Button("停止播放", action: player.stop)
-                }
-            }
-            Section {
-                Picker("播放速度", selection: Binding(get: { player.rate }, set: player.changeRate)) {
-                    ForEach([0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
-                        Text("\(rate.formatted())×").tag(rate)
-                    }
-                }
-                Toggle("连续播放", isOn: $continuous)
-            }
-        }.navigationTitle("播放设置")
     }
 }
