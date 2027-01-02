@@ -26,7 +26,8 @@ def init_auth(secret_key: str):
 
 # ─── Token ────────────────────────────────────────────────────
 
-def create_token(user_id: int, role: str, token_version: int = 0) -> str:
+def create_token(user_id: int, role: str, token_version: int = 0, *,
+                 binding_id: str | None = None) -> str:
     payload = {
         "user_id": user_id,
         "role": role,
@@ -34,6 +35,8 @@ def create_token(user_id: int, role: str, token_version: int = 0) -> str:
         "exp": int(time.time()) + JWT_EXPIRY,
         "iat": int(time.time()),
     }
+    if binding_id is not None:
+        payload["ios_binding"] = binding_id
     return jwt.encode(payload, SECRET_KEY, algorithm="HS256")
 
 
@@ -67,6 +70,15 @@ def require_auth(f):
             return jsonify({"error": "user not found"}), 401
         if payload.get("ver", 0) != user.get("token_version", 0):
             return jsonify({"error": "invalid or expired token"}), 401
+        if "ios_binding" in payload:
+            from models import get_db
+            active = get_db().execute(
+                "SELECT 1 FROM ios_bindings WHERE id=? AND user_id=? AND revoked_at IS NULL",
+                (payload["ios_binding"], g.user_id),
+            ).fetchone()
+            if not active:
+                return jsonify(error="device binding revoked", code="binding_revoked"), 401
+            g.ios_binding = payload["ios_binding"]
         g.user_role = user["role"]
         record_access(g.user_id)
         return f(*args, **kwargs)

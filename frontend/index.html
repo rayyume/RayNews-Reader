@@ -575,6 +575,8 @@ body.body-scroll-lock{overflow:hidden!important}
 .ai-select{width:100%;padding:9px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font-size:13px;font-family:var(--font);outline:none;cursor:pointer;transition:border-color 0.15s;box-sizing:border-box;-webkit-appearance:none;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 5l3 3 3-3' stroke='%238b8b9e' stroke-width='1.5' fill='none'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center}
 .ai-select:focus{border-color:var(--accent)}
 .ai-hint{font-size:11px;color:var(--text-3);margin-top:4px}
+.bound-device{display:flex;align-items:center;gap:12px;margin-top:8px;padding:12px 14px;background:var(--well);border-radius:14px;font-size:13px}
+.bound-device button{margin-left:auto;flex:none;background:none;border:0;color:var(--danger,#d34646);cursor:pointer;padding:9px;font:inherit}
 #adminTabPodcast [hidden]{display:none}
 .podcast-fields{border:0;margin:0;min-width:0;padding:0}
 #adminTabPodcast .podcast-config-section{margin-top:16px;padding-top:14px;border-top:1px solid var(--border)}
@@ -2018,6 +2020,8 @@ html[data-theme="light"] .ai-grant-state[data-authorized="false"]{color:var(--da
           <button class="ai-save-btn" onclick="uploadAvatar()" style="margin:0"><svg class="rn-icon" aria-hidden="true" focusable="false"><use href="#rn-image"></use></svg> 更换头像</button>
         </div>
         <p class="ai-hint">支持 JPG/PNG/GIF/WebP，最大 500KB</p>
+        <h3 class="ai-label">已绑定设备</h3>
+        <div id="iosBindings" aria-live="polite"></div>
       </div>
     </div>
   </div>
@@ -2417,6 +2421,7 @@ function saveAuth(token, user) {
 }
 
 function logout() {
+  document.getElementById('iosBindings')?.replaceChildren();
   if (document.getElementById('adminSettingsOverlay')?.classList.contains('open')) closeAdminSettings();
   window.RayNewsTTS?.stop();
   clearTimeout(aiSettingsRetryTimer);
@@ -3622,7 +3627,10 @@ function switchSettingsTab(tab) {
     document.getElementById('settingsTab' + t.charAt(0).toUpperCase() + t.slice(1)).style.display = t === tab ? '' : 'none';
   });
   // Load avatar preview when switching to account tab
-  if (tab === 'account') loadAccountTab();
+  if (tab === 'account') {
+    loadAccountTab();
+    loadIOSBindings();
+  }
   if (tab === 'theme') loadThemeSettings();
   if (tab === 'ai') loadAIFunctions();
 }
@@ -3781,6 +3789,63 @@ async function publishBroadcast() {
     showSettingsStatus('❌ 发布失败，请重试（如已成功发布，重试会安全去重不会重复通知/邮件）: ' + e.message, 'err');
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+
+async function loadIOSBindings() {
+  const list = document.getElementById('iosBindings');
+  if (!list || !authToken) return;
+  const token = authToken;
+  const content = document.createElement('div');
+  const current = () => token === authToken && list.firstChild === content;
+  list.replaceChildren(content);
+  content.className = 'ai-hint';
+  content.textContent = '正在读取设备…';
+  try {
+    const data = await apiFetch('/auth/ios/bindings', {cache:'no-store'});
+    if (!current()) return;
+    if (!Array.isArray(data?.items)) throw new Error();
+    content.textContent = data.items.length ? '' : '暂无已绑定的 iOS 设备';
+    const states = {pending:'邮件待发送', accepted:'邮件服务已接受', unconfigured:'邮件未配置',
+                    failed:'邮件发送失败', unknown:'邮件状态待确认'};
+    for (const device of data.items) {
+      const row = document.createElement('div');
+      row.className = 'bound-device';
+      const info = document.createElement('div');
+      info.textContent = 'RayNews iOS · ' + device.id.slice(0, 8);
+      const detail = document.createElement('p');
+      detail.className = 'ai-hint';
+      detail.textContent = new Date(device.created_at).toLocaleString() + ' · ' + (states[device.email_status] || '邮件状态未知');
+      info.append(detail);
+      const revoke = document.createElement('button');
+      revoke.type = 'button';
+      revoke.textContent = '撤销';
+      revoke.onclick = async () => {
+        if (!current() || !confirm('撤销设备 ' + device.id.slice(0, 8) + ' 的访问权限？此设备需要重新绑定。')) return;
+        revoke.disabled = true;
+        try {
+          const result = await apiFetch('/auth/ios/bindings/' + encodeURIComponent(device.id), {method:'DELETE'});
+          if (!current()) return;
+          if (!result?.ok) throw new Error();
+          await loadIOSBindings();
+        } catch {
+          if (current()) {
+            revoke.disabled = false;
+            showSettingsStatus('未能确认撤销结果，请刷新设备列表后重试', 'err');
+          }
+        }
+      };
+      row.append(info, revoke);
+      content.append(row);
+    }
+  } catch {
+    if (!current()) return;
+    content.textContent = '设备列表加载失败';
+    const retry = document.createElement('button');
+    retry.className = 'ai-save-btn secondary';
+    retry.textContent = '重试';
+    retry.onclick = loadIOSBindings;
+    content.append(retry);
   }
 }
 

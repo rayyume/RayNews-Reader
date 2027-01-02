@@ -1125,6 +1125,13 @@ def _clean_article_display_fields(item: dict) -> dict:
     return item
 
 
+def _news_boundary(value: str) -> tuple[int, int]:
+    stamp, anchor = map(int, value.split(":"))
+    if not (0 <= stamp < 2**63 and 0 < anchor < 2**63):
+        raise ValueError("invalid news boundary")
+    return stamp, anchor
+
+
 def api_news_list(params: dict) -> bytes:
     """GET /api/news — paginated or incremental list (no body_html)."""
     try:
@@ -1134,6 +1141,12 @@ def api_news_list(params: dict) -> bytes:
         size = min(max(size, 1), 200)
         since = params.get("since", [None])[0]
         query = (params.get("q", [""])[0] or "").strip()
+        cursor = params.get("cursor", [""])[0]
+        newer = params.get("after", [""])[0]
+        if (cursor or newer) and (query or since):
+            raise ValueError("boundaries only support chronological lists")
+        before = _news_boundary(cursor) if cursor and cursor != "start" else None
+        after = _news_boundary(newer) if newer else None
         category = (params.get("category", [""])[0] or "").strip()
         article_date = (params.get("date", [""])[0] or "").strip()
         sources = [
@@ -1150,15 +1163,23 @@ def api_news_list(params: dict) -> bytes:
         if category and not valid_category(conn, category):
             return json.dumps({"error": "invalid category"}).encode()
         items, total = read_article_page(
-            conn, query, page, size, since=since, article_date=article_date,
-            sources=sources, category=category,
+            conn, query, 1 if cursor else page, size + int(bool(cursor)), since=since,
+            article_date=article_date, sources=sources, category=category, before=before, after=after,
         )
+        # Return the effective lower bound so a client can also work with
+        # older servers which ignore this optional parameter.
+        continuation = {"after": newer} if newer else {}
+        if cursor:
+            has_more = len(items) > size
+            items = items[:size]
+            continuation["next_cursor"] = f"{items[-1]['timestamp']}:{items[-1]['id']}" if has_more else ""
         return json.dumps({
+            **continuation,
             "items": items,
             "total": total,
             "page": page,
             "size": size,
-            "diagnostics": _public_cold_start_diagnostics(total) if total == 0 else None,
+            "diagnostics": _public_cold_start_diagnostics(total) if total == 0 and not newer else None,
         }, ensure_ascii=False).encode()
     except Exception:
         log.exception("Failed to read public news list")
