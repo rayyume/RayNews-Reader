@@ -1,6 +1,6 @@
 # RayNews 原生 iOS 客户端
 
-这是 `iOS` 分支的 SwiftUI 工程，最低支持 iOS 26.0。模拟器开发使用 Xcode 26.3 和 iOS 26.2 SDK。已安装的 Xcode 中需要包含 iOS 模拟器运行时。构建 App 仅需 Apple SDK，Python 用于运行本地联调站。
+这是 RayNews 原生 iOS 客户端的 SwiftUI 工程，最低支持 iOS 26.0。模拟器开发使用 Xcode 26.3 和 iOS 26.2 SDK。已安装的 Xcode 中需要包含 iOS 模拟器运行时。构建 App 仅需 Apple SDK，Python 用于运行本地联调站。
 
 ## 第一次运行
 
@@ -26,7 +26,7 @@
 
 App 先匿名请求 `GET /auth/ios/capabilities`。站点需返回 `product=RayNews`、`protocol_version=1` 和 `bind`、`revoke` 两项能力。收到 404 或缺少这些字段时，App 提示升级且不会提交绑定密码。仅有旧版新闻接口的站点仍能公开阅读。
 
-- 同时更新本分支的服务端、网站前端和数据库初始化代码。沿用 [Docker Compose](../docker-compose.yml) 部署方式，升级前备份数据卷。仓库默认镜像可能尚未包含本分支。
+- 同时更新服务端、网站前端和数据库初始化代码（已在 main）。沿用 [Docker Compose](../docker-compose.yml) 部署方式，升级前备份数据卷。
 - 使用可信 HTTPS 首页，可以保留端口和部署子路径。遇到重定向时填写跳转后的最终地址，内网部署也要使用设备信任的证书。
 - 在站点配置中设置 `RAYNEWS_PUBLIC_URL`。发送安全邮件还需要 `RESEND_API_KEY` 和 `RAYNEWS_FROM_EMAIL`。首次绑定会写入站内通知和投递记录，收件人是账号注册邮箱。未配置邮件不会阻止绑定。发送服务接受请求与邮箱实际收到邮件需分别核对。
 - 网站「用户设置 → 账号 → 已绑定设备」可以按编号撤销单台设备。仅清除本机数据后，还需在网页上撤销原绑定。退出登录保留离线数据和安装凭据，重新登录同一有效绑定不会重复提醒。
@@ -62,9 +62,21 @@ App 先匿名请求 `GET /auth/ios/capabilities`。站点需返回 `product=RayN
 - 流式播放不可用时，App 会查询原任务并在生成完成后取回完整 MP3。若网页端的同一篇文章也无法播放，请管理员在站点测试语音服务，并核对反代是否能转发 `/ai/tts/` 请求和 `X-TTS-Listener` 请求头。排查时记录错误提示和时间，不要分享令牌或密钥。
 - 网页「测试语音」也显示上游 HTTP 502 时，检查合成服务是否已启动，以及网关能否转发 `POST /audio/speech`。能列出模型只说明模型目录可用。
 
-## 本地打包 IPA
+## 安装已打包的 IPA
 
-在仓库根目录执行以下命令。若 Xcode 已通过 `xcode-select` 选中，可省略第一行。
+可以直接使用仓库里打包好的未签名 IPA，通过自签工具安装，无需自己编译。最新构建是 [RayNews-1.0-4-unsigned.ipa](build/RayNews-1.0-4-unsigned.ipa)，校验文件为 [RayNews-1.0-4-unsigned.ipa.sha256](build/RayNews-1.0-4-unsigned.ipa.sha256)。`iOS/build/` 里保留了 build 1 到 4 的历史包。
+
+用 AltStore、SideStore、Sideloadly 等自签工具签名后安装即可，需要用自己的 Apple ID。安装前可先校验下载的文件：
+
+```sh
+(cd iOS/build && shasum -a 256 -c RayNews-1.0-4-unsigned.ipa.sha256)
+```
+
+**该 IPA 未签名，需完成签名和设备授权才能安装。** 也可以按下方「真机验收」用 Xcode 把工程装到自己的设备。需要正式分发时，在 Xcode 配置团队和签名后，选择 `Product → Archive`，再从 Organizer 按分发方式导出签名版本。
+
+## 自行重新打包 IPA
+
+修改客户端代码后才需要重新打包。在仓库根目录执行以下命令。若 Xcode 已通过 `xcode-select` 选中，可省略第一行。
 
 ```sh
 export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
@@ -72,9 +84,7 @@ export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 (cd iOS/build && shasum -a 256 -c RayNews-1.0-4-unsigned.ipa.sha256)
 ```
 
-[打包脚本](package-ipa.sh) 使用真机 SDK 归档 Release 构建，检查 arm64、应用清单与隐私清单，再生成 `iOS/build/RayNews-<版本>-<构建号>-unsigned.ipa` 和同名 `.sha256` 文件。文件名采用 Xcode 工程中的版本和构建号，修改后相应替换上面的校验文件名。同版本再次打包会更新本地文件。请在校验通过后将 [IPA 和校验文件](build/) 一起提交到 `iOS` 分支。脚本不会自动提交、上传或发布。
-
-**该 IPA 未签名，需完成签名和设备授权才能安装。** 要在自己的设备上调试，按下方真机验收步骤使用 Xcode。需要正式分发时，在 Xcode 配置团队和签名后，选择 `Product → Archive`，再从 Organizer 按分发方式导出签名版本。
+[打包脚本](package-ipa.sh) 使用真机 SDK 归档 Release 构建，检查 arm64、应用清单与隐私清单，再生成 `iOS/build/RayNews-<版本>-<构建号>-unsigned.ipa` 和同名 `.sha256` 文件。文件名采用 Xcode 工程中的版本和构建号，修改后相应替换上面的校验文件名。同版本再次打包会更新本地文件。请在校验通过后将 [IPA 和校验文件](build/) 一起提交到仓库。脚本不会自动提交、上传或发布。
 
 ## 测试
 
