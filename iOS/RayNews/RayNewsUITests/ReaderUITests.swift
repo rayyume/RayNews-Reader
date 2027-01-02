@@ -69,7 +69,14 @@ final class ReaderUITests: XCTestCase {
     }
 
     private func visibleParagraphs() -> [String] {
-        let screen = app.windows.firstMatch.frame.insetBy(dx: 10, dy: 105)
+        // The navigation bar hides while scrolling and reappears on relaunch.
+        // Compare the first full paragraph below the actual visible chrome.
+        let window = app.windows.firstMatch.frame
+        let navigation = app.navigationBars.firstMatch
+        let top = navigation.exists ? max(64, navigation.frame.maxY) : 64
+        let screen = window.insetBy(dx: 10, dy: 0).intersection(
+            CGRect(x: 0, y: top, width: window.width, height: window.height - top - 44)
+        )
         return app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "第 ")).allElementsBoundByIndex
             .filter { screen.contains($0.frame) }.map(\.label)
     }
@@ -124,7 +131,7 @@ final class ReaderUITests: XCTestCase {
         }
         screenshot("FirstCategories")
         checkFirstPage()
-        tap(fourth)
+        fourth.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(fourth.wait(for: \.isSelected, toEqual: true, timeout: 5))
         checkFirstPage()
         bar.swipeLeft()

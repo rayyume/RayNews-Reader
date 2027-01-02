@@ -481,7 +481,9 @@ struct FeedList: View {
                     .font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
             }
             if model.localSearch { Text("仅搜索已缓存内容").font(.caption).foregroundStyle(.secondary) }
-            if let updated = model.cachedAt {
+            // Online validation removes cachedAt asynchronously. Inserting a
+            // transient caption above the rows would shift the restored anchor.
+            if reader.offline, let updated = model.cachedAt {
                 Text("上次更新 \(updated.formatted())").font(.caption).foregroundStyle(.secondary)
             }
             LazyVStack(spacing: 0) {
