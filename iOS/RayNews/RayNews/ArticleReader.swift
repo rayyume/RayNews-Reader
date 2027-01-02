@@ -3,6 +3,7 @@ import SwiftUI
 struct ArticleReader: View {
     let initial: Article
     let articles: [Article]
+    var prefetched = false
     @Environment(ReaderSession.self) private var reader
     @State private var selected: Article?
 
@@ -16,7 +17,7 @@ struct ArticleReader: View {
         } else {
             let available = articles.filter { !reader.deleted.contains($0.id) }
             let index = available.firstIndex { $0.id == article.id }
-            ArticlePage(initial: article, articles: available, index: index) { offset in
+            ArticlePage(initial: article, articles: available, index: index, prefetched: prefetched && selected == nil) { offset in
                 guard let index, available.indices.contains(index + offset) else { return }
                 selected = available[index + offset]
             }
@@ -51,6 +52,7 @@ private struct ArticlePage: View {
     let initial: Article
     let articles: [Article]
     let index: Int?
+    let prefetched: Bool
     let navigate: (Int) -> Void
 
     @Environment(ReaderSession.self) private var reader
@@ -70,6 +72,7 @@ private struct ArticlePage: View {
     @State private var result: AIResult?
     @State private var showSummary = true
     @State private var translating = false
+    @State private var prefersOriginal = false
     @State private var loading = true
     @State private var failure: String?
     @State private var gallery: GallerySelection?
@@ -112,12 +115,11 @@ private struct ArticlePage: View {
             VStack(alignment: .leading, spacing: 17) {
                 header
                 if let summary, showSummary {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label("AI 摘要", systemImage: "sparkles").font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
-                        Text(plainMarkdown(summary)).lineSpacing(5).textSelection(.enabled)
+                    AICard {
+                        Label("AI 摘要", systemImage: "sparkles")
+                            .font(.headline).labelStyle(AILabelStyle())
+                        SummaryText(raw: summary)
                     }
-                    .padding(15).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.accentColor.opacity(0.07), in: .rect(cornerRadius: 15))
                 }
                 if let failure {
                     RetryView(message: failure) { attempt += 1 }
@@ -125,8 +127,10 @@ private struct ArticlePage: View {
                 if reader.offline && detail != nil {
                     Label("正在阅读离线原文", systemImage: "wifi.slash").font(.footnote).foregroundStyle(.secondary)
                 }
-                if let cover = reader.site.imageURL(article.thumb),
-                   !blocks.contains(where: { reader.site.imageURL($0.image) == cover }) {
+                // A translation may omit an inline photo. Do not move it above the text on toggle.
+                if detail != nil, let cover = reader.site.imageURL(article.thumb),
+                   !original.contains(where: { reader.site.imageURL($0.image) == cover }),
+                   !translated.contains(where: { reader.site.imageURL($0.image) == cover }) {
                     ArticleImage(url: cover, articleID: initial.id, caption: "封面") { expand(cover) }
                 }
                 if loading && detail == nil { ProgressView().frame(maxWidth: .infinity) }
@@ -136,6 +140,7 @@ private struct ArticlePage: View {
                 LazyVStack(alignment: .leading, spacing: 15) {
                     ForEach(Array(blocks.enumerated()), id: \.offset) { offset, block in
                         content(block)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .onGeometryChange(for: CGRect.self) { geometry in
                                 geometry.frame(in: .named("readingContent"))
                             } action: { frame in
@@ -150,7 +155,6 @@ private struct ArticlePage: View {
                     }
                 }
                 .scrollTargetLayout()
-                .id(translationVisible)
                 if let originalURL = article.original {
                     Link(destination: originalURL) { Label("打开原文", systemImage: "arrow.up.right.square") }
                         .font(.callout.weight(.medium))
@@ -168,7 +172,7 @@ private struct ArticlePage: View {
             }
             .padding(.horizontal, margin).padding(.vertical, 16)
             .coordinateSpace(name: "readingContent")
-            .frame(maxWidth: 780, alignment: .leading)
+            .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in min(780, width) }
             .frame(maxWidth: .infinity)
         }
         .background(pageColor.ignoresSafeArea())
@@ -197,6 +201,9 @@ private struct ArticlePage: View {
                   abs(movement.width) > abs(movement.height) * 2, gallery == nil else { return }
             navigate(movement.width < 0 ? 1 : -1)
         })
+        // The two bodies can have unrelated paragraph numbers. Retaining the same
+        // scroll view makes SwiftUI anchor the new paragraph 0 at the viewport origin.
+        .id(translationVisible)
         .toolbar(hideTools ? .hidden : .visible, for: .navigationBar)
         .toolbar { tools }
         .fullScreenCover(item: $gallery) { selected in
@@ -233,9 +240,16 @@ private struct ArticlePage: View {
         VStack(alignment: .leading, spacing: 13) {
             Text(title).font(.title.bold()).textSelection(.enabled)
             if title != article.title { Text(article.title).font(.subheadline).foregroundStyle(.secondary) }
-            ViewThatFits(in: .horizontal) {
-                HStack { SourceBadge(article: article); Text(article.published).fixedSize() }
-                VStack(alignment: .leading) { SourceBadge(article: article); Text(article.published) }
+            HStack {
+                ViewThatFits(in: .horizontal) {
+                    HStack { SourceBadge(article: article); Text(article.published).fixedSize() }
+                    VStack(alignment: .leading) { SourceBadge(article: article); Text(article.published) }
+                }
+                if !translated.isEmpty && reader.access?.viewTranslation == true {
+                    AIBadge(title: "AI 译文")
+                        .opacity(translationVisible ? 1 : 0)
+                        .accessibilityHidden(!translationVisible)
+                }
             }
             .font(.footnote).foregroundStyle(.secondary)
             if article.hasFullContent == 0 {
@@ -250,17 +264,18 @@ private struct ArticlePage: View {
                         }
                     }
                     if summary != nil {
-                        Button(showSummary ? "收起摘要" : "摘要") { showSummary.toggle() }
+                        Button(showSummary ? "收起摘要" : "摘要", systemImage: "sparkles") { showSummary.toggle() }
                     }
                     if reader.access?.viewTranslation == true && !translated.isEmpty {
-                        Button(translationVisible ? "原文" : "翻译") {
+                        Button(translationVisible ? "原文" : "翻译", systemImage: "translate") {
                             savePosition()
                             tracker.frames.removeAll()
+                            prefersOriginal = translationVisible
                             translating.toggle()
                             restorePosition()
                         }
                     }
-                }.buttonStyle(.bordered).controlSize(.small)
+                }.buttonStyle(AIButtonStyle())
             }.scrollIndicators(.hidden)
             if reader.signedIn && reader.offline {
                 Text("翻译、摘要和朗读需要联网。").font(.footnote).foregroundStyle(.secondary)
@@ -336,14 +351,13 @@ private struct ArticlePage: View {
     private func restorePosition() {
         hideTools = false
         tracker.pending = nil
-        guard restoreReading, !blocks.isEmpty, let oldIndex = reader.library.history.paragraphs[positionKey] else {
-            scroll.scrollTo(edge: .top)
-            return
-        }
+        restoration += 1
+        scroll = ScrollPosition(idType: Int.self)
+        guard restoreReading, !blocks.isEmpty,
+              let oldIndex = reader.library.history.paragraphs[positionKey] else { return }
         let index = min(max(oldIndex, 0), blocks.count - 1)
         let fraction = reader.library.history.fractions?[positionKey] ?? 0
         tracker.pending = (index, fraction)
-        restoration += 1
         scroll.scrollTo(id: index, anchor: .top)
     }
 
@@ -378,13 +392,17 @@ private struct ArticlePage: View {
         detail = value
         original = parsed
         publicImages = Set(([value.thumb] + parsed.map(\.image)).compactMap { reader.site.imageURL($0) })
-        if first && reader.library.history.paragraphs[positionKey] != nil { restorePosition() }
+        if first && !translationVisible && reader.library.history.paragraphs[positionKey] != nil { restorePosition() }
     }
 
     private func load() async {
         failure = nil
         loading = true
         defer { loading = false }
+        if prefetched && detail == nil && attempt == 0 {
+            await render(initial)
+            return
+        }
         if detail == nil, let cached = reader.library.cachedArticle(initial.id) { await render(cached) }
         if reader.offline {
             if detail == nil { failure = "这篇文章尚未下载。" }
@@ -416,13 +434,25 @@ private struct ArticlePage: View {
             let translatedBlocks = await Task.detached { ArticleContent.parse(html, baseURL: url) }.value
             guard reader.access == access, !Task.isCancelled, !reader.api.closed else { return }
             result = ai
-            translated = translatedBlocks
+            updateTranslation(access.viewTranslation ? translatedBlocks : [])
         } catch {
             if !Task.isCancelled {
                 result = nil
-                translated = []
-                translating = false
+                updateTranslation([])
             }
         }
+    }
+
+    private func updateTranslation(_ newBlocks: [ArticleBlock]) {
+        let shouldTranslate = !prefersOriginal && !newBlocks.isEmpty
+        let changed = translating != shouldTranslate
+        if changed {
+            // A late AI response must not overwrite a saved original position before layout.
+            if tracker.anchor != nil { savePosition() }
+            tracker.frames.removeAll()
+        }
+        translated = newBlocks
+        translating = shouldTranslate
+        if changed { restorePosition() }
     }
 }

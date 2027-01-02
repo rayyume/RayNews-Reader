@@ -50,6 +50,7 @@ final class LocalSiteTests: XCTestCase {
         XCTAssertEqual(reader.user?.nickname, "临时测试昵称")
         XCTAssertTrue(reader.user?.avatarUrl?.hasPrefix("/avatars/") == true)
         let photo = try XCTUnwrap(reader.avatar)
+        XCTAssertEqual(photo.tabIcon.renderingMode, .alwaysOriginal)
         XCTAssertEqual(photo.tabIcon.size, CGSize(width: 25, height: 25))
         try await reader.changeProfile(name: "manager", image: nil)
         await reader.refresh()

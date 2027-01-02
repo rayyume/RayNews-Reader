@@ -232,6 +232,8 @@ final class ReaderUITests: XCTestCase {
 
     func testSpeechWhileReadingAndReturningToFeed() {
         signIn(as: "narrator", port: 18444)
+        XCTAssertTrue(app.buttons["article-75"].firstMatch.waitForExistence(timeout: 15))
+        screenshot("AvatarFeed")
         tap(app.buttons["article-75"].firstMatch)
         tap(app.buttons["朗读"])
         let pause = app.buttons["暂停"].firstMatch
@@ -248,14 +250,31 @@ final class ReaderUITests: XCTestCase {
         tap(app.buttons["完成"])
         tap(app.buttons["关闭"].firstMatch)
         tap(app.buttons["每日总结"])
+        XCTAssertTrue(app.staticTexts["今日要闻"].firstMatch.waitForExistence(timeout: 8))
+        screenshot("DailySummary")
+        tap(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "城市日报")).firstMatch)
+        XCTAssertTrue(app.staticTexts["站点 B · 测试新闻 74"].firstMatch.waitForExistence(timeout: 8))
+        screenshot("DigestArticle")
+        tap(app.navigationBars.buttons.element(boundBy: 0))
         tap(app.buttons["朗读"])
         tap(app.buttons["暂停"].firstMatch, timeout: 16)
         XCTAssertTrue(playback.waitForExistence(timeout: 5) && playback.isHittable)
         screenshot("Digest")
+        tap(app.buttons["now-playing"].firstMatch)
+        XCTAssertTrue(app.sliders["播放进度"].waitForExistence(timeout: 8))
+        let appearance = XCUIDevice.shared.appearance
+        defer { XCUIDevice.shared.appearance = appearance }
+        for dark in [false, true] {
+            XCUIDevice.shared.appearance = dark ? .dark : .light
+            XCTAssertTrue(app.buttons["完成"].firstMatch.waitForExistence(timeout: 5))
+            screenshot(dark ? "DefaultDark" : "DefaultLight")
+        }
+        tap(app.buttons["完成"].firstMatch)
         tap(app.buttons["关闭"].firstMatch)
         tap(app.buttons["完成"])
         XCTAssertFalse(app.buttons["now-playing"].exists)
         tap(app.tabBars.buttons["我的"])
+        screenshot("AvatarProfile")
         unbind()
     }
 
@@ -299,12 +318,23 @@ final class ReaderUITests: XCTestCase {
         XCTAssertTrue(app.buttons["home"].exists)
         screenshot("Home")
         tap(first)
-        XCTAssertTrue(app.buttons["翻译"].waitForExistence(timeout: 15))
+        let translation = app.staticTexts["仅授权用户能看到的译文。"].firstMatch
+        XCTAssertTrue(translation.waitForExistence(timeout: 15) && translation.isHittable)
         XCTAssertFalse(tabs.exists && tabs.isHittable)
+        let translatedFrame = translation.frame
+        let title = app.staticTexts["站点 A · 测试新闻 75"].firstMatch
+        let header = title.frame
         screenshot("Article")
-        tap(app.buttons["翻译"])
-        XCTAssertTrue(app.staticTexts["仅授权用户能看到的译文。"].waitForExistence(timeout: 8))
         tap(app.buttons["原文"])
+        let original = app.staticTexts["站点 A 原文 75"].firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 8) && original.isHittable)
+        screenshot("Original")
+        XCTAssertEqual(original.frame.minX, translatedFrame.minX, accuracy: 1)
+        XCTAssertEqual(title.frame.minY, header.minY, accuracy: 1)
+        tap(app.buttons["翻译"])
+        XCTAssertTrue(translation.waitForExistence(timeout: 8))
+        XCTAssertEqual(translation.frame.minX, translatedFrame.minX, accuracy: 1)
+        XCTAssertEqual(translation.frame.minY, translatedFrame.minY, accuracy: 1)
         tap(app.navigationBars.buttons["收藏"])
         XCTAssertTrue(app.navigationBars.buttons["取消收藏"].waitForExistence(timeout: 10))
         app.swipeLeft()

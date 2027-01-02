@@ -54,6 +54,9 @@ nonisolated final class SpeechStream {
     }
 
     var buffered: Bool { secondsQueued > 0 }
+    // Byte counts represent very different durations across MP3 bit rates.
+    // Start with one second of playable packets, or hand short clips to the file player.
+    var readyToStart: Bool { secondsQueued >= 1 }
     var position: Double {
         var timestamp = AudioTimeStamp()
         guard let queue, format.mSampleRate > 0,
