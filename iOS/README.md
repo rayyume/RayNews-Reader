@@ -58,7 +58,7 @@ export DEVELOPER_DIR="$HOME/Downloads/Xcode.app/Contents/Developer"
 (cd iOS/build && shasum -a 256 -c RayNews-1.0-1-unsigned.ipa.sha256)
 ```
 
-[打包脚本](package-ipa.sh) 使用真机 SDK 归档 Release 构建，检查 arm64、应用清单与隐私清单，再生成 `iOS/build/RayNews-<版本>-<构建号>-unsigned.ipa` 和同名 `.sha256` 文件。文件名采用 Xcode 工程中的版本和构建号，修改后相应替换上面的校验文件名。同版本再次打包会更新本地文件。构建产物由 Git 忽略，脚本不会创建标签、上传或发布。
+[打包脚本](package-ipa.sh) 使用真机 SDK 归档 Release 构建，检查 arm64、应用清单与隐私清单，再生成 `iOS/build/RayNews-<版本>-<构建号>-unsigned.ipa` 和同名 `.sha256` 文件。文件名采用 Xcode 工程中的版本和构建号，修改后相应替换上面的校验文件名。同版本再次打包会更新本地文件。请在校验通过后将 [IPA 和校验文件](build/) 一起提交到 `iOS` 分支。脚本不会自动提交、上传或发布。
 
 **该 IPA 未签名，需完成签名和设备授权才能安装。** 要在自己的设备上调试，按下方真机验收步骤使用 Xcode。需要正式分发时，在 Xcode 配置团队和签名后，选择 `Product → Archive`，再从 Organizer 按分发方式导出签名版本。
 

@@ -11,8 +11,7 @@ raynews_secret
 xcuserdata/
 *.xcuserstate
 DerivedData/
-/iOS/build/
-/iOS/*.ipa
+/iOS/build/.package.*/
 /iOS/*.xcarchive/
 
 # stray test scratch DBs — tests clean up in tearDown, but an interrupted run
